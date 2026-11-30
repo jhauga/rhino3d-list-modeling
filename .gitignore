@@ -19,3 +19,4 @@ task.bat
 
 # Test output (reports, screenshots, generated lists)
 tests/artifacts/
+*.3dm.rhl 
