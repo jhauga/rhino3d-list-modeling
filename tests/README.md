@@ -9,7 +9,7 @@ should fail, and one that runs on request.
 | `smoke` | Rhino | yes | The plugin loads, registers and does its headline actions |
 | `regression` | Rhino | yes | Fixture geometry matches hand worked numbers and golden files |
 | `ui` | Rhino | yes | The panel behaves when driven by control id, click and keystroke |
-| `progress` | Rhino, on request | yes | `tests/progress.md` builds the module that `tests/progress.3dm` holds |
+| `progress` | Rhino, on request | yes | `tests/progress.md` builds the module that `tests/progress.3dm` holds, graded object by object to an accuracy |
 
 ## Running them
 
@@ -50,8 +50,10 @@ tests/
 
 ### Fixtures
 
-Every fixture is parsed and written back by the unit suite, and built by the
-regression suite.
+Every fixture and every example list is parsed and written back by the unit
+suite, and built by the regression suite. The unit suite also parses every list
+example in `README.md` and `docs/` (`DocExampleTests`), so a documented example
+cannot drift from the syntax.
 
 | Fixture | What it exercises |
 | --- | --- |
@@ -71,6 +73,13 @@ regression suite.
 | `global-properties.md` | Values set on headers several levels up, a selected solid edited in place, and pads cut, then rebuilt as solids |
 | `steps.md` | Steps under one header: a curve offset into a ring, the ring cutting a blank round, a copy pasted, one copy recessed into a knob, the other moved to its own layer, and a scrap curve deleted |
 | `selections.md` | Every way to select and deselect: by header, by container, by group index, by layer, a select part by its own name, each ending on a layer named after the way it was reached |
+| `document.md` | A document block: plain numbers in millimeters, a tolerance finer than the template's, and a layer tree made first, with an existing layer recolored |
+| `outlines.md` | Outlines from points with lines, an arc and a Bezier curve on every orientation, as a curve and as a through cutter, rounded corners, and fillets edge by edge on an outline |
+| `revolves.md` | Solids of revolution around each axis: a washer, a cone, a spool, a ball, and a countersink cut with a revolved part |
+| `helixes.md` | Helixes of both windings, one rising by `depth`, one on the front orientation, and a pipe along a helix whose path a sequence deletes |
+| `edges.md` | Chamfers, several edge blocks in order, `0` skipping an edge, a block that fails between two that apply, and a groove's rims filleted through a select part with `at` |
+| `inlays.md` | A strip inlaid flush, inlays that reach nothing or have no kept solid, and the one cutter at a time fallback naming the cutter that fails alone |
+| `patterns.md` | `positions`: a row of posts owned in order and grouped, revolved cones, five holes from one cutter, and a pipe following the first of two ring curves |
 
 The Rhino models in `.support/3d-examples/` were drawn by hand to show what the
 fillet, pipe and groove fixtures should look like. They are references to open
@@ -85,23 +94,60 @@ example, draws a 2 by 1 by .1 box centered on the origin on the board layer
 before its run, the way a board already in a model would be.
 
 `tests/progress.md` is the list meant to build that model from an empty inch
-document. The `progress` suite, run with `-Suite progress`, compares the two:
+document. The `progress` suite, run with `-Suite progress`, grades the build
+against the model and reports an accuracy:
 
-- it reads the model from disk with `File3dm.Read` and takes every brep,
-  extrusion and curve on a visible layer, parents included, so hidden backup
-  and support layers drop out without being named;
-- it runs the list at the model's own absolute tolerance (0.001) and restores
-  the document's tolerance afterward;
-- it pairs each model object with one built object on the same layer path whose
-  bounding box agrees within 0.001, then compares solidity, face count and
-  volume (within 1 percent), the color of every layer that holds objects, and
-  the names and sizes of Rhino groups;
-- it fails on a model object with no partner and on a built object with none,
-  which is how construction geometry left behind shows up;
-- a short table of known differences in `lm_progress.py` lets a named layer
-  differ in face count, each entry with its reason; object names are not
-  compared;
-- it writes the comparison to `tests/artifacts/progress-compare.txt`.
+- it reads the model from disk with `File3dm.Read` and takes every brep and
+  extrusion on a visible layer, parents included, so hidden backup and support
+  layers drop out without being named; curves are construction, so they are
+  counted and reported but not graded;
+- it runs the list on the test document as Rhino's inch template made it: the
+  list's own `# Document` block gives its units, the tolerance the run works at
+  and its layers, and the case checks that the document's tolerance is left as
+  it was;
+- it describes every object on both sides the same way: layer path, solidity,
+  face count and faces by class (plane, cylinder, cone, sphere, torus, other),
+  bounding box, volume and volume centroid for solids, area and area centroid
+  for every brep, and groups;
+- it pairs each model object with a built object on the same layer path, first
+  by bounding box (within 0.002), then, for what is left, by box overlap (at
+  least half of the larger box), and gives each model object one grade:
+
+  | Grade | Meaning |
+  | --- | --- |
+  | Exact | same solidity; box within 0.002; volume (solids) or area (open breps) within 1 percent; centroid within 0.002; same face count |
+  | Match | everything in Exact except the face count |
+  | Near | a partner by overlap, or by box, that fails a Match test; it must be listed in `KNOWN_DIFFERENCES` with its reason |
+  | Missing | no partner |
+
+  A built object without a model partner, a curve left behind included, is
+  Extra;
+- volumes are measured a second way when the breps disagree: Rhino integrates a
+  brep's volume over its trimmed faces, and hand booleans can leave trim curves
+  that only approximate their edges, so two solids with the same surfaces can
+  measure a few percent apart, or one may not measure at all; when the brep
+  volume or volume centroid of a pair is missing or out of tolerance, both sides
+  are meshed with the same fine settings and the mesh volumes and centroids
+  decide both tests, which the row notes;
+- the accuracy is (Exact + Match) divided by the model objects, printed with one
+  decimal;
+- it passes when the accuracy is at least 95.0 percent, nothing is Missing or
+  Extra, every Near object is listed, every `KNOWN_DIFFERENCES` entry covers as
+  many Near objects as it says (one that covers none is stale), the layer tree
+  under the model's root layer is the same both ways with the same colors, the
+  named Rhino groups exist with the same sizes, and the list ran without errors
+  or warnings;
+- groups Rhino named itself (`Group` and digits) are compared as sets of
+  partners and reported as a grouping agreement, which does not fail the suite;
+  groups only the build has are reported too; object names are not compared.
+
+It writes three artifacts to `tests/artifacts/`:
+
+| File | Contents |
+| --- | --- |
+| `progress-compare.txt` | one row per model object with its grade and the numbers of both sides, then the Extra objects, the curves left out, the layer and group reports, the known differences, the run summary and the problems; the last line is the accuracy, as in `accuracy: 96.0% (96 of 100: 80 exact, 16 match, 4 near, 0 missing, 0 extra)` |
+| `progress-model.txt` | the model's inventory, one block per graded object (`m1`, `m2`, ...), and the count of curves left out |
+| `progress-built.txt` | the same inventory for the build (`b1`, `b2`, ...) |
 
 The model is edited by hand between releases, which is why neither `all` nor
 `rhino` includes this suite: a model that moved ahead of its list should not

@@ -116,5 +116,39 @@ namespace ListModeling.Core.Runtime
 
       return capped;
     }
+
+    /// <summary>
+    /// Extrudes a closed profile given as its segments, one side face per segment, and caps
+    /// it. Unlike extruding the joined curve, a line that runs into an arc without a kink
+    /// still gives two faces, as an outline drawn segment by segment has. Null on failure.
+    /// </summary>
+    public static Brep Solid(IList<Curve> segments, Vector3d extrusionVector, double tolerance)
+    {
+      if (segments == null || segments.Count == 0 || extrusionVector.IsTiny())
+        return null;
+
+      var sides = new List<Brep>();
+      foreach (var segment in segments)
+      {
+        var surface = Surface.CreateExtrusion(segment, extrusionVector);
+        var side = surface == null ? null : Brep.CreateFromSurface(surface);
+        if (side == null)
+          return null;
+        sides.Add(side);
+      }
+
+      var joined = Brep.JoinBreps(sides, tolerance);
+      if (joined == null || joined.Length != 1)
+        return null;
+
+      var capped = joined[0].CapPlanarHoles(tolerance);
+      if (capped == null || !capped.IsSolid)
+        return null;
+
+      if (capped.SolidOrientation == BrepSolidOrientation.Inward)
+        capped.Flip();
+
+      return capped;
+    }
   }
 }

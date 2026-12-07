@@ -1,0 +1,192 @@
+[
+ {
+  "bbox": [
+   1999.5, 
+   4.5, 
+   0.0, 
+   2000.5, 
+   5.5, 
+   1.0
+  ], 
+  "faces": 2, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Cones", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   2001.5, 
+   4.5, 
+   0.0, 
+   2002.5, 
+   5.5, 
+   1.0
+  ], 
+  "faces": 2, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Cones", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   2003.5, 
+   4.5, 
+   0.0, 
+   2004.5, 
+   5.5, 
+   1.0
+  ], 
+  "faces": 2, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Cones", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1999.0, 
+   9.0, 
+   0.0, 
+   2009.0, 
+   11.0, 
+   0.5
+  ], 
+  "faces": 11, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Perforated Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   2003.75, 
+   -0.25, 
+   0.0, 
+   2004.25, 
+   0.25, 
+   1.0
+  ], 
+  "faces": 3, 
+  "groups": 1, 
+  "layer": "Picked", 
+  "name": "Posts", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1999.75, 
+   -0.25, 
+   0.0, 
+   2000.25, 
+   0.25, 
+   1.0
+  ], 
+  "faces": 3, 
+  "groups": 1, 
+  "layer": "Test_Patterns", 
+  "name": "Posts", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   2001.75, 
+   -0.25, 
+   0.0, 
+   2002.25, 
+   0.25, 
+   1.0
+  ], 
+  "faces": 3, 
+  "groups": 1, 
+  "layer": "Test_Patterns", 
+  "name": "Posts", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   2005.75, 
+   -0.25, 
+   0.0, 
+   2006.25, 
+   0.25, 
+   1.0
+  ], 
+  "faces": 3, 
+  "groups": 1, 
+  "layer": "Test_Patterns", 
+  "name": "Posts", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   2007.75, 
+   -0.25, 
+   0.0, 
+   2008.25, 
+   0.25, 
+   1.0
+  ], 
+  "faces": 3, 
+  "groups": 1, 
+  "layer": "Test_Patterns", 
+  "name": "Posts", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1999.4500000000000, 
+   19.449999999999999, 
+   -0.050000000000000003, 
+   2000.5500000000000, 
+   20.550000000000001, 
+   0.050000000000000003
+  ], 
+  "faces": 1, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Ring Tube", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1999.5, 
+   19.5, 
+   0.0, 
+   2000.5, 
+   20.5, 
+   0.0
+  ], 
+  "closed": true, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Rings", 
+  "type": "Curve"
+ }, 
+ {
+  "bbox": [
+   2003.5, 
+   19.5, 
+   0.0, 
+   2004.5, 
+   20.5, 
+   0.0
+  ], 
+  "closed": true, 
+  "groups": 0, 
+  "layer": "Test_Patterns", 
+  "name": "Rings", 
+  "type": "Curve"
+ }
+]

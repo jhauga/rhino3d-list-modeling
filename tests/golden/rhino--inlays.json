@@ -1,0 +1,98 @@
+[
+ {
+  "bbox": [
+   1928.0, 
+   -2.0, 
+   0.0, 
+   1932.0, 
+   2.0, 
+   1.0
+  ], 
+  "faces": 10, 
+  "groups": 0, 
+  "layer": "plate", 
+  "name": "Fallback Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1898.0, 
+   -2.0, 
+   0.0, 
+   1902.0, 
+   2.0, 
+   1.0
+  ], 
+  "faces": 11, 
+  "groups": 0, 
+  "layer": "plate", 
+  "name": "Inlaid Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1919.75, 
+   -0.25, 
+   0.0, 
+   1920.25, 
+   0.25, 
+   0.10000000000000001
+  ], 
+  "faces": 6, 
+  "groups": 0, 
+  "layer": "strip", 
+  "name": "Lone Inlay", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1909.75, 
+   -0.25, 
+   0.0, 
+   1910.25, 
+   0.25, 
+   0.10000000000000001
+  ], 
+  "faces": 6, 
+  "groups": 0, 
+  "layer": "strip", 
+  "name": "Stray Inlay", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1898.5, 
+   -0.25, 
+   0.90000000000000002, 
+   1901.5, 
+   0.25, 
+   1.0
+  ], 
+  "faces": 6, 
+  "groups": 0, 
+  "layer": "strip", 
+  "name": "Strip", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1927.0, 
+   -3.0, 
+   -1.0, 
+   1933.0, 
+   3.0, 
+   2.0
+  ], 
+  "faces": 6, 
+  "groups": 0, 
+  "layer": "manual", 
+  "name": "Swallower", 
+  "solid": true, 
+  "type": "Brep"
+ }
+]

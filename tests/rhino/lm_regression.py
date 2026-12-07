@@ -85,6 +85,457 @@ def units_convert(context):
     h.compare_golden(context, "rhino--units.json", added)
 
 
+# ---- Document block -----------------------------------------------------------
+
+
+def _layer_rgb(context, path):
+    index = context.doc.Layers.FindByFullPath(path, -1)
+    h.ok(index >= 0, "layer %s exists" % path)
+    color = context.doc.Layers[index].Color
+    return (int(color.R), int(color.G), int(color.B))
+
+
+@SUITE.case("a document block sets the list's units, the run's tolerance and the layer tree")
+def document_block(context):
+    h.equal(str(context.doc.ModelUnitSystem), "Inches", "the document fixture assumes an inch document")
+    recolor = Rhino.DocObjects.Layer()
+    recolor.Name = "Test_Recolor"
+    recolor.Color = System.Drawing.Color.FromArgb(1, 2, 3)
+    h.ok(context.doc.Layers.Add(recolor) >= 0, "a layer the list will recolor exists before the run")
+
+    tolerance = context.doc.ModelAbsoluteTolerance
+    history = len(str(Rhino.RhinoApp.CommandHistoryWindowText))
+    ran, added, ids = _build(context, "document.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "document.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "document.md warned: %s" % summary)
+    h.equal(context.doc.ModelAbsoluteTolerance, tolerance, "the document's own tolerance is unchanged")
+    h.contains(str(Rhino.RhinoApp.CommandHistoryWindowText)[history:],
+               "works at an absolute tolerance of 0.001", "the run says which tolerance it used")
+
+    # 25.4 by 50.8 by 12.7 mm is 1 by 2 by .5 inches, at x = 33020 mm = 1300 inches.
+    h.equal(len(added), 2, "the plate and the marker; the pocket cutter is consumed")
+    plate = h.by_name(added, "Doc Plate")
+    h.bbox_equal(plate["bbox"], [1299, -0.5, 0, 1301, 0.5, 0.5], "the plate in inches", 1e-6)
+    h.equal(plate["faces"], 11, "plate faces: 6 of the box and 5 of the pocket")
+    brep = _brep(context, _id_named(context, ids, "Doc Plate"))
+    volume = Rhino.Geometry.VolumeMassProperties.Compute(brep).Volume
+    h.close(volume, 1 - 0.5 * 0.5 * 0.004, "the plate loses the pocket's volume", 1e-6)
+    h.ok(not _inside(brep, 1300, 0, 0.498), "the pocket is cut")
+    h.ok(_inside(brep, 1300, 0, 0.495), "the pocket floor stays at .496")
+    h.ok(_inside(brep, 1300.3, 0, 0.498), "the plate is solid beside the pocket")
+
+    # A unit written on a number still wins over the list's unit.
+    h.bbox_equal(h.by_name(added, "Doc Marker")["bbox"], [1309.5, -0.5, 0, 1310.5, 0.5, 1], "the marker in inches", 1e-6)
+
+    # Declared layers: parents first, in the order written, with their colors. A part's
+    # LayerColor does not recolor a declared layer; an undeclared parent keeps the default.
+    h.equal(_layer_path(context, _id_named(context, ids, "Doc Plate")), "Test_Document::Plates", "plate layer")
+    h.equal(_layer_rgb(context, "Test_Document"), (128, 128, 128), "Test_Document color")
+    h.equal(_layer_rgb(context, "Test_Document::Plates"), (0, 0, 191), "Plates keeps its declared color")
+    h.equal(_layer_rgb(context, "Test_Document::Fixtures"), (0, 0, 0), "a layer declared without a color")
+    h.equal(_layer_rgb(context, "Test_Document::Fixtures::Clamp (left)"), (200, 200, 200), "a name with parentheses")
+    h.equal(_layer_rgb(context, "Test_Recolor"), (10, 20, 30), "an existing layer takes the declared color")
+    h.equal(_layer_rgb(context, "Test_Undeclared"), (0, 0, 0), "an undeclared parent keeps the default color")
+    h.equal(_layer_rgb(context, "Test_Undeclared::Marker"), (255, 0, 0), "the marker layer takes its part's color")
+    order = [context.doc.Layers.FindByFullPath(path, -1) for path in
+             ("Test_Document", "Test_Document::Plates", "Test_Document::Fixtures", "Test_Document::Fixtures::Clamp (left)")]
+    h.equal(order, sorted(order), "layers are made parents first, in the order written")
+    clamp = context.doc.Layers[order[3]]
+    h.equal(str(clamp.ParentLayerId), str(context.doc.Layers[order[2]].Id), "Clamp (left) sits under Fixtures")
+
+    # A list may only declare layers.
+    h.ok(context.lm.RunText("# Document\n\n- layers:\n  - Test_Document_Only: blue\n"),
+         "a layers-only list runs: %s" % context.lm.LastSummary)
+    h.equal(_layer_rgb(context, "Test_Document_Only"), (0, 0, 255), "a layers-only list makes its layer")
+
+    h.compare_golden(context, "rhino--document.json", added)
+
+
+# ---- Outlines and rounded corners ------------------------------------------------
+
+
+def _volume(brep):
+    return Rhino.Geometry.VolumeMassProperties.Compute(brep).Volume
+
+
+def _face_kinds(brep):
+    kinds = {"plane": 0, "cylinder": 0, "other": 0}
+    for face in brep.Faces:
+        if face.IsPlanar(1e-6):
+            kinds["plane"] += 1
+        elif face.IsCylinder(1e-6):
+            kinds["cylinder"] += 1
+        else:
+            kinds["other"] += 1
+    return kinds
+
+
+@SUITE.case("outlines from points and rounded corners give one side face per segment")
+def outlines(context):
+    ran, added, ids = _build(context, "outlines.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "outlines.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "outlines.md warned: %s" % summary)
+    h.equal(len(added), 14, "one object per part; the triangle cutter is consumed")
+
+    def solid(name):
+        item = h.by_name(added, name)
+        h.ok(item["solid"], "%s is a closed solid" % name)
+        return item, _brep(context, _id_named(context, ids, name))
+
+    # An L of area 4 * 1 + 1 * 2 = 6, half an inch deep: six sides and two caps.
+    item, brep = solid("L Plate")
+    h.bbox_equal(item["bbox"], [1400, 0, 0, 1404, 3, 0.5], "L Plate box")
+    h.equal(item["faces"], 8, "L Plate faces")
+    h.close(_volume(brep), 3.0, "L Plate volume", 1e-6)
+
+    # A 4 by 2 plate with a half circle of radius 1 on its right end: 8 + pi / 2. The
+    # straight bottom runs into the arc without a kink, and still gives its own face.
+    item, brep = solid("Arc Plate")
+    h.bbox_equal(item["bbox"], [1410, 0, 0, 1415, 2, 0.5], "Arc Plate box")
+    h.equal(item["faces"], 6, "Arc Plate faces: three lines, one arc, two caps")
+    h.equal(_face_kinds(brep), {"plane": 5, "cylinder": 1, "other": 0}, "Arc Plate face kinds")
+    h.close(_volume(brep), (8 + 3.14159265358979 / 2) * 0.5, "Arc Plate volume", 1e-6)
+
+    # The same outline as a curve: closed, 4 + pi + 4 + 2 long.
+    path = h.by_name(added, "Arc Path")
+    h.ok(path["closed"], "Arc Path is a closed curve")
+    curve = _object(context, _id_named(context, ids, "Arc Path")).Geometry
+    h.close(curve.GetLength(), 10 + 3.14159265358979, "Arc Path length", 1e-6)
+    h.bbox_equal(path["bbox"], [1410, 10, 0, 1415, 12, 0], "Arc Path box")
+
+    # A Bezier top from (4, 2) to (0, 2) with control points at y = 3 peaks at y = 2.75.
+    item, brep = solid("Bezier Plate")
+    h.bbox_equal(item["bbox"], [1420, 0, 0, 1424, 2.75, 0.5], "Bezier Plate box", 1e-6)
+    h.equal(item["faces"], 6, "Bezier Plate faces")
+
+    # One right triangle, legs 2 and 1, on every orientation: the table in docs/syntax.md.
+    wedges = {
+        "Wedge Top":    [1430, 0, 0, 1432, 1, 1],
+        "Wedge Bottom": [1435, 0, -1, 1437, 1, 0],
+        "Wedge Front":  [1440, 0, 0, 1442, 1, 1],
+        "Wedge Back":   [1445, -1, 0, 1447, 0, 1],
+        "Wedge Right":  [0, 1450, 0, 1, 1452, 1],
+        "Wedge Left":   [-1, 1455, 0, 0, 1457, 1],
+    }
+    for name in sorted(wedges.keys()):
+        item, brep = solid(name)
+        h.bbox_equal(item["bbox"], wedges[name], "%s box" % name)
+        h.equal(item["faces"], 5, "%s faces" % name)
+        h.close(_volume(brep), 1.0, "%s volume" % name, 1e-6)
+    # The right angle sits at the position: the point one in along both legs is inside.
+    h.ok(_inside(_brep(context, _id_named(context, ids, "Wedge Front")), 1440.2, 0.5, 0.2), "front wedge corner")
+    h.ok(not _inside(_brep(context, _id_named(context, ids, "Wedge Front")), 1441.8, 0.5, 0.8), "front wedge slope")
+
+    # Rounded corners: each round corner takes (1 - pi / 4) * r * r from the rectangle.
+    quarter = (1 - 3.14159265358979 / 4) * 0.25
+    item, brep = solid("Rounded Pad")
+    h.bbox_equal(item["bbox"], [1458, -1, 0, 1462, 1, 1], "Rounded Pad box")
+    h.equal(item["faces"], 10, "Rounded Pad faces: four lines, four arcs, two caps")
+    h.close(_volume(brep), 8 - 4 * quarter, "Rounded Pad volume", 1e-6)
+    item, brep = solid("Two Round Corners")
+    h.equal(item["faces"], 8, "Two Round Corners faces: four lines, two arcs, two caps")
+    h.close(_volume(brep), 8 - 2 * quarter, "Two Round Corners volume", 1e-6)
+    # .5, 0 rounds top left and bottom right; top right and bottom left stay sharp.
+    h.ok(_inside(brep, 1471.98, 0.98, 0.5), "top right stays sharp")
+    h.ok(_inside(brep, 1468.02, -0.98, 0.5), "bottom left stays sharp")
+    h.ok(not _inside(brep, 1468.02, 0.98, 0.5), "top left is round")
+    h.ok(not _inside(brep, 1471.98, -0.98, 0.5), "bottom right is round")
+
+    # Fillets edge by edge on the L's top loop. The edges are ordered by the angle of
+    # their middles around the loop's center, clockwise from the top: the edge along
+    # y = 0 comes third (.1) and the edge along x = 0 fourth (.2).
+    item, brep = solid("Filleted L")
+    h.bbox_equal(item["bbox"], [1480, 0, 0, 1484, 3, 0.5], "Filleted L box", 1e-6)
+    h.equal(item["faces"], 14, "Filleted L faces: eight and six fillets")
+    along_y0 = [box for box in _rounded_faces(brep) if box.Min.Y < 1e-6 and _size3(box)[0] > 3]
+    along_x0 = [box for box in _rounded_faces(brep) if box.Min.X < 1480 + 1e-6 and _size3(box)[1] > 2]
+    h.equal(len(along_y0), 1, "one fillet along y = 0")
+    h.equal(len(along_x0), 1, "one fillet along x = 0")
+    h.close(_size3(along_y0[0])[1], 0.1, "fillet along y = 0", 1e-4)
+    h.close(_size3(along_x0[0])[0], 0.2, "fillet along x = 0", 1e-4)
+
+    # A triangle cut through a 4 by 4 plate: 16 - 2, with three new side faces.
+    item, brep = solid("Notched Plate")
+    h.bbox_equal(item["bbox"], [1488, -2, 0, 1492, 2, 1], "Notched Plate box")
+    h.equal(item["faces"], 9, "Notched Plate faces")
+    h.close(_volume(brep), 14.0, "Notched Plate volume", 1e-6)
+    h.ok(not _inside(brep, 1490, 0, 0.5), "the triangle is cut through")
+
+    h.compare_golden(context, "rhino--outlines.json", added)
+
+
+# ---- Revolve -------------------------------------------------------------------
+
+
+def _surface_kinds(brep):
+    """Faces by kind, in the order the progress suite classifies them."""
+    kinds = {}
+    for face in brep.Faces:
+        if face.IsPlanar(1e-6):
+            kind = "plane"
+        elif face.IsCylinder(1e-6):
+            kind = "cylinder"
+        elif face.IsCone(1e-6):
+            kind = "cone"
+        elif face.IsSphere(1e-6):
+            kind = "sphere"
+        elif face.IsTorus(1e-6):
+            kind = "torus"
+        else:
+            kind = "other"
+        kinds[kind] = kinds.get(kind, 0) + 1
+    return kinds
+
+
+@SUITE.case("revolve turns an outline a full turn around the depth axis, one face per segment")
+def revolves(context):
+    ran, added, ids = _build(context, "revolves.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "revolves.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "revolves.md warned: %s" % summary)
+    h.equal(len(added), 8, "one solid per part; the countersink is consumed")
+    pi = 3.14159265358979
+
+    # name: (box, faces by kind, volume)
+    expected = {
+        # A washer from a rectangle: pi * (R * R - r * r) * h, two cylinders and two rings.
+        "Washer": ([1498, -2, 0, 1502, 2, 0.5], {"plane": 2, "cylinder": 2}, pi * 3 * 0.5),
+        # A cone from a triangle on the axis: pi * r * r * h / 3; the side on the axis adds nothing.
+        "Cone": ([1509, -1, 0, 1511, 1, 2], {"plane": 1, "cone": 1}, pi * 2 / 3),
+        # Eight points: two flanges .25 thick and a core between them, a bore through all.
+        "Spool": ([1518.5, -1.5, 0, 1521.5, 1.5, 1.5], {"plane": 4, "cylinder": 4}, pi * (2 * 2 * 0.25 + 0.3125)),
+        # One arc from the axis to the axis.
+        "Ball": ([1529, -1, -1, 1531, 1, 1], {"sphere": 1}, pi * 4 / 3),
+        # The same washer around Y and around X.
+        "Front Washer": ([1538, 0, -2, 1542, 0.5, 2], {"plane": 2, "cylinder": 2}, pi * 3 * 0.5),
+        "Right Washer": ([0, 1548, -2, 0.5, 1552, 2], {"plane": 2, "cylinder": 2}, pi * 3 * 0.5),
+        # Bottom counts the height down, as its depth does.
+        "Bottom Cone": ([1559, -1, -2, 1561, 1, 0], {"plane": 1, "cone": 1}, pi * 2 / 3),
+        # A hole of radius .5 to z .5, then a 45 degree countersink to radius 1 at the top:
+        # 16 - (pi * .25 * .5 + pi * .5 / 3 * (.25 + .5 + 1)).
+        "Countersunk Plate": ([1568, -2, 0, 1572, 2, 1], {"plane": 6, "cylinder": 1, "cone": 1},
+                              16 - (pi * 0.25 * 0.5 + pi * 0.5 / 3 * 1.75)),
+    }
+    for name in sorted(expected.keys()):
+        box, kinds, volume = expected[name]
+        item = h.by_name(added, name)
+        brep = _brep(context, _id_named(context, ids, name))
+        h.ok(item["solid"], "%s is a closed solid" % name)
+        h.bbox_equal(item["bbox"], box, "%s box" % name, 1e-6)
+        h.equal(_surface_kinds(brep), kinds, "%s faces by kind" % name)
+        h.close(_volume(brep), volume, "%s volume" % name, 1e-6)
+
+    h.ok(_inside(_brep(context, _id_named(context, ids, "Bottom Cone")), 1560, 0, -1.9), "the bottom cone's tip points down")
+    h.ok(not _inside(_brep(context, _id_named(context, ids, "Washer")), 1500, 0, 0.25), "the washer's middle is open")
+
+    # An arc whose three points lie on one line cannot be drawn: an error, and nothing built.
+    before = context.object_ids()
+    h.ok(not context.lm.RunText("# Element: Boolean\n\n## Flat Arc\n\n- points:\n  - 0, 0\n  - 1, 0\n"
+                                "  - arc: 1, .5, 1, 1\n- position: 1580, 0\n- actions: revolve\n"),
+         "a revolve with an arc on a line reports an error")
+    h.contains(context.lm.LastSummary, "cannot be drawn", "the error says why")
+    h.equal(len(context.added_ids_since(before)), 0, "the part is skipped")
+
+    h.compare_golden(context, "rhino--revolves.json", added)
+
+
+# ---- Helix ---------------------------------------------------------------------
+
+
+def _distance_to(curve, x, y, z):
+    point = Rhino.Geometry.Point3d(x, y, z)
+    found, t = curve.ClosestPoint(point)
+    h.ok(found, "a closest point is found")
+    return curve.PointAt(t).DistanceTo(point)
+
+
+def _point_close(actual, expected, message, tolerance=1e-6):
+    h.ok(actual.DistanceTo(Rhino.Geometry.Point3d(*expected)) <= tolerance,
+         "%s: expected %s, got %s" % (message, expected, actual))
+
+
+@SUITE.case("a helix winds around the depth axis from the width axis side, and a pipe can follow it")
+def helixes(context):
+    ran, added, ids = _build(context, "helixes.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "helixes.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "helixes.md warned: %s" % summary)
+    h.equal(sorted([item["name"] for item in added]),
+            ["Coil", "Front Helix", "Left Hand", "Right Hand", "Whole Rise"], "the coil's path is deleted by the sequence")
+    pi = 3.14159265358979
+
+    def curve(name):
+        return _object(context, _id_named(context, ids, name)).Geometry
+
+    # name: (start, end, a point a quarter turn in, the point the other winding passes, turns, pitch)
+    expected = {
+        # Three turns of pitch .5 around (1600, 0): counter-clockwise seen from above, so a
+        # quarter turn in it passes +y, a quarter of a pitch up.
+        "Left Hand": ((1602, 0, 0), (1602, 0, 1.5), (1600, 2, 0.125), (1600, -2, 0.125), 3, 0.5),
+        # Negative turns wind the other way: through -y first, and 2.5 turns end opposite the start.
+        "Right Hand": ((1612, 0, 0), (1608, 0, 1.0), (1610, -2, 0.1), (1610, 2, 0.1), 2.5, 0.4),
+        # depth gives the whole rise: 4 turns over 2 is a pitch of .5.
+        "Whole Rise": ((1622, 0, 0), (1622, 0, 2.0), (1620, 2, 0.125), (1620, -2, 0.125), 4, 0.5),
+        # Front: the axis is +y, the width axis x. Counter-clockwise seen from +y is the
+        # right-hand turn about y: from +x toward -z.
+        "Front Helix": ((1631, 0, 0), (1631, 1, 0), (1630, 0.25, -1), (1630, 0.25, 1), 1, 1.0),
+    }
+    radii = {"Left Hand": 2, "Right Hand": 2, "Whole Rise": 2, "Front Helix": 1}
+    for name in sorted(expected.keys()):
+        start, end, quarter, other, turns, pitch = expected[name]
+        helix = curve(name)
+        h.ok(not helix.IsClosed, "%s is an open curve" % name)
+        _point_close(helix.PointAtStart, start, "%s start" % name, 1e-6)
+        _point_close(helix.PointAtEnd, end, "%s end" % name, 1e-6)
+        h.ok(_distance_to(helix, *quarter) < 1e-3, "%s passes %s a quarter turn in" % (name, quarter))
+        # The other winding's quarter point is passed only half a pitch higher, three quarters in.
+        h.ok(_distance_to(helix, *other) > 0.1, "%s does not pass %s" % (name, other))
+        length = turns * ((2 * pi * radii[name]) ** 2 + pitch ** 2) ** 0.5
+        h.close(helix.GetLength(), length, "%s length" % name, length * 1e-3)
+
+    # A pipe of radius .1 along three turns of radius 2 and pitch .5: flat ends, and a
+    # volume of pi * r * r * length, within one percent.
+    coil = h.by_name(added, "Coil")
+    h.ok(coil["solid"], "the coil is a closed solid")
+    h.equal(coil["faces"], 3, "the coil: the pipe and two flat ends")
+    length = 3 * ((2 * pi * 2) ** 2 + 0.25) ** 0.5
+    volume = _volume(_brep(context, _id_named(context, ids, "Coil")))
+    h.close(volume, pi * 0.01 * length, "the coil's volume", pi * 0.01 * length * 0.01)
+
+    # A small helix stays a helix on a coarse document: Rhino's own spiral fits the document's
+    # tolerance, which left this one 1.4 percent short and 0.005 off its radius at 0.01.
+    before = context.object_ids()
+    h.ok(context.lm.RunText("# Element: Boolean\n\n## Small Helix\n\n- shape: helix\n- radius: .1657354\n- turns: 10\n"
+                            "- pitch: .0198145\n- position: 1660, 0\n- actions: curve\n"), "a small helix builds")
+    small = _object(context, context.added_ids_since(before)[0]).Geometry
+    length = 10 * ((2 * pi * 0.1657354) ** 2 + 0.0198145 ** 2) ** 0.5
+    h.close(small.GetLength(), length, "the small helix's length", length * 1e-4)
+    worst = 0
+    for i in range(401):
+        point = small.PointAt(small.Domain.ParameterAt(i / 400.0))
+        worst = max(worst, abs(((point.X - 1660) ** 2 + point.Y ** 2) ** 0.5 - 0.1657354))
+    h.ok(worst < 1e-5, "the small helix keeps its radius: off by %s" % worst)
+
+    # A helix asked to extrude is an error that says what to write instead.
+    before = context.object_ids()
+    h.ok(not context.lm.RunText("# Element: Boolean\n\n## Spring\n\n- shape: helix\n- radius: 1\n- turns: 2\n"
+                                "- pitch: .5\n- position: 1650, 0\n"),
+         "a helix that extrudes reports an error")
+    h.contains(context.lm.LastSummary, "a helix is a curve; write 'actions: curve'", "the error says what to write")
+    h.equal(len(context.added_ids_since(before)), 0, "nothing is built")
+
+    h.compare_golden(context, "rhino--helixes.json", added)
+
+
+# ---- Edge blocks ---------------------------------------------------------------
+
+
+def _warnings(summary):
+    """The warning lines of a run summary."""
+    lines = summary.replace("\r\n", "\n").split("\n")
+    found = []
+    inside = False
+    for line in lines:
+        if line == "Warnings:":
+            inside = True
+            continue
+        if inside:
+            if not line.startswith("  "):
+                break
+            found.append(line.strip())
+    return found
+
+
+GROOVED = ("# Document\n\n- tolerance: 0.001\n\n# Element: BooleanDifference\n\n## %(name)s\n\n- orientation: top\n- shape: circle\n- radius: 1\n"
+           "- depth: 2\n- position: %(x)s, 0\n\n## %(name)s Path\n\n- shape: circle\n- radius: 1\n"
+           "- position: %(x)s, 0\n- offset: 1\n- actions: curve\n\n## %(name)s Groove\n\n- curve: %(name)s Path\n"
+           "- radius: .1\n- actions: pipe, subtract\n\n## %(name)s Cleanup\n\n- select: %(name)s Path\n- actions: delete\n")
+
+
+@SUITE.case("edge blocks chamfer and fillet in order, skip edges with 0, and reach a cut's edges through select")
+def edge_blocks(context):
+    ran, added, ids = _build(context, "edges.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "edges.md reported errors: %s" % summary)
+    warnings = _warnings(summary)
+    h.equal(len(warnings), 1, "one warning, for the block that fails: %s" % summary)
+    h.contains(warnings[0], "Part 'Fail Then Keep' (line 67): Rhino could not fillet", "the failed block is named with its line")
+    h.equal(sorted([item["name"] for item in added]),
+            ["Chamfer Block", "Chamfer Then Fillet", "Fail Then Keep", "Grooved Post", "Skipped Edges"], "objects")
+    pi = 3.14159265358979
+
+    def solid(name):
+        item = h.by_name(added, name)
+        h.ok(item["solid"], "%s is a closed solid" % name)
+        return item, _brep(context, _id_named(context, ids, name))
+
+    # An even chamfer of 1 on the top loop of a 10 cube: four prisms of 1/2 * 1 * 1 * 10,
+    # less the four corners where two of them overlap (1/3 each).
+    chamfer = 1000 - (4 * 0.5 * 10 - 4.0 / 3)
+    item, brep = solid("Chamfer Block")
+    h.equal(item["faces"], 10, "Chamfer Block faces: six and four chamfers")
+    h.bbox_equal(item["bbox"], [1695, -5, 0, 1705, 5, 10], "Chamfer Block box")
+    h.close(_volume(brep), chamfer, "Chamfer Block volume (981.333)", 1e-6)
+    # Even: the chamfer plane is where the distance in from the side and the distance down
+    # from the top add up to 1. Points a little either side of it, near each end of it.
+    h.ok(_inside(brep, 1700, -4.9, 9.05), "near the side, .1 in and .95 down is solid")
+    h.ok(not _inside(brep, 1700, -4.95, 9.1), "near the side, .05 in and .9 down is cut away")
+    h.ok(_inside(brep, 1700, -4.02, 9.97), "near the top, .98 in and .03 down is solid")
+    h.ok(not _inside(brep, 1700, -4.05, 9.98), "near the top, .95 in and .02 down is cut away")
+
+    # Then a fillet of 1 on the bottom loop of the chamfered solid: four quarter-round
+    # strips of (1 - pi/4) * 10, less the corner overlaps of (5/3 - pi/2) each.
+    item, brep = solid("Chamfer Then Fillet")
+    h.equal(item["faces"], 14, "Chamfer Then Fillet faces: six, four chamfers and four fillets")
+    h.close(_volume(brep), chamfer - (4 * (1 - pi / 4) * 10 - 4 * (5.0 / 3 - pi / 2)), "Chamfer Then Fillet volume", 1e-3)
+    h.equal(_surface_kinds(brep).get("cylinder", 0), 4, "four cylindrical fillets")
+
+    # [.2, 0, .2, 0]: the top and bottom edges of the loop (along x) round, right and left stay sharp.
+    item, brep = solid("Skipped Edges")
+    h.equal(item["faces"], 8, "Skipped Edges faces: six and two fillets")
+    h.close(_volume(brep), 8 - 2 * (1 - pi / 4) * 0.04 * 4, "Skipped Edges volume", 1e-6)
+    for box in _rounded_faces(brep):
+        h.close(_size3(box)[0], 4, "a fillet runs along x, the whole width", 1e-6)
+    h.ok(_inside(brep, 1741.99, 0, 0.99), "the right edge stays sharp")
+    h.ok(not _inside(brep, 1740, 0.99, 0.99), "the top edge is round")
+
+    # The middle block fails (a radius of 3 on a 2 cube) and warns; the chamfers before and
+    # after it both apply: two loops of 4 * 1/2 * .04 * 2 less 4 * .008 / 3 each.
+    item, brep = solid("Fail Then Keep")
+    h.equal(item["faces"], 14, "Fail Then Keep faces: six and eight chamfers")
+    h.close(_volume(brep), 8 - 2 * (0.16 - 4 * 0.008 / 3), "Fail Then Keep volume", 1e-6)
+
+    # The groove's rims, which the cut made, are filleted through a select part with at.
+    item, brep = solid("Grooved Post")
+    h.bbox_equal(item["bbox"], [1779, -1, 0, 1781, 1, 2], "Grooved Post box", 1e-6)
+    rims = [box for box in _rounded_faces(brep) if _size3(box)[2] < 0.05]
+    h.equal(len([box for box in rims if abs(box.Center.Z - 0.9) < 0.05]), 1, "a fillet at the lower rim")
+    h.equal(len([box for box in rims if abs(box.Center.Z - 1.1) < 0.05]), 1, "a fillet at the upper rim")
+
+    # A select part edits a solid already in the model: it keeps its id, it is reported as
+    # changed, and its face count grows by the two rim fillets.
+    before = context.object_ids()
+    h.ok(context.lm.RunText(GROOVED % {"name": "Id Post", "x": 1800}), "the grooved post builds: %s" % context.lm.LastSummary)
+    post_id = _id_named(context, context.added_ids_since(before), "Id Post")
+    plain = _brep(context, post_id)
+    faces_before = int(plain.Faces.Count)
+    volume_before = _volume(plain)
+    h.ok(context.lm.RunText("# Element: Boolean\n\n## Id Rims\n\n- select: Id Post\n- filletEdge:\n"
+                            "  - select: top\n    - at: .9, 1.1\n    - radius: .03\n"),
+         "the rims are filleted: %s" % context.lm.LastSummary)
+    h.contains(context.lm.LastSummary, "Objects changed: 1", "the post is reported as changed")
+    filleted = h.not_none(_object(context, post_id), "the post keeps its object id")
+    filleted = _brep(context, post_id)
+    h.ok(filleted.IsSolid, "the filleted post is a closed solid")
+    h.equal(int(filleted.Faces.Count), faces_before + 2, "two rim fillets more")
+    h.ok(_volume(filleted) < volume_before, "rounding a convex rim takes material away")
+    h.equal(int(brep.Faces.Count), faces_before + 2, "the fixture's post has the same faces")
+
+    h.compare_golden(context, "rhino--edges.json", added)
+
+
 # ---- Shapes -----------------------------------------------------------------
 
 
@@ -742,6 +1193,14 @@ def thin_parts_warn(context):
         context.lm.RunText(text % (1010, 1010))
         h.ok("close to the model's absolute tolerance" not in context.lm.LastSummary,
              "a .004 pocket at a tolerance of .001 should not warn: %s" % context.lm.LastSummary)
+
+        # An outline is as thin as the smaller extent of its points: a slot .005 wide.
+        context.doc.ModelAbsoluteTolerance = 0.01
+        context.lm.RunText("# Element: BooleanDifference\n\n## Plate\n\n- width: 2\n- height: 2\n- depth: .5\n"
+                           "- position: 1020, 0\n\n## Slot\n\n- points: (-.5, 0), (.5, 0), (.5, .005), (-.5, .005)\n"
+                           "- depth: through\n- position: 1020, 0\n- actions: subtract\n")
+        h.contains(context.lm.LastSummary, "a size of 0.005 is close to the model's absolute tolerance",
+                   "a .005 wide outline at a tolerance of .01 should warn")
     finally:
         context.doc.ModelAbsoluteTolerance = previous
 
@@ -1159,3 +1618,186 @@ def inlaid_stripe_example(context):
     h.ok(not _inside(knob, 0, -1, 2.95), "the recess is cut where the stripe sits")
     h.ok(_inside(stripe, 0, -1, 2.95), "the stripe fills it")
     h.equal(len(_objects_on(context, "Shop::Guides")), 0, "no trim curve or ring is left")
+
+
+
+# ---- Inlays, single cuts, positions ---------------------------------------------
+
+
+@SUITE.case("an inlay cuts the solids it reaches and stays; a failed combined cut falls back to one cutter at a time")
+def inlays(context):
+    ran, added, ids = _build(context, "inlays.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "inlays.md reported errors: %s" % summary)
+    h.equal(sorted([item["name"] for item in added]),
+            ["Fallback Plate", "Inlaid Plate", "Lone Inlay", "Stray Inlay", "Strip", "Swallower"],
+            "the plates, every inlay, and the cutter that failed alone; the hole cutter is consumed")
+
+    # A 3 by .5 strip, .1 deep, flush with the top of a 4 by 4 by 1 plate.
+    plate = h.by_name(added, "Inlaid Plate")
+    strip = h.by_name(added, "Strip")
+    plate_brep = _brep(context, _id_named(context, ids, "Inlaid Plate"))
+    strip_brep = _brep(context, _id_named(context, ids, "Strip"))
+    h.bbox_equal(plate["bbox"], [1898, -2, 0, 1902, 2, 1], "the plate keeps its box")
+    h.equal(plate["faces"], 11, "the plate: six faces and the five of its pocket")
+    h.close(_volume(plate_brep), 16 - 0.15, "the plate loses the strip's volume", 1e-6)
+    h.bbox_equal(strip["bbox"], [1898.5, -0.25, 0.9, 1901.5, 0.25, 1], "the strip as written")
+    h.equal(strip["faces"], 6, "the strip is uncut")
+    h.close(_volume(plate_brep) + _volume(strip_brep), 16, "plate and strip fill the plate's box", 1e-6)
+    h.equal(_layer_path(context, _id_named(context, ids, "Strip")), "Test_Inlays::strip", "the strip on its own layer")
+    h.equal(_layer_path(context, _id_named(context, ids, "Inlaid Plate")), "Test_Inlays::plate", "the plate on its layer")
+    h.ok(not _inside(plate_brep, 1900, 0, 0.95) and _inside(strip_brep, 1900, 0, 0.95), "the strip fills the pocket")
+
+    warnings = _warnings(summary)
+    h.equal(len(warnings), 3, "three warnings: %s" % summary)
+    h.contains(" ".join(warnings), "Part 'Stray Inlay' (line 29): reaches none of the element's kept solids, so it cuts nothing; the inlay is added as written.",
+               "an inlay that reaches nothing warns and is added")
+    h.contains(" ".join(warnings), "subtract parts but nothing to subtract from; cutters are added as solids.",
+               "an inlay with no kept solid in its element is added with the cutters' warning")
+    h.contains(" ".join(warnings), "Part 'Swallower' (line 71): could not cut 'Fallback Plate', together with the other cutters or on its own",
+               "the cutter that fails alone is named")
+    h.ok("boolean difference failed" not in summary, "the plate is not left for manual work")
+
+    # The hole still cuts: 16 - .25, with four walls.
+    fallback = h.by_name(added, "Fallback Plate")
+    fallback_brep = _brep(context, _id_named(context, ids, "Fallback Plate"))
+    h.equal(fallback["faces"], 10, "the fallback plate: six faces and four hole walls")
+    h.close(_volume(fallback_brep), 15.75, "the fallback plate has its hole", 1e-6)
+    h.bbox_equal(h.by_name(added, "Swallower")["bbox"], [1927, -3, -1, 1933, 3, 2], "the failed cutter, added as written")
+    h.equal(_layer_path(context, _id_named(context, ids, "Swallower")), "Test_Inlays::manual", "on its own layer")
+
+    h.compare_golden(context, "rhino--inlays.json", added)
+
+
+@SUITE.case("positions build one copy per place, owned in order and grouped")
+def patterns(context):
+    ran, added, ids = _build(context, "patterns.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "patterns.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "patterns.md warned: %s" % summary)
+    h.equal(len(added), 12, "five posts, three cones, the plate, two rings and the tube")
+    pi = 3.14159265358979
+
+    posts = sorted([item for item in added if item["name"] == "Posts"], key=lambda item: item["bbox"][0])
+    h.equal(len(posts), 5, "five posts from one part")
+    for index, item in enumerate(posts):
+        x = 2000 + 2 * index
+        h.bbox_equal(item["bbox"], [x - 0.25, -0.25, 0, x + 0.25, 0.25, 1], "post %d" % index)
+    # Posts[2] is the third copy, so the step moved the post at x = 2004.
+    layers = []
+    for object_id in ids:
+        obj = _object(context, object_id)
+        if str(obj.Attributes.Name) == "Posts":
+            box = obj.Geometry.GetBoundingBox(True)
+            layers.append((round(box.Center.X, 4), _layer_path(context, object_id)))
+    h.equal(sorted(layers), [(2000.0, "Test_Patterns"), (2002.0, "Test_Patterns"), (2004.0, "Test_Patterns::Picked"),
+                             (2006.0, "Test_Patterns"), (2008.0, "Test_Patterns")], "Posts[2] is the third post")
+    h.equal(_group_size(context, "posts"), 5, "all five posts in one Rhino group")
+
+    cones = sorted([item for item in added if item["name"] == "Cones"], key=lambda item: item["bbox"][0])
+    h.equal(len(cones), 3, "three revolved cones")
+    for index, item in enumerate(cones):
+        x = 2000 + 2 * index
+        h.bbox_equal(item["bbox"], [x - 0.5, 4.5, 0, x + 0.5, 5.5, 1], "cone %d" % index, 1e-6)
+    for object_id in ids:
+        if str(_object(context, object_id).Attributes.Name) == "Cones":
+            h.close(_volume(_brep(context, object_id)), pi * 0.25 / 3, "a cone's volume", 1e-6)
+
+    # Five holes of radius .2 through a 10 by 2 by .5 plate from one cutter part.
+    plate = h.by_name(added, "Perforated Plate")
+    h.equal(plate["faces"], 11, "the plate: six faces and five hole walls")
+    h.close(_volume(_brep(context, _id_named(context, ids, "Perforated Plate"))), 10 - 5 * pi * 0.04 * 0.5,
+            "the plate loses five holes", 1e-6)
+
+    rings = [item for item in added if item["name"] == "Rings"]
+    h.equal(len(rings), 2, "two ring curves")
+    h.ok(all(item["closed"] for item in rings), "the rings are closed curves")
+    h.bbox_equal(h.by_name(added, "Ring Tube")["bbox"], [1999.45, 19.45, -0.05, 2000.55, 20.55, 0.05],
+                 "the tube follows the first ring", 1e-4)
+
+    h.compare_golden(context, "rhino--patterns.json", added)
+
+
+MM = 1 / 25.4
+
+
+@SUITE.case("the knob and spring example builds in millimeters on its declared layers")
+def knob_and_spring_example(context):
+    tolerance = context.doc.ModelAbsoluteTolerance
+    before = context.object_ids()
+    ran = context.lm.RunText(h.read_text(context.example("knob-and-spring.md")))
+    added = context.added_since(before)
+    ids = context.added_ids_since(before)
+    summary = context.lm.LastSummary
+    h.ok(ran, "knob-and-spring.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "knob-and-spring.md warned: %s" % summary)
+    h.equal(context.doc.ModelAbsoluteTolerance, tolerance, "the document's tolerance is left as it was")
+    h.equal(sorted([item["name"] for item in added]), ["Base Plate", "Knob", "Spring"], "the spring's path is deleted")
+    pi = 3.14159265358979
+
+    # 60 by 40 by 5 mm at x = 300 mm, corners rounded at 6, top edges chamfered 1, four holes of 2.5.
+    plate = h.by_name(added, "Base Plate")
+    h.bbox_equal(plate["bbox"], [270 * MM, -20 * MM, 0, 330 * MM, 20 * MM, 5 * MM], "plate box", 1e-4)
+    h.equal(plate["faces"], 22, "plate: eight sides, two caps, eight chamfers, four holes")
+    area = 60 * 40 - (4 - pi) * 36
+    chamfer = 0.5 * (2 * (60 - 12) + 2 * (40 - 12)) + 0.5 * 2 * pi * (6 - 1.0 / 3)
+    holes = 4 * pi * 2.5 * 2.5 * 5
+    h.close(_volume(_brep(context, _id_named(context, ids, "Base Plate"))), (area * 5 - chamfer - holes) * MM ** 3,
+            "plate volume", (area * 5) * MM ** 3 * 1e-3)
+
+    # A cylinder of radius 12 and height 10 under a half ball of radius 12, standing on the plate.
+    knob = h.by_name(added, "Knob")
+    h.bbox_equal(knob["bbox"], [288 * MM, -12 * MM, 5 * MM, 312 * MM, 12 * MM, 27 * MM], "knob box", 1e-4)
+    knob_brep = _brep(context, _id_named(context, ids, "Knob"))
+    h.equal(_surface_kinds(knob_brep), {"plane": 1, "cylinder": 1, "sphere": 1}, "knob faces")
+    h.close(_volume(knob_brep), 2592 * pi * MM ** 3, "knob volume", 1e-6)
+
+    # Six turns of radius 8 and pitch 4 from z = 5, piped at radius 1.
+    spring = h.by_name(added, "Spring")
+    h.ok(spring["solid"], "the spring is a closed solid")
+    h.equal(spring["faces"], 3, "the spring: the pipe and two flat ends")
+    length = 6 * ((16 * pi) ** 2 + 16) ** 0.5
+    h.close(_volume(_brep(context, _id_named(context, ids, "Spring"))), pi * length * MM ** 3, "spring volume",
+            pi * length * MM ** 3 * 0.01)
+    h.close(spring["bbox"][0], 331 * MM, "spring reaches 9 mm left of its axis", 1e-3)
+    h.close(spring["bbox"][3], 349 * MM, "spring reaches 9 mm right of its axis", 1e-3)
+
+    h.equal(_layer_path(context, _id_named(context, ids, "Knob")), "Workshop::Knobs", "knob layer")
+    h.equal(_layer_rgb(context, "Workshop"), (128, 128, 128), "Workshop color")
+    h.equal(_layer_rgb(context, "Workshop::Plates"), (70, 130, 180), "Plates color")
+    h.equal(_layer_rgb(context, "Workshop::Knobs"), (255, 140, 0), "Knobs color")
+    h.equal(_layer_rgb(context, "Workshop::Springs"), (192, 192, 192), "Springs color")
+
+
+@SUITE.case("the bracket example draws a rounded end, fillets edge by edge, and inlays a label")
+def bracket_example(context):
+    before = context.object_ids()
+    ran = context.lm.RunText(h.read_text(context.example("bracket.md")))
+    added = context.added_since(before)
+    ids = context.added_ids_since(before)
+    summary = context.lm.LastSummary
+    h.ok(ran, "bracket.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "bracket.md warned: %s" % summary)
+    h.equal(sorted([item["name"] for item in added]), ["Bracket", "Label Strip"], "the hole cutters are consumed")
+    pi = 3.14159265358979
+
+    # A 6 by 2 body with a half circle of radius 1 on its end, .5 deep, at x = -20.
+    bracket = h.by_name(added, "Bracket")
+    h.bbox_equal(bracket["bbox"], [-20, 0, 0, -13, 2, 0.5], "bracket box", 1e-6)
+    h.equal(bracket["faces"], 16, "bracket: four sides, two caps, three fillets, two holes, a pocket of five")
+    # Fillets of .1 on the two long top edges and the arc, the flat end sharp. A fillet takes
+    # (1 - pi/4) * r * r per unit of length; round the arc its strip runs at about 1 - .0223.
+    strip = (1 - pi / 4) * 0.01
+    fillets = strip * 12 + strip * pi * (1 - 0.1 * (10 - 3 * pi) / (12 - 3 * pi))
+    expected = (12 + pi / 2) * 0.5 - 2 * pi * 0.04 * 0.5 - 2 * 0.5 * 0.05 - fillets
+    brep = _brep(context, _id_named(context, ids, "Bracket"))
+    h.close(_volume(brep), expected, "bracket volume", expected * 1e-3)
+    h.ok(_inside(brep, -19.98, 1, 0.49), "the flat end stays sharp")
+    h.ok(not _inside(brep, -17, 0.01, 0.49), "the long top edge is round")
+    h.ok(not _inside(brep, -19, 1, 0.25), "a hole goes through")
+    h.ok(not _inside(brep, -15, 1, 0.48), "the label pocket is cut")
+
+    label = h.by_name(added, "Label Strip")
+    h.bbox_equal(label["bbox"], [-16, 0.75, 0.45, -14, 1.25, 0.5], "the label strip as written", 1e-6)
+    h.equal(label["faces"], 6, "the label strip is uncut")
+    h.equal(_layer_path(context, _id_named(context, ids, "Label Strip")), "Shop::Labels", "label layer")

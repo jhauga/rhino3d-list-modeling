@@ -10,6 +10,7 @@ namespace ListModeling.Core.Syntax
   /// Reads the Markdown list format into a ListDocument.
   ///
   /// Structure:
+  ///   # Document               the document block: units, tolerance and layers (see ReadDocumentLine)
   ///   # Element: Type          starts an element (Type is Boolean, BooleanDifference, ...)
   ///   - key: value             before the first header: a default for every part in the element
   ///   ## Name                  a header; deeper headers ("###", "####", ...) nest under it
@@ -218,6 +219,10 @@ namespace ListModeling.Core.Syntax
       var open = new Stack<Node>();
       bool inHtmlComment = false;
 
+      // Lines of a "# Document" block, read into the settings when the block's lines end.
+      bool inDocument = false;
+      var documentNodes = new List<Node>();
+
       // A new definition joins the document once anything is written under it, so a bare
       // repeat of an earlier part rebuilds that part instead of shadowing it.
       void Commit(Place place)
@@ -239,6 +244,10 @@ namespace ListModeling.Core.Syntax
 
       void ApplyPending()
       {
+        foreach (var node in documentNodes)
+          ReadDocumentLine(doc.Settings, node, doc.Diagnostics);
+        documentNodes.Clear();
+
         if (pending.Count > 0)
         {
           var place = places.Count > 0 ? places[places.Count - 1] : null;
@@ -421,9 +430,24 @@ namespace ListModeling.Core.Syntax
           {
             if (element != null)
               FinishElement();
+            if (IsDocumentHeader(headerText))
+            {
+              // Not an element: its lines go to the settings until the next level 1 header.
+              element = null;
+              inDocument = true;
+              if (doc.Settings.Line == 0)
+                doc.Settings.Line = lineNumber;
+              else
+                doc.Diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, lineNumber,
+                  $"This '# Document' block continues the one on line {doc.Settings.Line}; where both say something, the later line wins."));
+              continue;
+            }
+            inDocument = false;
             StartElement(ParseElementHeader(headerText, lineNumber));
             continue;
           }
+
+          inDocument = false;
 
           if (element == null)
           {
@@ -474,6 +498,18 @@ namespace ListModeling.Core.Syntax
         if (bullet.Success)
         {
           var node = ReadNode(IndentWidth(bullet.Groups["indent"].Value), lineNumber, bullet.Groups["body"].Value);
+
+          if (inDocument)
+          {
+            while (open.Count > 0 && open.Peek().Indent >= node.Indent)
+              open.Pop();
+            if (open.Count == 0)
+              documentNodes.Add(node);
+            else
+              open.Peek().Children.Add(node);
+            open.Push(node);
+            continue;
+          }
 
           if (element == null)
           {
@@ -567,6 +603,8 @@ namespace ListModeling.Core.Syntax
       var muted = new List<Diagnostic>();
       var chain = definition.Chain();
 
+      // Each header's first edge block replaces the blocks the lines before it gave.
+      part.EdgeBlocksReplace = true;
       foreach (var node in elementDefaults)
         ApplyProperty(part, node, muted, null);
       foreach (var above in openPlaces)
@@ -574,8 +612,11 @@ namespace ListModeling.Core.Syntax
         if (above == place)
           break;
         if (above.Definition != null && !chain.Contains(above.Definition))
+        {
+          part.EdgeBlocksReplace = true;
           foreach (var node in above.Definition.Lines)
             ApplyProperty(part, node, muted, null);
+        }
       }
 
       var baseline = part.Clone();
@@ -585,11 +626,14 @@ namespace ListModeling.Core.Syntax
         // The layer a valueless select reads when the header's own lines name none.
         if (level == definition)
           inheritedLayer = part.LayerName;
+        part.EdgeBlocksReplace = true;
         foreach (var node in level.Lines)
           ApplyProperty(part, node, muted, baseline);
       }
+      part.EdgeBlocksReplace = true;
       foreach (var node in siteLines)
         ApplyProperty(part, node, muted, baseline);
+      part.EdgeBlocksReplace = false;
 
       ResolveCoordinates(part);
       FillPath(part, definition, place, openPlaces, chain);
@@ -670,6 +714,10 @@ namespace ListModeling.Core.Syntax
       return cleaned;
     }
 
+    /// <summary>"# Document", in any letter case and with nothing after it, starts the document block.</summary>
+    static bool IsDocumentHeader(string text)
+      => text.Trim().Equals("Document", StringComparison.OrdinalIgnoreCase);
+
     static Element ParseElementHeader(string text, int line)
     {
       // "Element: BooleanDifference", "Part: curve", or just "BooleanDifference".
@@ -707,6 +755,166 @@ namespace ListModeling.Core.Syntax
       return true;
     }
 
+    // ---- Document block -------------------------------------------------------------
+
+    /// <summary>
+    /// One top level line of a "# Document" block: units, tolerance or the layer tree.
+    /// A later line wins over an earlier one; an empty value drops what was said before.
+    /// </summary>
+    static void ReadDocumentLine(DocumentSettings settings, Node node, List<Diagnostic> diagnostics)
+    {
+      if (node.Key == null)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line, "Ignored: " + Truncate(node.Value, 60)));
+        return;
+      }
+
+      var value = node.Value;
+      switch (NormalizeKey(node.Key))
+      {
+        case "units":
+        case "unit":
+          if (value.Length == 0)
+            settings.Units = LengthUnit.Model;
+          else if (Units.TryParseUnit(value, out var unit) && unit != LengthUnit.Model)
+            settings.Units = unit;
+          else
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+              $"Unknown unit '{value}' in the document block; numbers without a unit stay in the document's units."));
+          IgnoreNested(node, diagnostics);
+          return;
+
+        case "tolerance":
+        case "absolutetolerance":
+          settings.Tolerance = ReadTolerance(value, node.Line, diagnostics);
+          IgnoreNested(node, diagnostics);
+          return;
+
+        case "layers":
+        case "layer":
+          if (value.Length > 0)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+              $"'layers' takes one nested line per layer; '{value}' is ignored."));
+          if (node.Children.Count == 0)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line, "'layers' has no layers nested under it."));
+          ReadLayerTree(settings.Layers, node.Children, diagnostics);
+          return;
+
+        default:
+          settings.Extra.Add(new KeyValuePair<string, string>(node.Key.Trim(), value));
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line,
+            $"Unknown document line '{node.Key.Trim()}' kept but not used."));
+          IgnoreNested(node, diagnostics);
+          return;
+      }
+    }
+
+    static void IgnoreNested(Node node, List<Diagnostic> diagnostics)
+    {
+      foreach (var child in node.Children)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, child.Line, "Ignored: " + Truncate(DescribeNode(child), 60)));
+    }
+
+    /// <summary>A length greater than zero; anything else warns and leaves the document's tolerance in use.</summary>
+    static Measure? ReadTolerance(string value, int line, List<Diagnostic> diagnostics)
+    {
+      if (value.Length == 0)
+        return null;
+      if (!Units.TryParse(value, out var measure, out var unknownUnit, out var error))
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+          error == null
+            ? $"Cannot read tolerance '{value}'; the document's tolerance is used."
+            : $"Cannot read tolerance '{value}': {error}; the document's tolerance is used."));
+        return null;
+      }
+      if (unknownUnit != null)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line, $"Unknown unit '{unknownUnit}' on tolerance; using the list's units."));
+      if (measure.Value <= 0)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+          $"Tolerance must be greater than zero, got '{value}'; the document's tolerance is used."));
+        return null;
+      }
+      return measure;
+    }
+
+    /// <summary>
+    /// Nested lines of "layers", one layer each: a name, optionally followed by a colon and
+    /// a color. Nesting gives the parent. A layer named twice at one level is one layer,
+    /// and a later color wins.
+    /// </summary>
+    static void ReadLayerTree(List<DocumentLayer> into, IEnumerable<Node> nodes, List<Diagnostic> diagnostics)
+    {
+      foreach (var node in nodes)
+      {
+        SplitLayerLine(node, out var name, out var color);
+        var segments = name.Split(new[] { "::" }, StringSplitOptions.None).Select(n => n.Trim().Trim('"').Trim()).ToList();
+        if (segments.Count == 0 || segments.Any(n => n.Length == 0))
+        {
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+            $"Layer line '{Truncate(DescribeNode(node), 40)}' has no name; it and the layers under it are ignored."));
+          continue;
+        }
+        if (color != null && !ColorParser.TryParse(color, out _))
+        {
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+            $"Color '{color}' for layer '{segments[segments.Count - 1]}' not recognized; the layer keeps its color."));
+          color = null;
+        }
+
+        // "Parent::Child" on one line is the same as nesting the child under its parent.
+        var level = into;
+        DocumentLayer layer = null;
+        for (int i = 0; i < segments.Count; i++)
+        {
+          bool last = i == segments.Count - 1;
+          layer = level.FirstOrDefault(l => string.Equals(l.Name, segments[i], StringComparison.OrdinalIgnoreCase));
+          if (layer == null)
+          {
+            layer = new DocumentLayer(segments[i], last ? color : null, node.Line);
+            level.Add(layer);
+          }
+          else if (last && color != null)
+            layer.Color = color;
+          level = layer.Children;
+        }
+        ReadLayerTree(layer.Children, node.Children, diagnostics);
+      }
+    }
+
+    /// <summary>
+    /// A layer line's name and color. The name is the key when the line has one. Otherwise
+    /// the text splits at its last colon when what follows reads as a color, and is all
+    /// name when it does not.
+    /// </summary>
+    static void SplitLayerLine(Node node, out string name, out string color)
+    {
+      // A key followed by "::" is the start of a path, which the line reads as text.
+      if (node.Key != null && !node.Value.StartsWith(":", StringComparison.Ordinal))
+      {
+        name = node.Key.Trim();
+        color = node.Value.Length == 0 ? null : node.Value;
+        return;
+      }
+
+      var text = node.Key != null ? node.Key.Trim() + ":" + node.Value : node.Value.Trim();
+      name = text;
+      color = null;
+      int colon = text.LastIndexOf(':');
+      // A colon that is half of "::" separates layers, not a name from its color.
+      if (colon <= 0 || text[colon - 1] == ':')
+        return;
+      var after = text.Substring(colon + 1).Trim();
+      if (after.Length == 0)
+        name = text.Substring(0, colon).Trim();
+      else if (ColorParser.TryParse(after, out _))
+      {
+        name = text.Substring(0, colon).Trim();
+        color = after;
+      }
+    }
+
     // ---- Properties ---------------------------------------------------------------
 
     /// <summary>
@@ -739,8 +947,36 @@ namespace ListModeling.Core.Syntax
         case "filletedges":
         case "fillet":
         case "fillets":
-          ApplyFillet(part, node, diagnostics);
+          ApplyEdgeBlock(part, node, EdgeBlockKind.Fillet, diagnostics);
           return;
+
+        case "chamferedge":
+        case "chamferedges":
+        case "chamfer":
+        case "chamfers":
+          ApplyEdgeBlock(part, node, EdgeBlockKind.Chamfer, diagnostics);
+          return;
+
+        case "points":
+          ApplyPoints(part, node, diagnostics);
+          return;
+
+        case "positions":
+          ApplyPositions(part, node, diagnostics);
+          return;
+
+        case "cornerradius":
+        case "cornerradii":
+          ApplyCornerRadius(part, value, line, diagnostics);
+          break;
+
+        case "turns":
+          ApplyTurns(part, value, line, diagnostics);
+          break;
+
+        case "pitch":
+          part.Pitch = ParseMeasure(part, value, "pitch", line, diagnostics);
+          break;
 
         case "layercolor":
         case "color":
@@ -936,7 +1172,38 @@ namespace ListModeling.Core.Syntax
         case "filletedges":
         case "fillet":
         case "fillets":
-          part.Fillet = from.Fillet?.Clone();
+        case "chamferedge":
+        case "chamferedges":
+        case "chamfer":
+        case "chamfers":
+          // An empty block of either kind drops every block the headers above gave.
+          part.EdgeBlocks.Clear();
+          foreach (var block in from.EdgeBlocks)
+            part.EdgeBlocks.Add(block.Clone());
+          part.EdgeBlocksReplace = false;
+          return true;
+        case "points":
+          part.Outline = from.Outline == null ? null : new List<OutlineSegment>(from.Outline);
+          if (part.Shape == PartShape.Points && from.Shape != PartShape.Points)
+          {
+            part.Shape = from.Shape;
+            part.ShapeSet = from.ShapeSet;
+          }
+          return true;
+        case "cornerradius":
+        case "cornerradii":
+          part.CornerRadii.Clear();
+          part.CornerRadii.AddRange(from.CornerRadii);
+          return true;
+        case "turns":
+          part.Turns = from.Turns;
+          return true;
+        case "positions":
+          part.Positions.Clear();
+          part.Positions.AddRange(from.Positions);
+          return true;
+        case "pitch":
+          part.Pitch = from.Pitch;
           return true;
         case "actions":
         case "action":
@@ -1108,26 +1375,59 @@ namespace ListModeling.Core.Syntax
       part.RadiusStations.AddRange(stations);
     }
 
-    // ---- Fillets ----------------------------------------------------------------------
+    // ---- Edge blocks: fillets and chamfers ----------------------------------------------
+
+    /// <summary>The words an edge block's messages use, so a fillet's read as they always have.</summary>
+    sealed class EdgeWords
+    {
+      EdgeWords(string key, string noun, string size, string sizes, string done)
+      {
+        Key = key;
+        Noun = noun;
+        Size = size;
+        Sizes = sizes;
+        Done = done;
+      }
+
+      public static readonly EdgeWords Fillet = new EdgeWords("filletEdge", "Fillet", "radius", "radius", "filleted");
+      public static readonly EdgeWords Chamfer = new EdgeWords("chamferEdge", "Chamfer", "distance", "distance", "chamfered");
+
+      public static EdgeWords For(EdgeBlockKind kind) => kind == EdgeBlockKind.Chamfer ? Chamfer : Fillet;
+
+      /// <summary>filletEdge or chamferEdge.</summary>
+      public string Key { get; }
+      /// <summary>Fillet or Chamfer, at the start of a message.</summary>
+      public string Noun { get; }
+      /// <summary>radius or distance.</summary>
+      public string Size { get; }
+      public string Sizes { get; }
+      /// <summary>filleted or chamfered.</summary>
+      public string Done { get; }
+    }
 
     /// <summary>
-    /// Reads a filletEdge block. Each "select" picks loops by index (0 the start, 1 the
-    /// end) and the "radius" after it gives one value per loop, or a bracketed list that
-    /// goes edge by edge. "select: top", "front" or "right" opens a group that counts loops
-    /// along a world axis instead of along the part's depth.
+    /// Reads a filletEdge or chamferEdge block. Each "select" picks loops by index (0 the
+    /// start, 1 the end) and the "radius" (a chamfer's "distance") after it gives one value
+    /// per loop, or a bracketed list that goes edge by edge, where 0 skips an edge.
+    /// "select: top", "front" or "right" opens a group that counts loops along a world axis
+    /// instead of along the part's depth; inside it, "at" picks loops by their coordinate.
+    ///
+    /// The first block of a header replaces the blocks the headers above gave; the ones
+    /// after it in the same header are added to it, and run in the order written.
     /// </summary>
-    static void ApplyFillet(Part part, Node node, List<Diagnostic> diagnostics)
+    static void ApplyEdgeBlock(Part part, Node node, EdgeBlockKind kind, List<Diagnostic> diagnostics)
     {
+      var words = EdgeWords.For(kind);
       if (node.Value.Length > 0)
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
-          $"filletEdge takes nested 'select' and 'radius' lines; '{node.Value}' is ignored."));
+          $"{words.Key} takes nested 'select' and '{words.Size}' lines; '{node.Value}' is ignored."));
 
       var spec = new FilletSpec();
-      ReadFilletLines(part, node.Children, FilletAxis.Extrusion, spec, diagnostics);
+      ReadFilletLines(part, node.Children, FilletAxis.Extrusion, spec, words, diagnostics);
 
       foreach (var selection in spec.Selections.ToList())
       {
-        if (selection.Loops.Count == 0)
+        if (selection.LoopCount == 0)
         {
           spec.Selections.Remove(selection);
           continue;
@@ -1135,40 +1435,60 @@ namespace ListModeling.Core.Syntax
         if (selection.Radii.Count == 0)
         {
           diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, selection.Line,
-            "Fillet select has no radius; those edges are not filleted."));
+            $"{words.Noun} select has no {words.Size}; those edges are not {words.Done}."));
           spec.Selections.Remove(selection);
           continue;
         }
-        if (selection.Radii.Any(entry => entry.Any(m => m.Value <= 0)))
+        // A whole loop needs a size; inside an edge by edge list a 0 skips that edge.
+        if (selection.Radii.Any(entry => entry.Count == 1 ? entry[0].Value <= 0 : entry.Any(m => m.Value < 0)))
         {
           diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, selection.Line,
-            "Fillet radius must be greater than zero; those edges are not filleted."));
+            $"{words.Noun} {words.Size} must be greater than zero; those edges are not {words.Done}."));
           spec.Selections.Remove(selection);
           continue;
         }
-        if (selection.Radii.Count > selection.Loops.Count)
+        if (selection.Radii.Count > selection.LoopCount)
         {
           diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, selection.Line,
-            $"Fillet select names {selection.Loops.Count} loop(s) but gives {selection.Radii.Count} radius entries; the extra entries are ignored."));
-          selection.Radii.RemoveRange(selection.Loops.Count, selection.Radii.Count - selection.Loops.Count);
+            $"{words.Noun} select names {selection.LoopCount} loop(s) but gives {selection.Radii.Count} {words.Sizes} entries; the extra entries are ignored."));
+          selection.Radii.RemoveRange(selection.LoopCount, selection.Radii.Count - selection.LoopCount);
         }
+      }
+
+      if (part.EdgeBlocksReplace)
+      {
+        part.EdgeBlocks.Clear();
+        part.EdgeBlocksReplace = false;
       }
 
       if (spec.Selections.Count == 0)
       {
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
-          "filletEdge has no usable 'select' and 'radius' pair; no edges are filleted."));
-        part.Fillet = null;
+          $"{words.Key} has no usable 'select' and '{words.Size}' pair; no edges are {words.Done}."));
         return;
       }
-      part.Fillet = spec;
+      part.EdgeBlocks.Add(new EdgeBlock(kind, spec, node.Line));
     }
 
-    static void ReadFilletLines(Part part, List<Node> nodes, FilletAxis axis, FilletSpec spec, List<Diagnostic> diagnostics)
+    static void ReadFilletLines(Part part, List<Node> nodes, FilletAxis axis, FilletSpec spec, EdgeWords words, List<Diagnostic> diagnostics)
     {
       FilletSelection last = null;
       List<List<Measure>> waitingRadii = null;
       int waitingLine = 0;
+
+      void Start(FilletSelection selection, Node node)
+      {
+        last = selection;
+        spec.Selections.Add(last);
+        if (waitingRadii != null)
+        {
+          last.Radii.AddRange(waitingRadii);
+          waitingRadii = null;
+        }
+        if (node.Children.Count > 0)
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Children[0].Line,
+            "Lines nested under a numbered select are ignored."));
+      }
 
       foreach (var node in nodes)
       {
@@ -1190,28 +1510,46 @@ namespace ListModeling.Core.Syntax
                 $"'select: {node.Value}' counts loops along the same axis as '{canonical}': 0 is the lowest loop, 1 the highest."));
             if (node.Children.Count == 0)
               diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
-                $"'select: {node.Value}' needs nested 'select' and 'radius' lines."));
-            ReadFilletLines(part, node.Children, faceAxis, spec, diagnostics);
+                $"'select: {node.Value}' needs nested 'select' and '{words.Size}' lines."));
+            ReadFilletLines(part, node.Children, faceAxis, spec, words, diagnostics);
             continue;
           }
 
-          last = new FilletSelection(axis, node.Line);
-          last.Loops.AddRange(ReadLoops(node.Value, node.Line, diagnostics));
-          spec.Selections.Add(last);
-          if (waitingRadii != null)
-          {
-            last.Radii.AddRange(waitingRadii);
-            waitingRadii = null;
-          }
-          if (node.Children.Count > 0)
-            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Children[0].Line,
-              "Lines nested under a numbered select are ignored."));
+          var selection = new FilletSelection(axis, node.Line);
+          selection.Loops.AddRange(ReadLoops(node.Value, node.Line, words, diagnostics));
+          Start(selection, node);
           continue;
         }
 
-        if (key == "radius" || key == "r" || key == "radii")
+        if (key == "at")
         {
-          var radii = ReadRadiusList(part, node.Value, node.Line, diagnostics);
+          if (axis == FilletAxis.Extrusion)
+          {
+            last = null;
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+              "'at' picks loops by their coordinate inside a face group (select: top, front or right); it is ignored here."));
+            continue;
+          }
+          var selection = new FilletSelection(axis, node.Line);
+          foreach (var item in SplitTopLevel(StripEnclosing(node.Value)))
+          {
+            var coordinate = ParseMeasure(part, item, "loop coordinate", node.Line, diagnostics);
+            if (coordinate.HasValue)
+              selection.Planes.Add(coordinate.Value);
+          }
+          if (selection.Planes.Count == 0)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+              $"'at' names no coordinate; nothing is {words.Done} for it."));
+          Start(selection, node);
+          continue;
+        }
+
+        bool size = words == EdgeWords.Fillet
+          ? key == "radius" || key == "r" || key == "radii"
+          : key == "distance" || key == "distances" || key == "d";
+        if (size)
+        {
+          var radii = ReadRadiusList(part, node.Value, node.Line, words.Noun.ToLowerInvariant() + " " + words.Size, diagnostics);
           if (last != null && last.Radii.Count == 0)
             last.Radii.AddRange(radii);
           else if (last == null && waitingRadii == null)
@@ -1221,20 +1559,20 @@ namespace ListModeling.Core.Syntax
           }
           else
             diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
-              "This select already has a radius; the second one is ignored."));
+              $"This select already has a {words.Size}; the second one is ignored."));
           continue;
         }
 
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
-          $"Unknown filletEdge line '{Truncate(DescribeNode(node), 40)}' ignored."));
+          $"Unknown {words.Key} line '{Truncate(DescribeNode(node), 40)}' ignored."));
       }
 
       if (waitingRadii != null)
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, waitingLine,
-          "Fillet radius has no select to go with; it is ignored."));
+          $"{words.Noun} {words.Size} has no select to go with; it is ignored."));
     }
 
-    static List<int> ReadLoops(string text, int line, List<Diagnostic> diagnostics)
+    static List<int> ReadLoops(string text, int line, EdgeWords words, List<Diagnostic> diagnostics)
     {
       var loops = new List<int>();
       foreach (var token in StripEnclosing(text).Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
@@ -1246,15 +1584,15 @@ namespace ListModeling.Core.Syntax
         }
         else
           diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
-            $"Fillet select '{token.Trim()}' is not 0 (the start loop) or 1 (the end loop); it is ignored."));
+            $"{words.Noun} select '{token.Trim()}' is not 0 (the start loop) or 1 (the end loop); it is ignored."));
       }
       if (loops.Count == 0)
-        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line, "Fillet select names no loop; nothing is filleted for it."));
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line, $"{words.Noun} select names no loop; nothing is {words.Done} for it."));
       return loops;
     }
 
-    /// <summary>".1, .02" is one value per loop; "[.1, .2], .3" fillets the first loop edge by edge.</summary>
-    static List<List<Measure>> ReadRadiusList(Part part, string text, int line, List<Diagnostic> diagnostics)
+    /// <summary>".1, .02" is one value per loop; "[.1, .2], .3" goes edge by edge on the first loop.</summary>
+    static List<List<Measure>> ReadRadiusList(Part part, string text, int line, string name, List<Diagnostic> diagnostics)
     {
       var result = new List<List<Measure>>();
       foreach (var item in SplitTopLevel(text))
@@ -1265,7 +1603,7 @@ namespace ListModeling.Core.Syntax
           : new List<string> { item };
         foreach (var value in inner)
         {
-          var measure = ParseMeasure(part, value, "fillet radius", line, diagnostics);
+          var measure = ParseMeasure(part, value, name, line, diagnostics);
           if (measure.HasValue)
             entry.Add(measure.Value);
         }
@@ -1314,6 +1652,233 @@ namespace ListModeling.Core.Syntax
       }
     }
 
+    // ---- Outlines ---------------------------------------------------------------------
+
+    /// <summary>
+    /// "points" gives the part an outline: "(0, 0), (4, 0), (4, 2)" on one line, or one line
+    /// per point nested under it, where "arc: mx, my, ex, ey" and "bezier: ax, ay, bx, by,
+    /// ex, ey" curve from the point before them. A line that cannot be read is an error.
+    /// </summary>
+    static void ApplyPoints(Part part, Node node, List<Diagnostic> diagnostics)
+    {
+      var segments = new List<OutlineSegment>();
+      if (node.Value.Length > 0)
+      {
+        foreach (var item in SplitTopLevel(node.Value))
+        {
+          if (item.Length < 2 || item[0] != '(' || item[item.Length - 1] != ')')
+          {
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, node.Line,
+              $"Cannot read point '{item}' in 'points'; on one line, write each pair in parentheses: (0, 0), (4, 0), (4, 2)."));
+            part.HasError = true;
+            continue;
+          }
+          var segment = ReadSegment(part, OutlineSegmentKind.Line, item, node.Line, diagnostics);
+          if (segment != null)
+            segments.Add(segment);
+        }
+        if (node.Children.Count > 0)
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Children[0].Line,
+            "'points' has pairs on its own line; the lines nested under it are ignored."));
+      }
+      else
+      {
+        foreach (var child in node.Children)
+        {
+          OutlineSegmentKind kind;
+          string text = child.Value;
+          switch (child.Key == null ? "" : NormalizeKey(child.Key))
+          {
+            case "":
+            case "line":
+              kind = OutlineSegmentKind.Line;
+              break;
+            case "arc":
+              kind = OutlineSegmentKind.Arc;
+              break;
+            case "bezier":
+              kind = OutlineSegmentKind.Bezier;
+              break;
+            default:
+              diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, child.Line,
+                $"Cannot read outline line '{Truncate(DescribeNode(child), 40)}'; write a pair, 'arc: mx, my, ex, ey' or 'bezier: ax, ay, bx, by, ex, ey'."));
+              part.HasError = true;
+              continue;
+          }
+          var segment = ReadSegment(part, kind, text, child.Line, diagnostics);
+          if (segment != null)
+            segments.Add(segment);
+          foreach (var nested in child.Children)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, nested.Line, "Ignored: " + Truncate(DescribeNode(nested), 60)));
+        }
+      }
+
+      if (segments.Count > 0 && segments[0].Kind != OutlineSegmentKind.Line)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, segments[0].Line,
+          $"An outline starts with a plain pair, the point it starts from; line {segments[0].Line} is '{segments[0].Kind.ToString().ToLowerInvariant()}'."));
+        part.HasError = true;
+      }
+
+      part.Outline = segments;
+      part.Shape = PartShape.Points;
+      part.ShapeSet = true;
+    }
+
+    /// <summary>
+    /// "positions" builds one copy of the part per pair, in order, in place of its position:
+    /// "(10, 10), (30, 10)" on one line, or one pair per nested line. A pair that cannot be
+    /// read is an error; a third number, which position reads as the offset, is ignored here.
+    /// </summary>
+    static void ApplyPositions(Part part, Node node, List<Diagnostic> diagnostics)
+    {
+      var pairs = new List<KeyValuePair<string, int>>();
+      if (node.Value.Length > 0)
+      {
+        foreach (var item in SplitTopLevel(node.Value))
+        {
+          if (item.Length < 2 || item[0] != '(' || item[item.Length - 1] != ')')
+          {
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, node.Line,
+              $"Cannot read position '{item}' in 'positions'; on one line, write each pair in parentheses: (10, 10), (30, 10)."));
+            part.HasError = true;
+            continue;
+          }
+          pairs.Add(new KeyValuePair<string, int>(item, node.Line));
+        }
+        if (node.Children.Count > 0)
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Children[0].Line,
+            "'positions' has pairs on its own line; the lines nested under it are ignored."));
+      }
+      else
+      {
+        foreach (var child in node.Children)
+        {
+          if (child.Key != null)
+          {
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, child.Line,
+              $"Cannot read position '{Truncate(DescribeNode(child), 40)}'; write one pair per line: 10, 10."));
+            part.HasError = true;
+            continue;
+          }
+          pairs.Add(new KeyValuePair<string, int>(child.Value, child.Line));
+          foreach (var nested in child.Children)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, nested.Line, "Ignored: " + Truncate(DescribeNode(nested), 60)));
+        }
+      }
+
+      var positions = new List<PlanePosition>();
+      foreach (var pair in pairs)
+      {
+        var items = SplitTopLevel(StripEnclosing(pair.Key));
+        if (items.Count < 2)
+        {
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, pair.Value,
+            $"Cannot read '{pair.Key}' in 'positions': a position takes two numbers."));
+          part.HasError = true;
+          continue;
+        }
+        if (items.Count > 2)
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, pair.Value,
+            $"'positions' takes pairs on the profile plane; the rest of '{pair.Key}' is ignored."));
+        var a = ParseMeasure(part, items[0], "position", pair.Value, diagnostics);
+        var b = ParseMeasure(part, items[1], "position", pair.Value, diagnostics);
+        if (a.HasValue && b.HasValue)
+          positions.Add(new PlanePosition(a.Value, b.Value, pair.Value));
+      }
+
+      part.Positions.Clear();
+      part.Positions.AddRange(positions);
+    }
+
+    /// <summary>The numbers of one outline line, as many as its kind takes; null when they cannot be read.</summary>
+    static OutlineSegment ReadSegment(Part part, OutlineSegmentKind kind, string text, int line, List<Diagnostic> diagnostics)
+    {
+      var items = SplitTopLevel(StripEnclosing(text));
+      int wanted = OutlineSegment.ValueCount(kind);
+      if (items.Count != wanted)
+      {
+        string what = kind == OutlineSegmentKind.Arc ? "'arc' takes four numbers: a point on the arc, then where it ends"
+          : kind == OutlineSegmentKind.Bezier ? "'bezier' takes six numbers: two control points, then where it ends"
+          : "a point takes two numbers";
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, line, $"Cannot read '{text}' in 'points': {what}."));
+        part.HasError = true;
+        return null;
+      }
+
+      var values = new List<Measure>();
+      foreach (var item in items)
+      {
+        var measure = ParseMeasure(part, item, "point", line, diagnostics);
+        if (!measure.HasValue)
+          return null;
+        values.Add(measure.Value);
+      }
+      return new OutlineSegment(kind, values, line);
+    }
+
+    /// <summary>One to four corner radii, like CSS border-radius. A negative one warns and leaves its corner sharp.</summary>
+    static void ApplyCornerRadius(Part part, string value, int line, List<Diagnostic> diagnostics)
+    {
+      var radii = new List<Measure>();
+      foreach (var item in SplitTopLevel(StripEnclosing(value)))
+      {
+        var measure = ParseMeasure(part, item, "corner radius", line, diagnostics);
+        if (!measure.HasValue)
+          continue;
+        if (measure.Value.Value < 0)
+        {
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+            $"Corner radius '{item}' is negative; that corner stays sharp."));
+          radii.Add(new Measure(0, measure.Value.Unit));
+          continue;
+        }
+        radii.Add(measure.Value);
+      }
+      if (radii.Count > 4)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+          "cornerRadius takes up to four values (top left, top right, bottom right, bottom left); the rest are ignored."));
+        radii.RemoveRange(4, radii.Count - 4);
+      }
+      part.CornerRadii.Clear();
+      part.CornerRadii.AddRange(radii);
+    }
+
+    /// <summary>A helix's turns: a plain number, fractions and arithmetic allowed. A unit on it is ignored with a warning.</summary>
+    static void ApplyTurns(Part part, string value, int line, List<Diagnostic> diagnostics)
+    {
+      if (!Units.TryParse(value, out var measure, out var unknownUnit, out var error))
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, line,
+          error == null ? $"Cannot read turns '{value}'." : $"Cannot read turns '{value}': {error}."));
+        part.HasError = true;
+        return;
+      }
+      if (measure.Unit != LengthUnit.Model || unknownUnit != null)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+          $"Turns are a count; the unit on '{value}' is ignored."));
+      part.Turns = measure.Value;
+    }
+
+    /// <summary>
+    /// True when an outline can enclose an area: it has an arc or a Bezier curve, or three
+    /// points that are not the same pair (a last pair that repeats the first does not count).
+    /// </summary>
+    static bool EnclosesArea(List<OutlineSegment> outline)
+    {
+      if (outline.Count >= 2 && outline.Any(s => s.Kind != OutlineSegmentKind.Line))
+        return true;
+      var points = new List<string>();
+      foreach (var segment in outline)
+      {
+        var key = string.Join(",", segment.Values.Select(v => v.ToString()));
+        if (!points.Contains(key))
+          points.Add(key);
+      }
+      return points.Count >= 3;
+    }
+
     // ---- Single values ---------------------------------------------------------------
 
     static void ApplyShape(Part part, string value, int line, List<Diagnostic> diagnostics)
@@ -1336,6 +1901,15 @@ namespace ListModeling.Core.Syntax
           return;
         case "square":
           part.Shape = PartShape.Square;
+          return;
+        case "points":
+        case "outline":
+          part.Shape = PartShape.Points;
+          return;
+        case "helix":
+        case "spiral":
+        case "coil":
+          part.Shape = PartShape.Helix;
           return;
         case "circle":
         case "round":
@@ -1520,6 +2094,12 @@ namespace ListModeling.Core.Syntax
           case "select":
             part.Actions.Add(PartAction.Select);
             break;
+          case "revolve":
+            part.Actions.Add(PartAction.Revolve);
+            break;
+          case "inlay":
+            part.Actions.Add(PartAction.Inlay);
+            break;
           case "surface":
             diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
               "Action 'surface' is planned; the profile curve is created instead."));
@@ -1558,7 +2138,8 @@ namespace ListModeling.Core.Syntax
     }
 
     static bool IsGeneratorAction(PartAction action)
-      => action == PartAction.Extrude || action == PartAction.Curve || action == PartAction.Pipe || action == PartAction.Select;
+      => action == PartAction.Extrude || action == PartAction.Curve || action == PartAction.Pipe
+      || action == PartAction.Select || action == PartAction.Revolve;
 
     static string ActionWord(PartAction action) => action.ToString().ToLowerInvariant();
 
@@ -1586,7 +2167,8 @@ namespace ListModeling.Core.Syntax
       "layercolor", "color", "colour", "orientation", "shape", "sides", "height", "width",
       "depth", "thickness", "distance", "length", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
-      "actions", "action", "curve", "rail", "select", "deselect", "value",
+      "actions", "action", "curve", "rail", "select", "deselect", "value", "cornerradius", "cornerradii",
+      "turns", "pitch",
     };
 
     /// <summary>Keys that give a part a shape, a size or a position, which steps do not use.</summary>
@@ -1594,6 +2176,7 @@ namespace ListModeling.Core.Syntax
     {
       "shape", "sides", "height", "width", "radius", "r", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
+      "points", "cornerradius", "cornerradii", "turns", "pitch", "positions",
     };
 
     /// <summary>
@@ -2042,9 +2625,22 @@ namespace ListModeling.Core.Syntax
       var missing = new List<string>();
       bool nonPositive = false;
 
+      // A helix has no area, so only a curve part can be one; a select part reads no shape.
+      if (part.Shape == PartShape.Helix && generator != PartGenerator.Curve && generator != PartGenerator.Select)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': a helix is a curve; write 'actions: curve' and build a pipe along it with 'curve: {part.Name}'."));
+        return;
+      }
+
       if (generator == PartGenerator.Select)
       {
         ValidateSelect(part, family, diagnostics);
+      }
+      else if (generator == PartGenerator.Revolve)
+      {
+        ValidateRevolve(part, diagnostics);
       }
       else if (generator == PartGenerator.Pipe)
       {
@@ -2068,7 +2664,23 @@ namespace ListModeling.Core.Syntax
           }
         }
 
-        if (part.Shape == PartShape.Square)
+        if (part.Shape == PartShape.Helix)
+        {
+          ValidateHelix(part, missing, diagnostics);
+        }
+        else if (part.Shape == PartShape.Points)
+        {
+          // An outline is its points; width, height and radius are not used.
+          if (part.Outline == null || part.Outline.Count == 0)
+            missing.Add("points");
+          else if (!part.HasError && !EnclosesArea(part.Outline))
+          {
+            part.HasError = true;
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+              $"Part '{part.DisplayName}': an outline needs three points, or an arc or a Bezier curve, to enclose an area."));
+          }
+        }
+        else if (part.Shape == PartShape.Square)
         {
           // A square has one side, so whichever of width and height is written is both.
           // When both are written and differ, the runner warns and uses the width.
@@ -2086,12 +2698,23 @@ namespace ListModeling.Core.Syntax
         }
         // Only an extruded part needs a depth. Testing "has a curve action" here instead
         // let "extrude, curve" through validation and the runner then dropped the part.
-        if (!part.Depth.HasValue && !part.DepthThrough && generator == PartGenerator.Extrude) missing.Add("depth");
+        if (!part.Depth.HasValue && !part.DepthThrough && generator == PartGenerator.Extrude && part.Shape != PartShape.Helix)
+          missing.Add("depth");
 
         // A negative depth extrudes the other way; only a zero depth has no extent at all.
-        nonPositive = part.Height.HasValue && part.Height.Value.Value <= 0 ||
-                      part.Width.HasValue && part.Width.Value.Value <= 0 ||
-                      part.Depth.HasValue && part.Depth.Value.Value == 0;
+        bool outline = part.Shape == PartShape.Points;
+        bool helix = part.Shape == PartShape.Helix;
+        nonPositive = !outline && part.Height.HasValue && part.Height.Value.Value <= 0 ||
+                      !outline && part.Width.HasValue && part.Width.Value.Value <= 0 ||
+                      !helix && part.Depth.HasValue && part.Depth.Value.Value == 0;
+
+        if (!helix && (part.Turns.HasValue || part.Pitch.HasValue))
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
+            $"Part '{part.DisplayName}': turns and pitch are only read by a helix."));
+
+        if (part.CornerRadii.Count > 0 && part.Shape != PartShape.Rectangle && part.Shape != PartShape.Square)
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+            $"Part '{part.DisplayName}': cornerRadius applies to rectangles and squares only; it is ignored."));
       }
 
       if (missing.Count > 0)
@@ -2112,24 +2735,109 @@ namespace ListModeling.Core.Syntax
       {
         // "through" is measured from the solids a cutter cuts, so a part that is not a
         // cutter has no depth at all.
-        if (part.Role != PartRole.Subtract)
+        if (part.Role == PartRole.Inlay)
+        {
+          // An inlay stays in the model as it is written, so it needs a depth of its own.
+          part.HasError = true;
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+            $"Part '{part.DisplayName}': an inlay cannot be depth 'through', because it stays as it is written; give it a depth."));
+        }
+        else if (part.Role != PartRole.Subtract)
         {
           part.HasError = true;
           diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
             $"Part '{part.DisplayName}': depth 'through' only applies to subtract parts."));
         }
-        else if (part.Fillet != null)
+        else if (part.EdgeBlocks.Count > 0)
           diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
-            $"Part '{part.DisplayName}': filletEdge does nothing on a through cutter; it is ignored."));
+            $"Part '{part.DisplayName}': {EdgeKeys(part)} {(EdgeKinds(part) > 1 ? "do nothing on a through cutter; they are" : "does nothing on a through cutter; it is")} ignored."));
       }
 
-      if (part.Fillet != null && generator != PartGenerator.Extrude)
+      // Edge blocks round or bevel an extruded solid as it is made, or the solids a select part reads.
+      if (part.EdgeBlocks.Count > 0 && generator != PartGenerator.Extrude && generator != PartGenerator.Select)
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
-          $"Part '{part.DisplayName}': filletEdge applies to extruded parts only; it is ignored."));
+          $"Part '{part.DisplayName}': {EdgeKeys(part)} {(EdgeKinds(part) > 1 ? "apply to extruded parts only; they are" : "applies to extruded parts only; it is")} ignored."));
 
       if (part.CurveName != null && generator != PartGenerator.Pipe)
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
           $"Part '{part.DisplayName}': 'curve' is only read by pipe parts."));
+
+      if (part.Positions.Count > 0 && generator == PartGenerator.Select)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': positions are ignored on a select part, which reads solids already in the model."));
+      else if (part.Positions.Count > 0 && generator == PartGenerator.Pipe)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': positions are ignored on a pipe, which follows its curve."));
+    }
+
+    /// <summary>
+    /// A helix is a curve: it needs a radius, turns, and a rise, from pitch (per turn) or
+    /// from depth (the whole rise). Pitch wins when both are written. Anything but
+    /// "actions: curve" is an error, because a helix has no area to extrude.
+    /// </summary>
+    static void ValidateHelix(Part part, List<string> missing, List<Diagnostic> diagnostics)
+    {
+      if (!part.Width.HasValue) missing.Add("radius");
+      if (!part.Turns.HasValue) missing.Add("turns");
+      if (!part.Pitch.HasValue && !part.Depth.HasValue) missing.Add("pitch");
+
+      if (part.Pitch.HasValue && part.Depth.HasValue)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': a helix with both pitch and depth uses pitch; depth is ignored."));
+
+      if (part.Turns.HasValue && part.Turns.Value == 0)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line, $"Part '{part.DisplayName}': a helix needs turns other than zero."));
+      }
+      var rise = part.Pitch ?? part.Depth;
+      if (rise.HasValue && rise.Value.Value == 0)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': a helix needs a {(part.Pitch.HasValue ? "pitch" : "depth")} other than zero."));
+      }
+    }
+
+    /// <summary>
+    /// A revolve turns its outline a full turn around the depth axis: it needs points, and
+    /// the first number of every pair (control points included) is a distance from the axis,
+    /// which is never negative. Width, height and depth are not used.
+    /// </summary>
+    static void ValidateRevolve(Part part, List<Diagnostic> diagnostics)
+    {
+      if (part.Shape != PartShape.Points || part.Outline == null || part.Outline.Count == 0)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': revolve needs an outline from 'points': distance from the axis, then height along it."));
+        return;
+      }
+
+      foreach (var segment in part.Outline)
+      {
+        for (int i = 0; i < segment.Values.Count; i += 2)
+        {
+          if (segment.Values[i].Value < 0)
+          {
+            part.HasError = true;
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, segment.Line,
+              $"Part '{part.DisplayName}': a revolve's points are a distance from the axis, then a height; '{segment.Values[i]}' is a negative distance."));
+            break;
+          }
+        }
+      }
+
+      if (!part.HasError && !EnclosesArea(part.Outline))
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': an outline needs three points, or an arc or a Bezier curve, to enclose an area."));
+      }
+
+      if (part.CornerRadii.Count > 0)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': cornerRadius applies to rectangles and squares only; it is ignored."));
     }
 
     /// <summary>
@@ -2160,7 +2868,10 @@ namespace ListModeling.Core.Syntax
           $"Part '{part.DisplayName}': an action on line {part.UnreadableActionLine} could not be read, so none of its steps run."));
       }
 
-      if (part.StepsIgnoreShape)
+      if (part.Positions.Count > 0)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': positions are ignored on a sequence; its steps act on what is selected."));
+      else if (part.StepsIgnoreShape)
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
           $"Part '{part.DisplayName}': steps act on what is selected; its shape, dimensions and position are not used."));
     }
@@ -2172,6 +2883,17 @@ namespace ListModeling.Core.Syntax
     /// </summary>
     static void ValidateSelect(Part part, ElementFamily family, List<Diagnostic> diagnostics)
     {
+      // A solid read from the model has no depth axis of its own to number loops along.
+      foreach (var block in part.EdgeBlocks)
+      {
+        var numbered = block.Spec.Selections.FirstOrDefault(s => s.Axis == FilletAxis.Extrusion);
+        if (numbered == null)
+          continue;
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, numbered.Line,
+          $"Part '{part.DisplayName}': a select part reads solids that have no depth axis of their own; write its {block.Word} selects inside a face group (select: top, front or right)."));
+      }
+
       if (part.SelectTarget?.Problem != null)
       {
         part.HasError = true;
@@ -2198,6 +2920,11 @@ namespace ListModeling.Core.Syntax
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
           $"Part '{part.DisplayName}': select reads existing solids; its dimensions, shape and position are not used."));
     }
+
+    /// <summary>filletEdge, chamferEdge, or both, as a part's blocks are written.</summary>
+    static string EdgeKeys(Part part) => string.Join(" and ", part.EdgeBlocks.Select(b => b.Word).Distinct());
+
+    static int EdgeKinds(Part part) => part.EdgeBlocks.Select(b => b.Kind).Distinct().Count();
 
     static string Truncate(string text, int max)
       => text.Length <= max ? text : text.Substring(0, max) + "...";

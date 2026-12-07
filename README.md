@@ -2,14 +2,15 @@
 
 A Rhino 8 plugin that models geometry from a Markdown list. Each part in the
 list names its layer, color, orientation, height, width, depth, position and
-action, and can round its edges or run as a pipe along a curve; elements
-combine parts with boolean operations, and can cut into solids already in the
-model. Values written once on a header reach every part below it. Write the
+action; a part can be drawn from points, turned into a solid of revolution,
+rounded or beveled along its edges, inlaid in another, built at several places,
+or run as a pipe along a curve or a helix. Elements combine parts with boolean
+operations, and can cut into solids already in the model. Values written once on a header reach every part below it. Write the
 list in a file or in the plugin's dockable panel, run it, and the parts appear
 on their layers. Select existing objects and the plugin writes the list for
 you.
 
-Current version: `0.0.0-alpha.1.3.0` (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: `0.0.0-alpha.2.0.0` (see [CHANGELOG.md](CHANGELOG.md)).
 
 ![A board with two mount holes modeled from the example list](docs/assets/banner.gif)
 
@@ -126,6 +127,9 @@ See [docs/usage.md](docs/usage.md) for the prompts and panel in detail.
 - `# Element: <Type>` starts an element: `Boolean`, `BooleanDifference`,
   `BooleanUnion`, or a planned surface type (`Loft`, `Revolve`, `Sweep1`,
   `Sweep2`).
+- An optional `# Document` block sets the `units` of numbers written without
+  one, the `tolerance` the run works at, and a tree of `layers` with their
+  colors, made before anything is built.
 - `## <Name>` starts a part; `### group:<id>` nests grouped parts that act as
   one selection. Headers nest to any depth, and a header with deeper headers
   under it is a container whose values every part below it starts from.
@@ -140,15 +144,20 @@ See [docs/usage.md](docs/usage.md) for the prompts and panel in detail.
   `1.25in/2`.
 - `shape` is `rectangle` by default; `square` takes one side, `circle` and
   `polygon:N` take a single `radius` (which implies a circle on its own), and
-  `ellipse` uses width and height as its two radii.
+  `ellipse` uses width and height as its two radii. `points` draws any outline
+  from straight lines, arcs and Bezier curves; `cornerRadius` rounds the corners
+  of a rectangle or a square; `shape: helix` with `turns` and `pitch` is a curve
+  a pipe can follow.
 - `x-position`, `y-position` and `z-position` set one world coordinate whatever
   the orientation. A negative `depth` extrudes the other way, and
-  `depth: through` cuts through every kept solid of the element.
+  `depth: through` cuts through every kept solid of the element. `positions`
+  builds one copy of a part at each place it lists.
 - `LayerName` is optional everywhere; a part without one is built on the
   current layer. `Shop::Posts`, `"Shop", "Posts"` and a nested bullet all name
   a layer inside another.
-- `actions` is how the part is made, `extrude`, `curve` or `pipe`, optionally
-  followed by what its solid does, `subtract` or `union`. `select` takes
+- `actions` is how the part is made, `extrude`, `curve`, `pipe` or `revolve`,
+  optionally followed by what its solid does, `subtract`, `union` or `inlay`
+  (cut the solids it reaches and stay as its own object). `select` takes
   objects already in the model, by layer, by header or by object name, and
   edits its solids in place.
 - Steps run in order on what is selected: a header whose own lines hold
@@ -159,8 +168,10 @@ See [docs/usage.md](docs/usage.md) for the prompts and panel in detail.
 - A target names objects for a step: `Knob` is everything the header `Knob`
   built (a container's name reaches everything under it), `Knob[0]` one of
   them, `group:<id>` a group, and `Shop::Plate` a layer.
-- `filletEdge` rounds edge loops of an extruded part, one radius per loop or
-  edge by edge.
+- `filletEdge` rounds and `chamferEdge` bevels edge loops of an extruded part,
+  one size per loop or edge by edge, where `0` skips an edge. A header can hold
+  several blocks, applied in order; `at` picks a loop by its coordinate, and a
+  `select` part's blocks reach the edges a cut made.
 - `pipe` builds a tube of a given `radius` along the part named by `curve`;
   the radius can change along the curve.
 
@@ -174,15 +185,25 @@ See [docs/usage.md](docs/usage.md) for the prompts and panel in detail.
   - select: 1
   - radius: .25
 - actions: extrude
+
+## Knob
+
+- points: (0, 0), (1.5, 0), (1.5, .5), (1, 1.5), (0, 1.5)
+- position: 4, 0
+- actions: revolve
 ```
 
 The full reference, including the axis table, the fillet edge order and color
 formats, is in [docs/syntax.md](docs/syntax.md). Complete examples are
 [examples/circuit-board.md](examples/circuit-board.md),
 [examples/filleted-post.md](examples/filleted-post.md),
-[examples/plate-with-feet.md](examples/plate-with-feet.md) and
+[examples/plate-with-feet.md](examples/plate-with-feet.md),
 [examples/inlaid-stripe.md](examples/inlaid-stripe.md), which uses steps to
-inlay a stripe in a knob.
+inlay a stripe in a knob,
+[examples/knob-and-spring.md](examples/knob-and-spring.md), a millimeter list
+with a document block, a revolved knob and a spring along a helix, and
+[examples/bracket.md](examples/bracket.md), a bracket drawn from points with
+fillets edge by edge, a row of holes and an inlaid label.
 
 A longer walk-through of writing a parts list, with small standalone scripts
 that build one in Rhino and in FreeCAD:
@@ -238,9 +259,10 @@ the golden file workflow and the two checks that have to be done by hand.
 ## Roadmap
 
 The long-term goal is publishing to the Rhino package marketplace as
-`list-modeling`. The syntax is built to grow: fillets and pipes are in, and
-surface elements (loft, revolve, sweep, patch, cap) and the remaining tooling
-(chamfer, blend) come next, as described in [docs/roadmap.md](docs/roadmap.md).
+`list-modeling`. The syntax is built to grow: fillets, chamfers, pipes, outlines
+from points and solids of revolution are in, and surface elements (loft, sweep,
+patch, cap) and blends come next, as described in
+[docs/roadmap.md](docs/roadmap.md).
 Task-level work is tracked in [TODO.md](TODO.md).
 
 ## License

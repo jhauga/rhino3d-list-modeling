@@ -5,6 +5,60 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.0-alpha.2.0.0] - 2026-12-06
+
+### Added
+
+- `# Document` block at the top of a list: `units` for numbers written
+  without one, `tolerance` for the run, and `layers`, a tree of layer names
+  and colors that is created before anything is built. A list may hold only a
+  document block, to make layers.
+- Outlines from `points`: straight lines, arcs through a point and Bezier
+  curves, on any orientation, for solids, cutters, curves and revolves, with
+  one side face per segment.
+- `cornerRadius` rounds the corners of a rectangle or a square, all at once
+  or corner by corner.
+- `revolve` action: a solid of revolution from an outline around the part's
+  depth axis.
+- `shape: helix` with `turns` and `pitch`: a curve a pipe can follow.
+- `chamferEdge`, on the pattern of `filletEdge`, with a `distance`.
+- A header can hold several edge blocks, applied in the order written; a
+  block that fails leaves the solid as it was and the blocks after it still
+  run.
+- `at` in a face group picks the loop at a coordinate.
+- Edge blocks on a `select` part, which reach edges a cut made.
+- `inlay` role: a part that cuts the solids it reaches and stays as its own
+  object.
+- `positions`: one part built at several places, owned in order and grouped.
+- Unit cases, fixtures with golden baselines and in-Rhino cases for all of
+  the above; example lists `examples/knob-and-spring.md` and
+  `examples/bracket.md`; a unit test that parses every list example in the
+  documentation.
+- The progress suite grades every object of the model as exact, match, near
+  or missing, writes inventories of both sides, and reports an accuracy.
+
+### Changed
+
+- `tests/progress.md` builds the whole module of `tests/progress.3dm` in a
+  new document.
+- A level 1 `# Document` header opens the document block. It used to start an
+  element of an unknown type.
+- A radius of `0` inside an edge by edge list skips that edge. It used to
+  drop the whole select with a warning.
+- When a cut with several cutters fails, the cutters are tried one at a time
+  and the one that fails is named.
+- A list paints the parent layers it declares; before, only the layer a part
+  was built on took a color.
+- Edge blocks on a `select` part are applied. They used to be ignored with a
+  warning.
+- The warnings about parts and pipes close to the tolerance name the
+  document block's `tolerance` as a remedy.
+
+### Fixed
+
+- Two examples in `docs/syntax.md` referred to a group part that the list
+  they continue did not define.
+
 ## [0.0.0-alpha.1.3.0] - 2026-11-21
 
 ### Added

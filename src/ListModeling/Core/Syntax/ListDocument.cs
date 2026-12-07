@@ -9,24 +9,75 @@ namespace ListModeling.Core.Syntax
 
   /// <summary>
   /// Profile drawn before the depth is applied. A square is a rectangle with one side for
-  /// both axes. New members go at the end: the Steps route reads its option index as one.
+  /// both axes; Points is an outline drawn from the part's points; Helix is a curve that
+  /// winds around the depth axis, for a pipe to follow. New members go at the end: the
+  /// Steps route reads its option index as one, and offers the first four only.
   /// </summary>
-  public enum PartShape { Rectangle, Circle, Ellipse, Polygon, Square }
+  public enum PartShape { Rectangle, Circle, Ellipse, Polygon, Square, Points, Helix }
+
+  /// <summary>How one line of a points outline reaches its end from the point before it.</summary>
+  public enum OutlineSegmentKind { Line, Arc, Bezier }
 
   /// <summary>
-  /// One word of a part's "actions" value. Extrude, Curve, Pipe and Select say how the
-  /// geometry is made; Subtract and Union say what the resulting solid does in its element.
+  /// One line of a points outline, measured on the profile plane from the part's position.
+  /// Values hold pairs in order: a line's end (x, y); an arc's point on the way and its end
+  /// (mx, my, ex, ey); a cubic Bezier curve's two control points and its end (ax, ay, bx,
+  /// by, ex, ey). The first segment is always a line: its pair is where the outline starts.
   /// </summary>
-  public enum PartAction { Extrude, Subtract, Union, Curve, Pipe, Select }
+  public sealed class OutlineSegment
+  {
+    public OutlineSegment(OutlineSegmentKind kind, IList<Measure> values, int line)
+    {
+      Kind = kind;
+      Values = new List<Measure>(values).AsReadOnly();
+      Line = line;
+    }
+
+    public OutlineSegmentKind Kind { get; }
+    public IReadOnlyList<Measure> Values { get; }
+    public int Line { get; }
+
+    /// <summary>How many numbers a segment of a kind is written with.</summary>
+    public static int ValueCount(OutlineSegmentKind kind)
+      => kind == OutlineSegmentKind.Arc ? 4 : kind == OutlineSegmentKind.Bezier ? 6 : 2;
+  }
+
+  /// <summary>
+  /// One word of a part's "actions" value. Extrude, Curve, Pipe, Select and Revolve say how
+  /// the geometry is made; Subtract, Union and Inlay say what the resulting solid does in
+  /// its element. New members go at the end.
+  /// </summary>
+  public enum PartAction { Extrude, Subtract, Union, Curve, Pipe, Select, Revolve, Inlay }
 
   /// <summary>
   /// How a part makes its geometry: the first slot of its actions. Select takes the solids
-  /// already on the part's layer instead of making new ones.
+  /// already on the part's layer instead of making new ones; Revolve turns the part's
+  /// outline a full turn around its depth axis.
   /// </summary>
-  public enum PartGenerator { Extrude, Curve, Pipe, Select }
+  public enum PartGenerator { Extrude, Curve, Pipe, Select, Revolve }
 
-  /// <summary>What a part's solid does in its element: the second slot of its actions.</summary>
-  public enum PartRole { Keep, Subtract, Union }
+  /// <summary>
+  /// What a part's solid does in its element: the second slot of its actions. An inlay
+  /// cuts the kept solids it reaches, as subtract does, and then stays as its own object.
+  /// </summary>
+  public enum PartRole { Keep, Subtract, Union, Inlay }
+
+  /// <summary>One place of a part built at several places: two coordinates on its profile plane.</summary>
+  public readonly struct PlanePosition
+  {
+    public PlanePosition(Measure a, Measure b, int line)
+    {
+      A = a;
+      B = b;
+      Line = line;
+    }
+
+    /// <summary>First plane coordinate, as position's first value.</summary>
+    public Measure A { get; }
+    /// <summary>Second plane coordinate, as position's second value.</summary>
+    public Measure B { get; }
+    public int Line { get; }
+  }
 
   /// <summary>
   /// The direction fillet loops are counted along. Extrusion follows the part's own depth
@@ -98,9 +149,70 @@ namespace ListModeling.Core.Syntax
       => Line > 0 ? $"{Level} (line {Line}): {Message}" : $"{Level}: {Message}";
   }
 
+  /// <summary>One layer of a document block's layer tree: a name, an optional color, and the layers under it.</summary>
+  public sealed class DocumentLayer
+  {
+    public DocumentLayer(string name, string color, int line)
+    {
+      Name = name;
+      Color = color;
+      Line = line;
+    }
+
+    /// <summary>One level of a layer path, never holding "::".</summary>
+    public string Name { get; }
+    /// <summary>The color as written, in any form LayerColor accepts; null when the line gives none.</summary>
+    public string Color { get; set; }
+    public int Line { get; }
+    public List<DocumentLayer> Children { get; } = new List<DocumentLayer>();
+  }
+
+  /// <summary>
+  /// What a "# Document" block says about the whole list: the unit of numbers written
+  /// without one, the absolute tolerance the run works at, and the layers to make first.
+  /// </summary>
+  public sealed class DocumentSettings
+  {
+    /// <summary>Line of the first "# Document" header; 0 when the list has none.</summary>
+    public int Line { get; set; }
+
+    /// <summary>The unit of every number written without one. Model means the document's units.</summary>
+    public LengthUnit Units { get; set; } = LengthUnit.Model;
+
+    /// <summary>The absolute tolerance the run works at in place of the document's; null for the document's.</summary>
+    public Measure? Tolerance { get; set; }
+
+    /// <summary>The layer tree, top level first, in the order written.</summary>
+    public List<DocumentLayer> Layers { get; } = new List<DocumentLayer>();
+
+    /// <summary>Lines of the block the parser did not recognize, kept so the writer can round-trip them.</summary>
+    public List<KeyValuePair<string, string>> Extra { get; } = new List<KeyValuePair<string, string>>();
+
+    public bool HasBlock => Line > 0;
+
+    /// <summary>Every declared layer with its full "Parent::Child" path, parents first.</summary>
+    public IEnumerable<KeyValuePair<string, DocumentLayer>> LayerPaths()
+    {
+      var stack = new Stack<KeyValuePair<string, DocumentLayer>>();
+      for (int i = Layers.Count - 1; i >= 0; i--)
+        stack.Push(new KeyValuePair<string, DocumentLayer>(Layers[i].Name, Layers[i]));
+      while (stack.Count > 0)
+      {
+        var item = stack.Pop();
+        yield return item;
+        var children = item.Value.Children;
+        for (int i = children.Count - 1; i >= 0; i--)
+          stack.Push(new KeyValuePair<string, DocumentLayer>(item.Key + "::" + children[i].Name, children[i]));
+      }
+    }
+  }
+
   /// <summary>The whole list: a sequence of elements plus what the parser had to say about it.</summary>
   public sealed class ListDocument
   {
+    /// <summary>The "# Document" block; empty settings when the list has none.</summary>
+    public DocumentSettings Settings { get; } = new DocumentSettings();
+
     public List<Element> Elements { get; } = new List<Element>();
     public List<Diagnostic> Diagnostics { get; } = new List<Diagnostic>();
 
@@ -183,10 +295,12 @@ namespace ListModeling.Core.Syntax
   }
 
   /// <summary>
-  /// One "select" line of a filletEdge block with the radius that goes with it.
-  /// Loops lists the selected loop indices (0 or 1) along Axis. Radii has one entry per
-  /// loop, in the same order: one value fillets the whole loop, several values go edge by
-  /// edge. Fewer entries than loops means the last entry repeats.
+  /// One "select" or "at" line of an edge block with the radius (or chamfer distance) that
+  /// goes with it. Loops lists the selected loop indices (0 or 1) along Axis; Planes lists
+  /// the world coordinates an "at" line picks loops at, inside a face group, and is empty
+  /// when the loops are numbered. Radii has one entry per loop or plane, in the same
+  /// order: one value covers the whole loop, several values go edge by edge, where 0
+  /// skips an edge. Fewer entries than loops means the last entry repeats.
   /// </summary>
   public sealed class FilletSelection
   {
@@ -199,12 +313,17 @@ namespace ListModeling.Core.Syntax
     public FilletAxis Axis { get; }
     public int Line { get; }
     public List<int> Loops { get; } = new List<int>();
+    public List<Measure> Planes { get; } = new List<Measure>();
     public List<List<Measure>> Radii { get; } = new List<List<Measure>>();
+
+    /// <summary>How many loops the selection names, by number or by coordinate.</summary>
+    public int LoopCount => Loops.Count + Planes.Count;
 
     public FilletSelection Clone()
     {
       var copy = new FilletSelection(Axis, Line);
       copy.Loops.AddRange(Loops);
+      copy.Planes.AddRange(Planes);
       foreach (var entry in Radii)
         copy.Radii.Add(new List<Measure>(entry));
       return copy;
@@ -212,8 +331,8 @@ namespace ListModeling.Core.Syntax
   }
 
   /// <summary>
-  /// A part's filletEdge block: selections in the order written. When two selections name
-  /// the same edge, the first one wins.
+  /// The selections of one filletEdge or chamferEdge block, in the order written. When two
+  /// selections name the same edge, the first one wins.
   /// </summary>
   public sealed class FilletSpec
   {
@@ -226,6 +345,32 @@ namespace ListModeling.Core.Syntax
         copy.Selections.Add(selection.Clone());
       return copy;
     }
+  }
+
+  /// <summary>What an edge block does to the edges it selects.</summary>
+  public enum EdgeBlockKind { Fillet, Chamfer }
+
+  /// <summary>
+  /// One filletEdge or chamferEdge block of a part. A part's blocks are applied in the
+  /// order written, each to the solid the block before it left.
+  /// </summary>
+  public sealed class EdgeBlock
+  {
+    public EdgeBlock(EdgeBlockKind kind, FilletSpec spec, int line)
+    {
+      Kind = kind;
+      Spec = spec;
+      Line = line;
+    }
+
+    public EdgeBlockKind Kind { get; }
+    public FilletSpec Spec { get; }
+    public int Line { get; }
+
+    /// <summary>The key the block is written with.</summary>
+    public string Word => Kind == EdgeBlockKind.Chamfer ? "chamferEdge" : "filletEdge";
+
+    public EdgeBlock Clone() => new EdgeBlock(Kind, Spec.Clone(), Line);
   }
 
   /// <summary>
@@ -294,8 +439,41 @@ namespace ListModeling.Core.Syntax
     /// </summary>
     public List<RadiusStation> RadiusStations { get; } = new List<RadiusStation>();
 
-    /// <summary>The filletEdge block; null when the part has none.</summary>
-    public FilletSpec Fillet { get; set; }
+    /// <summary>
+    /// The filletEdge and chamferEdge blocks, in the order written. The blocks a header
+    /// writes replace all the blocks it got from the headers above it.
+    /// </summary>
+    public List<EdgeBlock> EdgeBlocks { get; } = new List<EdgeBlock>();
+
+    /// <summary>The selections of the first filletEdge block; null when the part has none.</summary>
+    public FilletSpec Fillet => EdgeBlocks.FirstOrDefault(b => b.Kind == EdgeBlockKind.Fillet)?.Spec;
+
+    /// <summary>
+    /// Set when a header's lines start: its first edge block replaces the ones from above,
+    /// and the blocks after it in the same header are added to it.
+    /// </summary>
+    internal bool EdgeBlocksReplace { get; set; }
+
+    /// <summary>The outline a "points" line gives, in order; null when the part has none.</summary>
+    public List<OutlineSegment> Outline { get; set; }
+
+    /// <summary>
+    /// "cornerRadius" values as written, one to four, for a rectangle or a square: like CSS
+    /// border-radius, top left, top right, bottom right, bottom left.
+    /// </summary>
+    public List<Measure> CornerRadii { get; } = new List<Measure>();
+
+    /// <summary>
+    /// The places a "positions" line gives, in order: one copy of the part is built at each,
+    /// in place of its position. Empty when the part is built once.
+    /// </summary>
+    public List<PlanePosition> Positions { get; } = new List<PlanePosition>();
+
+    /// <summary>A helix's number of turns, fractions allowed; negative winds the other way. Null when not written.</summary>
+    public double? Turns { get; set; }
+
+    /// <summary>A helix's rise per turn; null when not written, and then depth gives the whole rise.</summary>
+    public Measure? Pitch { get; set; }
 
     /// <summary>Action words as written, unknown words left out.</summary>
     public List<PartAction> Actions { get; } = new List<PartAction>();
@@ -356,13 +534,14 @@ namespace ListModeling.Core.Syntax
             case PartAction.Curve: return PartGenerator.Curve;
             case PartAction.Pipe: return PartGenerator.Pipe;
             case PartAction.Select: return PartGenerator.Select;
+            case PartAction.Revolve: return PartGenerator.Revolve;
           }
         }
         return PartGenerator.Extrude;
       }
     }
 
-    /// <summary>The first of subtract or union in the actions; keep when none is named. A curve always keeps.</summary>
+    /// <summary>The first of subtract, union or inlay in the actions; keep when none is named. A curve always keeps.</summary>
     public PartRole Role
     {
       get
@@ -375,6 +554,8 @@ namespace ListModeling.Core.Syntax
             return PartRole.Subtract;
           if (action == PartAction.Union)
             return PartRole.Union;
+          if (action == PartAction.Inlay)
+            return PartRole.Inlay;
         }
         return PartRole.Keep;
       }
@@ -382,7 +563,7 @@ namespace ListModeling.Core.Syntax
 
     /// <summary>
     /// One word summing up the actions: curve, pipe or select for those generators,
-    /// otherwise the role of the extruded solid (subtract, union), or extrude when it is
+    /// otherwise the role of the solid (subtract, union), or extrude or revolve when it is
     /// simply kept.
     /// </summary>
     public PartAction PrimaryAction
@@ -399,14 +580,16 @@ namespace ListModeling.Core.Syntax
         {
           case PartRole.Subtract: return PartAction.Subtract;
           case PartRole.Union: return PartAction.Union;
-          default: return PartAction.Extrude;
+          case PartRole.Inlay: return PartAction.Inlay;
+          default: return Generator == PartGenerator.Revolve ? PartAction.Revolve : PartAction.Extrude;
         }
       }
     }
 
     public bool HasAction(PartAction action) => Actions.Contains(action);
 
-    public bool HasAllDimensions => Height.HasValue && Width.HasValue && Depth.HasValue;
+    public bool HasAllDimensions
+      => Shape == PartShape.Points ? Outline != null && Depth.HasValue : Height.HasValue && Width.HasValue && Depth.HasValue;
 
     public string DisplayName
       => string.IsNullOrEmpty(Group) ? Name
@@ -434,7 +617,10 @@ namespace ListModeling.Core.Syntax
         PositionB = PositionB,
         Offset = Offset,
         CurveName = CurveName,
-        Fillet = Fillet?.Clone(),
+        EdgeBlocksReplace = EdgeBlocksReplace,
+        Outline = Outline == null ? null : new List<OutlineSegment>(Outline),
+        Turns = Turns,
+        Pitch = Pitch,
         HasProperties = HasProperties,
         HasError = HasError,
         IsSequence = IsSequence,
@@ -443,6 +629,10 @@ namespace ListModeling.Core.Syntax
         UnreadableActionLine = UnreadableActionLine,
       };
       copy.RadiusStations.AddRange(RadiusStations);
+      copy.CornerRadii.AddRange(CornerRadii);
+      copy.Positions.AddRange(Positions);
+      foreach (var block in EdgeBlocks)
+        copy.EdgeBlocks.Add(block.Clone());
       copy.Coordinates.AddRange(Coordinates);
       copy.Actions.AddRange(Actions);
       copy.Steps.AddRange(Steps);

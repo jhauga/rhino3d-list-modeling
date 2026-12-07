@@ -98,7 +98,10 @@ object is not reachable.
 
 - Both scripting members and the scripted `Import` route accept `.md` and
   `.txt`. Markdown that is not list syntax is ignored line by line with info
-  diagnostics, so a note with prose around the list still runs.
+  diagnostics, so a note with prose around the list still runs. A level 1
+  heading that reads exactly `Document` is list syntax: it opens the block that
+  sets the list's units, tolerance and layers, so a note that uses that heading
+  for prose should word it differently.
 - One undo record per run, named after the file.
 - No modal dialog from `RunFile`, `RunText` or scripted `Import`.
 - The embedded list can be read and written through `GetEmbeddedList` and

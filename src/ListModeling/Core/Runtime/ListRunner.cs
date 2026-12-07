@@ -13,6 +13,11 @@ namespace ListModeling.Core.Runtime
   /// <summary>
   /// Turns a parsed list into document objects. One undo record per run.
   ///
+  /// The list's "# Document" block is read first: its units say what a number without a
+  /// unit means, its tolerance replaces the document's for every operation of the run
+  /// (the document's own setting is never changed), and its layers are made, parents
+  /// first, before anything is built.
+  ///
   /// Every curve part in the list is built first, so a pipe can follow a curve that is
   /// written anywhere in the list. Then, per element:
   ///   each part is made by its generator (an extruded profile, a profile curve, a pipe
@@ -35,7 +40,12 @@ namespace ListModeling.Core.Runtime
   public sealed partial class ListRunner
   {
     readonly RhinoDoc _doc;
-    readonly double _tolerance;
+
+    /// <summary>The absolute tolerance the run works at: the list's, or the document's when the list gives none.</summary>
+    double _tolerance;
+
+    /// <summary>The unit of numbers written without one: the list's, or Model for the document's units.</summary>
+    LengthUnit _listUnit = LengthUnit.Model;
 
     public ListRunner(RhinoDoc doc)
     {
@@ -75,8 +85,10 @@ namespace ListModeling.Core.Runtime
     {
       var report = new RunReport(sourceName);
       report.AddDiagnostics(list.Diagnostics);
+      ApplySettings(list.Settings, report);
 
-      if (list.Elements.Count == 0)
+      // A list may only declare layers; anything else without an element builds nothing.
+      if (list.Elements.Count == 0 && list.Settings.Layers.Count == 0)
       {
         report.Errors.Add("No '# Element:' headers found; nothing to build.");
         return report;
@@ -86,6 +98,7 @@ namespace ListModeling.Core.Runtime
       var groups = new Dictionary<string, List<Guid>>(StringComparer.OrdinalIgnoreCase);
       try
       {
+        BuildDeclaredLayers(list.Settings, report);
         BuildCurvesFirst(list, report);
         foreach (var element in list.Elements)
           RunElement(element, report, groups);
@@ -106,6 +119,73 @@ namespace ListModeling.Core.Runtime
       return report;
     }
 
+    // ---- Document settings ---------------------------------------------------
+
+    /// <summary>
+    /// The list's unit and tolerance for this run. The tolerance is a length, so a plain
+    /// number in it is in the list's unit. Saying which tolerance the run uses, once, when
+    /// it is not the document's, explains booleans that behave unlike the document's own.
+    /// </summary>
+    void ApplySettings(DocumentSettings settings, RunReport report)
+    {
+      _listUnit = settings.Units;
+      _tolerance = _doc.ModelAbsoluteTolerance;
+      if (!settings.Tolerance.HasValue)
+        return;
+
+      double tolerance = ToModel(settings.Tolerance.Value);
+      if (!(tolerance > 0))
+        return;
+      _tolerance = tolerance;
+      if (Math.Abs(tolerance - _doc.ModelAbsoluteTolerance) > 1e-12)
+        report.Messages.Add($"This run works at an absolute tolerance of {Fine(tolerance)}, as the list's '# Document' block says; the document's own setting ({Fine(_doc.ModelAbsoluteTolerance)}) is unchanged.");
+    }
+
+    /// <summary>
+    /// The layers the document block declares, parents first, in the order written. A layer
+    /// that exists already takes the color written for it; one without a color keeps its own.
+    /// </summary>
+    void BuildDeclaredLayers(DocumentSettings settings, RunReport report)
+    {
+      foreach (var layer in settings.Layers)
+        BuildDeclaredLayer(layer, Guid.Empty, string.Empty, report);
+    }
+
+    void BuildDeclaredLayer(DocumentLayer layer, Guid parentId, string parentPath, RunReport report)
+    {
+      var path = parentPath.Length == 0 ? layer.Name : parentPath + ModelComponent.NamePathSeparator + layer.Name;
+      Color? color = null;
+      if (layer.Color != null && ColorParser.TryParse(layer.Color, out Color parsed))
+        color = parsed;
+
+      int index = _doc.Layers.FindByFullPath(path, -1);
+      if (index >= 0)
+      {
+        var existing = _doc.Layers[index];
+        if (color.HasValue && existing.Color.ToArgb() != color.Value.ToArgb())
+        {
+          existing.Color = color.Value;
+          _doc.Layers.Modify(existing, index, true);
+        }
+      }
+      else
+      {
+        var created = new Layer { Name = layer.Name, ParentLayerId = parentId };
+        if (color.HasValue)
+          created.Color = color.Value;
+        index = _doc.Layers.Add(created);
+        if (index < 0)
+        {
+          report.Warnings.Add($"Document block (line {layer.Line}): could not create layer '{path}'; the layers under it are not made either.");
+          return;
+        }
+      }
+
+      var id = _doc.Layers[index].Id;
+      foreach (var child in layer.Children)
+        BuildDeclaredLayer(child, id, path, report);
+    }
+
     // ---- Elements -----------------------------------------------------------
 
     sealed class Built
@@ -115,6 +195,8 @@ namespace ListModeling.Core.Runtime
       public Vector3d DepthDirection;
       public double Width, Height, Depth;
       public Curve Profile;
+      /// <summary>The profile's segments when it was drawn segment by segment (an outline, rounded corners); null otherwise.</summary>
+      public List<Curve> Segments;
       public Brep Solid;
       public int LayerIndex;
       /// <summary>True for a plain extrusion, which the boolean retry can rebuild slightly longer.</summary>
@@ -142,6 +224,35 @@ namespace ListModeling.Core.Runtime
     /// <summary>Curve parts built ahead of their element, by part. A null value means the build failed.</summary>
     readonly Dictionary<Part, Built> _prebuilt = new Dictionary<Part, Built>();
 
+    /// <summary>The copies of each part that has positions, made once, so a curve built early is found again.</summary>
+    readonly Dictionary<Part, List<Part>> _copies = new Dictionary<Part, List<Part>>();
+
+    /// <summary>
+    /// The parts to build for one written part: the part itself, or one copy per place
+    /// when it has positions, in order. A copy keeps the part's name, headers and group,
+    /// so the header owns the copies in the order they are built and Name[2] is the third.
+    /// Select parts, pipes and sequences have no place of their own and are never copied.
+    /// </summary>
+    List<Part> CopiesOf(Part part)
+    {
+      if (part.Positions.Count == 0 || part.IsSequence || part.Generator == PartGenerator.Select || part.Generator == PartGenerator.Pipe)
+        return new List<Part> { part };
+      if (_copies.TryGetValue(part, out var copies))
+        return copies;
+
+      copies = new List<Part>();
+      foreach (var position in part.Positions)
+      {
+        var copy = part.Clone();
+        copy.PositionA = position.A;
+        copy.PositionB = position.B;
+        copy.Positions.Clear();
+        copies.Add(copy);
+      }
+      _copies[part] = copies;
+      return copies;
+    }
+
     /// <summary>Profiles of curve parts by part name, for pipes to follow.</summary>
     readonly Dictionary<string, Curve> _rails = new Dictionary<string, Curve>(StringComparer.OrdinalIgnoreCase);
 
@@ -161,18 +272,26 @@ namespace ListModeling.Core.Runtime
       {
         foreach (var part in element.Parts)
         {
-          if (part.IsSequence || !MakesCurve(part, element.Family) || _prebuilt.ContainsKey(part))
+          if (part.IsSequence || !MakesCurve(part, element.Family))
             continue;
-          var built = BuildPart(part, element.Family, report);
-          _prebuilt[part] = built;
-          if (built?.Profile == null)
-            continue;
+          var copies = CopiesOf(part);
+          for (int i = 0; i < copies.Count; i++)
+          {
+            var copy = copies[i];
+            if (_prebuilt.ContainsKey(copy))
+              continue;
+            var built = BuildPart(copy, element.Family, report);
+            _prebuilt[copy] = built;
+            // A pipe that names a curve part with positions follows its first copy.
+            if (built?.Profile == null || i > 0)
+              continue;
 
-          var key = part.Name.Trim();
-          if (_rails.ContainsKey(key))
-            report.Messages.Add($"Part '{part.DisplayName}' (line {part.Line}): another curve part is already named '{key}'; pipes follow the first one.");
-          else
-            _rails[key] = built.Profile;
+            var key = part.Name.Trim();
+            if (_rails.ContainsKey(key))
+              report.Messages.Add($"Part '{part.DisplayName}' (line {part.Line}): another curve part is already named '{key}'; pipes follow the first one.");
+            else
+              _rails[key] = built.Profile;
+          }
         }
       }
     }
@@ -204,34 +323,39 @@ namespace ListModeling.Core.Runtime
           continue;
         }
 
-        var built = _prebuilt.TryGetValue(part, out var early) ? early : BuildPart(part, family, report);
-        if (built == null)
-          continue;
-
-        if (MakesCurve(part, family))
+        foreach (var copy in CopiesOf(part))
         {
-          AddCurve(built, report, groups);
-          continue;
-        }
+          var built = _prebuilt.TryGetValue(copy, out var early) ? early : BuildPart(copy, family, report);
+          if (built == null)
+            continue;
 
-        // A through cutter has only its profile until the kept solids are known.
-        if (built.Through)
-        {
-          cutters.Add(built);
-          continue;
-        }
+          if (MakesCurve(copy, family))
+          {
+            AddCurve(built, report, groups);
+            continue;
+          }
 
-        if (built.Solid == null)
-        {
-          report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): could not build a closed solid.");
-          continue;
-        }
+          // A through cutter has only its profile until the kept solids are known.
+          if (built.Through)
+          {
+            cutters.Add(built);
+            continue;
+          }
 
-        switch (part.Role)
-        {
-          case PartRole.Subtract: cutters.Add(built); break;
-          case PartRole.Union: unions.Add(built); break;
-          default: bases.Add(built); break;
+          if (built.Solid == null)
+          {
+            report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): could not build a closed solid.");
+            continue;
+          }
+
+          // An inlay cuts as a cutter does and is added afterwards as it was written.
+          switch (copy.Role)
+          {
+            case PartRole.Subtract:
+            case PartRole.Inlay: cutters.Add(built); break;
+            case PartRole.Union: unions.Add(built); break;
+            default: bases.Add(built); break;
+          }
         }
       }
 
@@ -325,11 +449,18 @@ namespace ListModeling.Core.Runtime
     /// Each kept solid is cut by the cutters whose bounding boxes reach it; Rhino fails a
     /// difference outright when a cutter misses. A cutter that reaches none of them cut
     /// nothing, which usually means it is in the wrong place, so it stays in the model with
-    /// a warning rather than disappearing.
+    /// a warning rather than disappearing. An inlay cuts like any cutter and is then added
+    /// as written, on its own layer.
+    ///
+    /// When the cut with every reaching cutter fails, also on the retry, the cutters cut one
+    /// at a time in list order, each with its own retry. One that fails alone is named and
+    /// added for manual work while the others still cut; only when every one of them fails
+    /// is the solid kept as it was, with all its cutters added for manual work.
     /// </summary>
     void SubtractStep(List<Built> bases, List<Built> cutters, RunReport report, Dictionary<string, List<Guid>> groups)
     {
       var used = new HashSet<Built>();
+      var failedAlone = new HashSet<Built>();
       bool manualFallback = false;
 
       foreach (var b in bases)
@@ -354,6 +485,13 @@ namespace ListModeling.Core.Runtime
           result = Brep.CreateBooleanDifference(new[] { b.Solid }, retried, _tolerance);
         }
 
+        if ((result == null || result.Length == 0) && reaching.Count > 1)
+        {
+          var pieces = CutOneAtATime(b, reaching, report, failedAlone, out bool anyCut);
+          if (anyCut)
+            result = pieces.ToArray();
+        }
+
         if (result == null || result.Length == 0)
         {
           report.Warnings.Add($"Part '{b.Part.DisplayName}' (line {b.Part.Line}): boolean difference failed; solid and cutters are added for manual work.");
@@ -369,15 +507,83 @@ namespace ListModeling.Core.Runtime
 
       foreach (var cutter in cutters)
       {
+        bool inlay = cutter.Part.Role == PartRole.Inlay;
         if (used.Contains(cutter))
         {
-          if (manualFallback)
+          if (inlay || manualFallback || failedAlone.Contains(cutter))
             AddSolid(cutter, cutter.Solid, report, groups, isBase: false);
           continue;
         }
-        report.Warnings.Add($"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): reaches none of the element's kept solids, so it cuts nothing; it is added for manual work.");
+        report.Warnings.Add(inlay
+          ? $"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): reaches none of the element's kept solids, so it cuts nothing; the inlay is added as written."
+          : $"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): reaches none of the element's kept solids, so it cuts nothing; it is added for manual work.");
         AddSolid(cutter, cutter.Solid, report, groups, isBase: false);
       }
+    }
+
+    /// <summary>
+    /// Cuts a kept solid with its cutters one at a time, in list order, each on every piece
+    /// it reaches, with its own retry. Returns the pieces; anyCut says whether any cutter cut.
+    /// A cutter that reached a piece and cut none is named in a warning and goes into failed.
+    /// </summary>
+    List<Brep> CutOneAtATime(Built solid, List<Built> reaching, RunReport report, HashSet<Built> failed, out bool anyCut)
+    {
+      var pieces = new List<Brep> { solid.Solid };
+      anyCut = false;
+      var cutFailed = new List<Built>();
+      foreach (var cutter in reaching)
+      {
+        var box = cutter.Solid.GetBoundingBox(true);
+        bool reached = false, cut = false;
+        var next = new List<Brep>();
+        foreach (var piece in pieces)
+        {
+          var reach = piece.GetBoundingBox(true);
+          reach.Inflate(_tolerance);
+          if (!Overlaps(reach, box))
+          {
+            next.Add(piece);
+            continue;
+          }
+          reached = true;
+          var result = Difference(piece, cutter.Solid) ?? Difference(piece, RetryCutter(cutter, piece));
+          if (result == null)
+          {
+            next.Add(piece);
+            continue;
+          }
+          cut = true;
+          next.AddRange(result);
+        }
+        pieces = next;
+        if (cut)
+          anyCut = true;
+        else if (reached)
+          cutFailed.Add(cutter);
+      }
+
+      // Only when another cutter did cut is a single failure worth naming; otherwise the
+      // solid is kept whole and the usual warning says so.
+      if (anyCut)
+      {
+        foreach (var cutter in cutFailed)
+        {
+          failed.Add(cutter);
+          report.Warnings.Add(cutter.Part.Role == PartRole.Inlay
+            ? $"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): could not cut '{solid.Part.DisplayName}', together with the other cutters or on its own; the other cutters still cut, and the inlay is added as written."
+            : $"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): could not cut '{solid.Part.DisplayName}', together with the other cutters or on its own; the other cutters still cut, and this one is added for manual work.");
+        }
+      }
+      return pieces;
+    }
+
+    /// <summary>One boolean difference; null when it fails or leaves nothing.</summary>
+    Brep[] Difference(Brep solid, Brep cutter)
+    {
+      if (cutter == null)
+        return null;
+      var result = Brep.CreateBooleanDifference(new[] { solid }, new[] { cutter }, _tolerance);
+      return result == null || result.Length == 0 ? null : result;
     }
 
     /// <summary>
@@ -407,12 +613,10 @@ namespace ListModeling.Core.Runtime
         double margin = Math.Max(10 * _tolerance, (high - low) * 0.01);
 
         var shift = axis * (low - margin - new Vector3d(cutter.Plane.Origin) * axis);
-        var profile = cutter.Profile.DuplicateCurve();
-        profile.Translate(shift);
         cutter.Plane = new Plane(cutter.Plane.Origin + shift, cutter.Plane.XAxis, cutter.Plane.YAxis);
         cutter.DepthDirection = axis;
         cutter.Depth = high - low + 2 * margin;
-        cutter.Solid = PartGeometry.Solid(profile, axis * cutter.Depth, _tolerance);
+        cutter.Solid = Extrude(cutter, shift, axis * cutter.Depth);
         if (cutter.Solid == null)
         {
           report.Errors.Add($"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): could not build a closed solid.");
@@ -442,7 +646,7 @@ namespace ListModeling.Core.Runtime
       }
       double thinnest = built.Through ? across : Math.Min(across, built.Depth);
       if (thinnest < 2 * _tolerance)
-        report.Warnings.Add($"Part '{built.Part.DisplayName}' (line {built.Part.Line}): a size of {Invariant(thinnest)} is close to the model's absolute tolerance ({Invariant(_tolerance)}); booleans with this part may fail or come out wrong. A smaller tolerance in Document Properties helps.");
+        report.Warnings.Add($"Part '{built.Part.DisplayName}' (line {built.Part.Line}): a size of {Invariant(thinnest)} is close to the model's absolute tolerance ({Invariant(_tolerance)}); booleans with this part may fail or come out wrong. A finer tolerance, in the list's '# Document' block or in Document Properties, helps.");
     }
 
     /// <summary>A kept solid with nothing more done to it. A selected one the element did not change is left alone.</summary>
@@ -492,6 +696,12 @@ namespace ListModeling.Core.Runtime
           continue;
         }
 
+        // Edge blocks act on the solid as it stands, before the element's booleans; this
+        // is how an edge a cut made is reached. A changed solid goes back into its object.
+        bool changed = false;
+        if (part.EdgeBlocks.Count > 0)
+          brep = FilletEdges.Apply(brep, part.EdgeBlocks, null, ToModel, _tolerance, report, part.DisplayName, out changed);
+
         solids.Add(new Built
         {
           Part = part,
@@ -501,6 +711,7 @@ namespace ListModeling.Core.Runtime
           LayerIndex = obj.Attributes.LayerIndex,
           SourceId = obj.Id,
           SourceAttributes = obj.Attributes.Duplicate(),
+          Changed = changed,
         });
       }
 
@@ -534,8 +745,13 @@ namespace ListModeling.Core.Runtime
 
       if (part.Generator == PartGenerator.Pipe)
         return BuildPipe(part, report);
+      if (part.Generator == PartGenerator.Revolve)
+        return BuildRevolve(part, report);
+      if (part.Shape == PartShape.Helix)
+        return BuildHelix(part, report);
 
-      if (!part.Height.HasValue || !part.Width.HasValue)
+      bool outline = part.Shape == PartShape.Points;
+      if (outline ? part.Outline == null : !part.Height.HasValue || !part.Width.HasValue)
         return null;
 
       bool needsDepth = !MakesCurve(part, family);
@@ -543,8 +759,8 @@ namespace ListModeling.Core.Runtime
       if (needsDepth && !part.Depth.HasValue && !through)
         return null;
 
-      double width = ToModel(part.Width.Value);
-      double height = ToModel(part.Height.Value);
+      double width = outline ? 0 : ToModel(part.Width.Value);
+      double height = outline ? 0 : ToModel(part.Height.Value);
       double depth = part.Depth.HasValue ? ToModel(part.Depth.Value) : 0;
       double a = ToModel(part.PositionA);
       double b = ToModel(part.PositionB);
@@ -567,11 +783,26 @@ namespace ListModeling.Core.Runtime
         depth = -depth;
       }
 
-      var profile = PartGeometry.Profile(part.Shape, part.PolygonSides, plane, width, height);
+      var segments = Segments(part, plane, width, height, report);
+      if (outline && segments == null)
+        return null;
+      var profile = segments != null
+        ? OutlineBuilder.Join(segments, _tolerance)
+        : PartGeometry.Profile(part.Shape, part.PolygonSides, plane, width, height);
       if (profile == null || !profile.IsValid)
       {
         report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): could not build the profile curve.");
         return null;
+      }
+
+      // An outline's extents on its plane stand in for a width and a height, for the thin-part check.
+      if (outline)
+      {
+        var flat = profile.DuplicateCurve();
+        flat.Transform(Transform.PlaneToPlane(plane, Plane.WorldXY));
+        var extent = flat.GetBoundingBox(true);
+        width = extent.Max.X - extent.Min.X;
+        height = extent.Max.Y - extent.Min.Y;
       }
 
       var built = new Built
@@ -583,22 +814,120 @@ namespace ListModeling.Core.Runtime
         Height = height,
         Depth = depth,
         Profile = profile,
+        Segments = segments,
         LayerIndex = ResolveLayer(part, report),
         Through = through,
       };
 
       if (needsDepth && !through)
       {
-        built.Solid = PartGeometry.Solid(profile, depthDirection * depth, _tolerance);
-        built.CanExtend = built.Solid != null && part.Fillet == null;
-        if (built.Solid != null && part.Fillet != null)
+        built.Solid = Extrude(built, Vector3d.Zero, depthDirection * depth);
+        built.CanExtend = built.Solid != null && part.EdgeBlocks.Count == 0;
+        if (built.Solid != null && part.EdgeBlocks.Count > 0)
         {
           var frame = new FilletEdges.ExtrusionFrame(plane, depthDirection, depth);
-          built.Solid = FilletEdges.Apply(built.Solid, part.Fillet, frame, ToModel, _tolerance, report, part.DisplayName);
+          built.Solid = FilletEdges.Apply(built.Solid, part.EdgeBlocks, frame, ToModel, _tolerance, report, part.DisplayName, out _);
         }
       }
 
       return built;
+    }
+
+    /// <summary>
+    /// The segments of a profile drawn segment by segment: an outline from points, or a
+    /// rectangle or square with rounded corners. Null for every other profile, and for
+    /// corners that do not fit, which warn and stay sharp. A failed outline is an error.
+    /// </summary>
+    List<Curve> Segments(Part part, Plane plane, double width, double height, RunReport report)
+    {
+      if (part.Shape == PartShape.Points)
+      {
+        var segments = OutlineBuilder.FromPoints(part.Outline, plane, ToModel, _tolerance, out var problem);
+        if (segments == null)
+          report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): {problem}; the part is skipped.");
+        return segments;
+      }
+
+      if (part.CornerRadii.Count == 0 || (part.Shape != PartShape.Rectangle && part.Shape != PartShape.Square))
+        return null;
+      var radii = OutlineBuilder.ExpandCorners(part.CornerRadii.Select(ToModel).ToList());
+      if (radii.All(r => r <= 0))
+        return null;
+
+      double side = part.Shape == PartShape.Square ? width : height;
+      var rounded = OutlineBuilder.RoundedRectangle(plane, width, side, radii, _tolerance, out var why);
+      if (rounded == null)
+        report.Warnings.Add($"Part '{part.DisplayName}' (line {part.Line}): {why}; the corners stay sharp.");
+      return rounded;
+    }
+
+    /// <summary>
+    /// A solid of revolution: the outline, distance from the axis and height along it, turned
+    /// a full turn around the part's depth axis through its position. Bottom, back and left
+    /// count the height the other way, as their depth does.
+    /// </summary>
+    Built BuildRevolve(Part part, RunReport report)
+    {
+      if (part.Outline == null)
+        return null;
+      var plane = PartGeometry.ProfilePlane(part.Orientation, ToModel(part.PositionA), ToModel(part.PositionB), ToModel(part.Offset));
+      PartGeometry.Frame(part.Orientation, out var radial, out _, out var axial);
+
+      var solid = RevolveBuilder.Build(part.Outline, plane.Origin, radial, axial, ToModel, _tolerance,
+        out var profile, out var diameter, out var length, out var problem);
+      if (solid == null)
+      {
+        report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): {problem}; the part is skipped.");
+        return null;
+      }
+
+      return new Built
+      {
+        Part = part,
+        Plane = plane,
+        DepthDirection = axial,
+        Width = diameter,
+        Height = length,
+        Depth = length,
+        Profile = profile,
+        Solid = solid,
+        LayerIndex = ResolveLayer(part, report),
+        CanExtend = false,
+      };
+    }
+
+    /// <summary>
+    /// A helix around the part's depth axis through its position, starting on the width
+    /// axis side at the radius. Pitch is the rise per turn; without it, depth is the whole rise.
+    /// </summary>
+    Built BuildHelix(Part part, RunReport report)
+    {
+      if (!part.Width.HasValue || !part.Turns.HasValue || (!part.Pitch.HasValue && !part.Depth.HasValue))
+        return null;
+      double radius = ToModel(part.Width.Value);
+      double turns = part.Turns.Value;
+      double rise = part.Pitch.HasValue ? ToModel(part.Pitch.Value) * Math.Abs(turns) : ToModel(part.Depth.Value);
+
+      var plane = PartGeometry.ProfilePlane(part.Orientation, ToModel(part.PositionA), ToModel(part.PositionB), ToModel(part.Offset));
+      PartGeometry.Frame(part.Orientation, out _, out _, out var depthDirection);
+      var curve = HelixBuilder.Build(plane, depthDirection, radius, turns, rise, out var problem);
+      if (curve == null)
+      {
+        report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): {problem}; the part is skipped.");
+        return null;
+      }
+
+      return new Built
+      {
+        Part = part,
+        Plane = plane,
+        DepthDirection = depthDirection,
+        Width = radius,
+        Height = radius,
+        Depth = Math.Abs(rise),
+        Profile = curve,
+        LayerIndex = ResolveLayer(part, report),
+      };
     }
 
     /// <summary>A pipe around a curve part from this list, or around a named curve already in the model.</summary>
@@ -624,7 +953,7 @@ namespace ListModeling.Core.Runtime
       // more often than not; say so up front rather than leave the failure unexplained.
       double thinnest = part.RadiusStations.Min(s => ToModel(s.Radius));
       if (thinnest < 5 * _tolerance)
-        report.Warnings.Add($"Part '{part.DisplayName}' (line {part.Line}): a radius of {Invariant(thinnest)} is close to the model's absolute tolerance ({Invariant(_tolerance)}); booleans with this pipe may fail. A smaller tolerance in Document Properties helps.");
+        report.Warnings.Add($"Part '{part.DisplayName}' (line {part.Line}): a radius of {Invariant(thinnest)} is close to the model's absolute tolerance ({Invariant(_tolerance)}); booleans with this pipe may fail. A finer tolerance, in the list's '# Document' block or in Document Properties, helps.");
 
       if (notice != null)
       {
@@ -703,9 +1032,26 @@ namespace ListModeling.Core.Runtime
       if (before == 0 && after == 0)
         return null;
 
-      var profile = cutter.Profile.DuplicateCurve();
-      profile.Translate(-direction * before);
-      return PartGeometry.Solid(profile, direction * (cutter.Depth + before + after), _tolerance);
+      return Extrude(cutter, -direction * before, direction * (cutter.Depth + before + after));
+    }
+
+    /// <summary>A part's profile moved by shift and extruded along vector, segment by segment when it was drawn that way.</summary>
+    Brep Extrude(Built built, Vector3d shift, Vector3d vector)
+    {
+      if (built.Segments != null)
+      {
+        var moved = new List<Curve>();
+        foreach (var segment in built.Segments)
+        {
+          var copy = segment.DuplicateCurve();
+          copy.Translate(shift);
+          moved.Add(copy);
+        }
+        return PartGeometry.Solid(moved, vector, _tolerance);
+      }
+      var profile = built.Profile.DuplicateCurve();
+      profile.Translate(shift);
+      return PartGeometry.Solid(profile, vector, _tolerance);
     }
 
     static Built CloneWithSolid(Built template, Brep solid)
@@ -718,6 +1064,7 @@ namespace ListModeling.Core.Runtime
         Height = template.Height,
         Depth = template.Depth,
         Profile = template.Profile,
+        Segments = template.Segments,
         Solid = solid,
         LayerIndex = template.LayerIndex,
         CanExtend = false,
@@ -907,11 +1254,17 @@ namespace ListModeling.Core.Runtime
     static string Invariant(double value)
       => value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>A tolerance-sized number, with enough places to show it.</summary>
+    static string Fine(double value)
+      => value.ToString("0.##########", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>A length in model units. A number without a unit is in the list's unit, or already in model units when the list names none.</summary>
     double ToModel(Measure measure)
     {
-      if (measure.Unit == LengthUnit.Model)
+      var unit = measure.Unit == LengthUnit.Model ? _listUnit : measure.Unit;
+      if (unit == LengthUnit.Model)
         return measure.Value;
-      return measure.Value * RhinoMath.UnitScale(ToUnitSystem(measure.Unit), _doc.ModelUnitSystem);
+      return measure.Value * RhinoMath.UnitScale(ToUnitSystem(unit), _doc.ModelUnitSystem);
     }
 
     static UnitSystem ToUnitSystem(LengthUnit unit)

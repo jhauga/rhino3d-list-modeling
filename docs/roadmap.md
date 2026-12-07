@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.1.3.0
+## Current state: 0.0.0-alpha.2.0.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -38,13 +38,27 @@ solids, copy and paste, move objects to a layer and delete construction
 geometry. With steps, the module's board and both of its capacitors are built
 from a list on an empty document, and an on-request test suite compares that
 list with the model. The panel gains line numbers, a Wrap Words switch and
-Generate from Selection in its menu. Treat every build as experimental.
+Generate from Selection in its menu.
+
+The fifth alpha finishes the module. A `# Document` block gives a list its
+units, the tolerance it runs at and its layer tree, so a list runs the same in
+any new document. Parts can be drawn from points with lines, arcs and Bezier
+curves, have their corners rounded, be turned into solids of revolution, wind
+along a helix, be chamfered as well as filleted with several edge blocks in
+order, be inlaid in the solids they cut, and be built at several places from
+one header; edge blocks on a selected solid reach the edges a cut made. With
+that, `tests/progress.md` rebuilds the whole module, and the progress suite
+grades every object against the model: 120 of 126 match it exactly or but for
+a face count, and the other six, sculpted by hand, are stand-ins. Treat every
+build as experimental.
 
 ## Expanding the syntax
 
 The syntax was designed so new element types and actions slot in without
 changing existing lists. Two directions were planned: surface elements, and
-tooling. Tooling started first, with fillets, and surface elements are next.
+tooling. Tooling started first, with fillets and then chamfers, and solids of
+revolution arrived as the `revolve` action; the other surface elements are
+next.
 
 ### Surface elements
 
@@ -98,14 +112,17 @@ Fillets are applied to the part's own solid before the boolean step, so the
 loop numbers always describe the extrusion the list wrote. The full rules are
 in [syntax.md](syntax.md#fillet-edges).
 
-`chamfer` and `blend` will follow the same shape: a `chamferEdge` or
-`blendEdge` block with the same `select` lines and a distance in place of the
-radius.
+`chamferEdge` followed the same shape, with a `distance` in place of the
+radius, and `blendEdge` will too. A header can hold several blocks, applied in
+order; a `0` inside a bracketed list skips an edge, `at` picks a loop by its
+coordinate inside a face group, and a `select` part's blocks reach edges a cut
+made.
 
 The `pipe` action shipped alongside it as the first way to make a part other
-than extruding a profile. `actions` now reads as how a part is made (`extrude`,
-`curve`, `pipe`) followed by what its solid does (`subtract`, `union`), which
-leaves room for the next generators, such as `sweep`, without new syntax.
+than extruding a profile, and `revolve` followed. `actions` reads as how a part
+is made (`extrude`, `curve`, `pipe`, `revolve`) followed by what its solid does
+(`subtract`, `union`, `inlay`), which leaves room for the next generators, such
+as `sweep`, without new syntax.
 
 ## Sibling plugin
 
@@ -119,13 +136,14 @@ panel stays open. The contract is written down in
 1. Verify the alpha in Rhino on Windows: all three command routes, the panel
    round trip, persistence in the `.3dm`, undo, and the boolean retry path.
 2. First pre-release package on the yak test server; confirm the `rh8` tag.
-3. Verify fillets and pipes by eye beside the reference models, then add
-   Steps prompts for them.
-4. Rebuild the module in `tests/progress.3dm` from lists, part by part. The
-   board and both capacitors are built from `tests/progress.md`; the other
-   components follow as the model gains them.
+3. Verify fillets, chamfers, pipes, outlines and revolves by eye beside the
+   reference models, then add Steps prompts and GenerateFromSelection support
+   for them.
+4. Done: the module in `tests/progress.3dm` is rebuilt from
+   `tests/progress.md` in a new document, graded object by object by the
+   progress suite. What is left there is sculpted by hand.
 5. Surface elements, starting with `Loft` via `offset`.
-6. Tooling: `chamferEdge` and `blendEdge`, on the `filletEdge` pattern.
+6. Tooling: `blendEdge` on the `filletEdge` pattern (`chamferEdge` is done).
 7. Sibling integration with `rhino3d-markdown-notes`.
 8. Marketplace release.
 

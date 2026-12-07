@@ -176,9 +176,15 @@ plugin reaches the same object is described in
 Each run is one undo step named after the list source. Layers named in the
 list are created on demand with the given color, and a nested path creates
 every level it needs, coloring only the last. Existing layers are reused and
-keep their color. Objects carry the part name as their object name, and
-grouped parts that survive the run are placed in a Rhino group named after
-the group identifier.
+keep their color. Layers a `# Document` block declares are made first, parents
+included, each with the color written for it, and a declared color is applied
+to a layer that already exists. Objects carry the part name as their object
+name, and grouped parts that survive the run are placed in a Rhino group named
+after the group identifier.
+
+A `# Document` block's `tolerance` is the absolute tolerance the run works at;
+the document's own tolerance and units are never changed. When the two
+tolerances differ, the command line says which one the run used.
 
 A `select` part edits solids that were already in the model. They keep their
 object ids, names, layers and colors, the run's summary counts them as changed,
@@ -197,22 +203,36 @@ selection alone.
 ## Known limitations
 
 - Surface element types (`Loft`, `Revolve`, `Sweep1`, `Sweep2`, `Patch`,
-  `Cap`) produce profile curves only.
-- Chamfer and blend are not part of the syntax yet; fillets are, through
-  `filletEdge`.
+  `Cap`) produce profile curves only. A solid of revolution is the `revolve`
+  action.
+- Fillets and chamfers are part of the syntax, through `filletEdge` and
+  `chamferEdge`; blends are not yet. Edge blocks on pipes and revolved parts
+  are ignored with a warning.
+- Sculpted surfaces are not syntax: a part shaped by hand from ruled or
+  freeform surfaces can only be approximated, for example by its outline
+  extruded to its height.
+- A revolve always makes a full turn, and a helix always starts on the width
+  axis side; partial turns and start angles are planned. An outline from
+  `points` is always closed, and `cornerRadius` applies to rectangles and
+  squares only.
 - Profiles are always centered on the position; there is no corner anchoring.
 - A boolean that fails even after the retry leaves the solid and the cutters
   in the document for manual work, with a warning.
 - The Steps route reads dimensions in model units only; unit suffixes and
   arithmetic are a file feature.
-- The Steps route does not prompt for fillets, pipes, squares, world
-  coordinates, through cuts or `select`; write those in a list and run it from
-  a file or the panel.
+- The Steps route does not prompt for fillets, chamfers, pipes, squares,
+  outlines from points, rounded corners, revolves, helixes, inlays, several
+  positions, world coordinates, through cuts, `select` or the document block;
+  write those in a list and run it from a file or the panel.
 - Lists the plugin writes, from GenerateFromSelection or the Steps route,
   spell every part out in full: containers, repeated headers and group
   references are not kept, and positions are written as `position` and
   `offset`. GenerateFromSelection writes rectangles even when the sides are
-  equal.
+  equal, and describes outer extents only: it does not recognize outlines,
+  revolved solids, helixes, chamfers or inlays, and writes no document block.
+- GenerateFromSelection writes numbers in the document's units. Appending its
+  output to a list whose document block names other `units` reads them in those
+  units, so keep generated parts in a list without a `units` line.
 - `select` reads one layer, not its sublayers, and its solids are always kept;
   cutting with or merging selected solids is planned.
 - Running a list that edits selected solids a second time edits them again.

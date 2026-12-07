@@ -15,6 +15,7 @@ namespace ListModeling.Core.Syntax
     public static string Write(ListDocument doc)
     {
       var sb = new StringBuilder();
+      WriteSettings(sb, doc.Settings);
       foreach (var element in doc.Elements)
       {
         if (sb.Length > 0)
@@ -47,6 +48,45 @@ namespace ListModeling.Core.Syntax
       return sb.ToString();
     }
 
+    /// <summary>The "# Document" block, first, when the list has one or its settings say anything.</summary>
+    static void WriteSettings(StringBuilder sb, DocumentSettings settings)
+    {
+      bool any = settings.Units != LengthUnit.Model || settings.Tolerance.HasValue
+        || settings.Layers.Count > 0 || settings.Extra.Count > 0;
+      if (!settings.HasBlock && !any)
+        return;
+
+      sb.AppendLine("# Document");
+      if (!any)
+        return;
+      sb.AppendLine();
+      if (settings.Units != LengthUnit.Model)
+        Line(sb, 0, "units: " + Units.Suffix(settings.Units));
+      if (settings.Tolerance.HasValue)
+      {
+        var tolerance = settings.Tolerance.Value;
+        Line(sb, 0, "tolerance: " + tolerance.Value.ToString("0.##########", CultureInfo.InvariantCulture) + Units.Suffix(tolerance.Unit));
+      }
+      if (settings.Layers.Count > 0)
+      {
+        Line(sb, 0, "layers:");
+        WriteLayers(sb, settings.Layers, 1);
+      }
+      foreach (var extra in settings.Extra)
+        Line(sb, 0, extra.Key + ": " + extra.Value);
+    }
+
+    static void WriteLayers(StringBuilder sb, List<DocumentLayer> layers, int level)
+    {
+      foreach (var layer in layers)
+      {
+        // A name that holds a colon is quoted, so the line still splits at its last colon.
+        var name = layer.Name.Contains(":") ? "\"" + layer.Name + "\"" : layer.Name;
+        Line(sb, level, layer.Color == null ? name : name + ": " + layer.Color);
+        WriteLayers(sb, layer.Children, level + 1);
+      }
+    }
+
     static void WriteProperties(StringBuilder sb, Part part)
     {
       if (part.IsSequence)
@@ -61,12 +101,13 @@ namespace ListModeling.Core.Syntax
       if (part.Generator == PartGenerator.Select)
       {
         // A select part is the objects it names, those on its layer, or those of its own
-        // name; nothing else about it is read.
+        // name, and the edge blocks applied to them; nothing else about it is read.
         var target = part.SelectTarget;
         if (target != null && !target.OwnName && part.Role == PartRole.Keep)
           Line(sb, 0, "select: " + target.Text);
         else
           Line(sb, 0, "actions: " + ActionsText(part));
+        WriteEdgeBlocks(sb, part);
         WriteExtra(sb, part);
         return;
       }
@@ -84,12 +125,19 @@ namespace ListModeling.Core.Syntax
       }
       else
       {
-        if (part.Shape != PartShape.Rectangle)
+        bool outline = part.Shape == PartShape.Points && part.Outline != null && part.Outline.Count > 0;
+        if (part.Shape != PartShape.Rectangle && !outline)
           Line(sb, 0, "shape: " + ShapeText(part));
-        bool radial = part.Shape == PartShape.Circle || part.Shape == PartShape.Polygon;
-        if (radial && part.Width.HasValue)
+        bool radial = part.Shape == PartShape.Circle || part.Shape == PartShape.Polygon || part.Shape == PartShape.Helix;
+        if (part.Shape == PartShape.Points)
         {
-          // Circles and polygons have one radius; the parser mirrors it into width and height.
+          // An outline is its points; width, height and radius are not used.
+          if (outline)
+            WritePoints(sb, part.Outline);
+        }
+        else if (radial && part.Width.HasValue)
+        {
+          // Circles, polygons and helixes have one radius; the parser mirrors it into width and height.
           Line(sb, 0, "radius: " + part.Width.Value);
         }
         else if (part.Shape == PartShape.Square)
@@ -105,19 +153,28 @@ namespace ListModeling.Core.Syntax
           if (part.Width.HasValue)
             Line(sb, 0, "width:  " + part.Width.Value);
         }
+        if (part.CornerRadii.Count > 0)
+          Line(sb, 0, "cornerRadius: " + string.Join(", ", part.CornerRadii));
+        if (part.Turns.HasValue)
+          Line(sb, 0, "turns: " + part.Turns.Value.ToString("0.######", CultureInfo.InvariantCulture));
+        if (part.Pitch.HasValue)
+          Line(sb, 0, "pitch: " + part.Pitch.Value);
         if (part.DepthThrough)
           Line(sb, 0, "depth:  through");
         else if (part.Depth.HasValue)
           Line(sb, 0, "depth:  " + part.Depth.Value);
-        Line(sb, 0, "position: " + part.PositionA + ", " + part.PositionB);
+        // Positions stand in for the position, so the position is not written beside them.
+        if (part.Positions.Count > 0)
+          WritePositions(sb, part.Positions);
+        else
+          Line(sb, 0, "position: " + part.PositionA + ", " + part.PositionB);
         if (part.Offset.Value != 0)
           Line(sb, 0, "offset: " + part.Offset);
         if (!string.IsNullOrEmpty(part.CurveName))
           Line(sb, 0, "curve: " + part.CurveName);
       }
 
-      if (part.Fillet != null && part.Fillet.Selections.Count > 0)
-        WriteFillet(sb, part.Fillet);
+      WriteEdgeBlocks(sb, part);
 
       Line(sb, 0, "actions: " + ActionsText(part));
       WriteExtra(sb, part);
@@ -222,11 +279,54 @@ namespace ListModeling.Core.Syntax
       }
     }
 
-    static void WriteFillet(StringBuilder sb, FilletSpec fillet)
+    /// <summary>Up to four pairs on one line; one pair per nested line otherwise.</summary>
+    static void WritePositions(StringBuilder sb, List<PlanePosition> positions)
     {
-      Line(sb, 0, "filletEdge:");
+      if (positions.Count <= 4)
+      {
+        Line(sb, 0, "positions: " + string.Join(", ", positions.Select(p => "(" + p.A + ", " + p.B + ")")));
+        return;
+      }
+      Line(sb, 0, "positions:");
+      foreach (var position in positions)
+        Line(sb, 1, position.A + ", " + position.B);
+    }
+
+    /// <summary>Up to four plain pairs on one line; nested lines otherwise, with arcs and Bezier curves by name.</summary>
+    static void WritePoints(StringBuilder sb, List<OutlineSegment> outline)
+    {
+      if (outline.Count <= 4 && outline.All(s => s.Kind == OutlineSegmentKind.Line))
+      {
+        Line(sb, 0, "points: " + string.Join(", ", outline.Select(s => "(" + string.Join(", ", s.Values) + ")")));
+        return;
+      }
+
+      Line(sb, 0, "points:");
+      foreach (var segment in outline)
+      {
+        var numbers = string.Join(", ", segment.Values);
+        switch (segment.Kind)
+        {
+          case OutlineSegmentKind.Arc: Line(sb, 1, "arc: " + numbers); break;
+          case OutlineSegmentKind.Bezier: Line(sb, 1, "bezier: " + numbers); break;
+          default: Line(sb, 1, numbers); break;
+        }
+      }
+    }
+
+    static void WriteEdgeBlocks(StringBuilder sb, Part part)
+    {
+      foreach (var block in part.EdgeBlocks)
+        if (block.Spec.Selections.Count > 0)
+          WriteEdgeBlock(sb, block);
+    }
+
+    static void WriteEdgeBlock(StringBuilder sb, EdgeBlock block)
+    {
+      Line(sb, 0, block.Word + ":");
+      var size = block.Kind == EdgeBlockKind.Chamfer ? "distance: " : "radius: ";
       FilletAxis? group = null;
-      foreach (var selection in fillet.Selections)
+      foreach (var selection in block.Spec.Selections)
       {
         int level = 1;
         if (selection.Axis == FilletAxis.Extrusion)
@@ -243,8 +343,11 @@ namespace ListModeling.Core.Syntax
           }
           level = 2;
         }
-        Line(sb, level, "select: " + string.Join(", ", selection.Loops));
-        Line(sb, level, "radius: " + string.Join(", ", selection.Radii.Select(RadiusEntryText)));
+        if (selection.Planes.Count > 0)
+          Line(sb, level, "at: " + string.Join(", ", selection.Planes));
+        else
+          Line(sb, level, "select: " + string.Join(", ", selection.Loops));
+        Line(sb, level, size + string.Join(", ", selection.Radii.Select(RadiusEntryText)));
       }
     }
 
@@ -264,7 +367,8 @@ namespace ListModeling.Core.Syntax
     /// <summary>The shortest form that reads back the same: "subtract" rather than "extrude, subtract".</summary>
     static string ActionsText(Part part)
     {
-      string role = part.Role == PartRole.Subtract ? "subtract" : part.Role == PartRole.Union ? "union" : null;
+      string role = part.Role == PartRole.Subtract ? "subtract" : part.Role == PartRole.Union ? "union"
+        : part.Role == PartRole.Inlay ? "inlay" : null;
       switch (part.Generator)
       {
         case PartGenerator.Curve:
@@ -273,6 +377,8 @@ namespace ListModeling.Core.Syntax
           return role == null ? "pipe" : "pipe, " + role;
         case PartGenerator.Select:
           return role == null ? "select" : "select, " + role;
+        case PartGenerator.Revolve:
+          return role == null ? "revolve" : "revolve, " + role;
         default:
           return role ?? "extrude";
       }
@@ -286,6 +392,8 @@ namespace ListModeling.Core.Syntax
         case PartShape.Ellipse: return "ellipse";
         case PartShape.Polygon: return "polygon:" + part.PolygonSides;
         case PartShape.Square: return "square";
+        case PartShape.Points: return "points";
+        case PartShape.Helix: return "helix";
         default: return "rectangle";
       }
     }

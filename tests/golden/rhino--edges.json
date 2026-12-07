@@ -1,0 +1,82 @@
+[
+ {
+  "bbox": [
+   1695.0, 
+   -5.0, 
+   0.0, 
+   1705.0, 
+   5.0, 
+   10.0
+  ], 
+  "faces": 10, 
+  "groups": 0, 
+  "layer": "Test_Edges", 
+  "name": "Chamfer Block", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1715.0, 
+   -5.0, 
+   0.0, 
+   1725.0, 
+   5.0, 
+   10.0
+  ], 
+  "faces": 14, 
+  "groups": 0, 
+  "layer": "Test_Edges", 
+  "name": "Chamfer Then Fillet", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1759.0, 
+   -1.0, 
+   0.0, 
+   1761.0, 
+   1.0, 
+   2.0
+  ], 
+  "faces": 14, 
+  "groups": 0, 
+  "layer": "Test_Edges", 
+  "name": "Fail Then Keep", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1779.0, 
+   -1.0, 
+   0.0, 
+   1781.0, 
+   1.0, 
+   2.0
+  ], 
+  "faces": 7, 
+  "groups": 0, 
+  "layer": "Test_Edges", 
+  "name": "Grooved Post", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1738.0, 
+   -1.0, 
+   0.0, 
+   1742.0, 
+   1.0, 
+   1.0
+  ], 
+  "faces": 8, 
+  "groups": 0, 
+  "layer": "Test_Edges", 
+  "name": "Skipped Edges", 
+  "solid": true, 
+  "type": "Brep"
+ }
+]

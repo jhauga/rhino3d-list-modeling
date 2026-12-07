@@ -1,0 +1,225 @@
+[
+ {
+  "bbox": [
+   1410.0, 
+   10.0, 
+   0.0, 
+   1415.0, 
+   12.0, 
+   0.0
+  ], 
+  "closed": true, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Arc Path", 
+  "type": "Curve"
+ }, 
+ {
+  "bbox": [
+   1410.0, 
+   0.0, 
+   0.0, 
+   1415.0, 
+   2.0, 
+   0.5
+  ], 
+  "faces": 6, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Arc Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1420.0, 
+   0.0, 
+   0.0, 
+   1424.0, 
+   2.75, 
+   0.5
+  ], 
+  "faces": 6, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Bezier Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1480.0, 
+   0.0, 
+   0.0, 
+   1484.0, 
+   3.0, 
+   0.5
+  ], 
+  "faces": 14, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Filleted L", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1400.0, 
+   0.0, 
+   0.0, 
+   1404.0, 
+   3.0, 
+   0.5
+  ], 
+  "faces": 8, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "L Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1488.0, 
+   -2.0, 
+   0.0, 
+   1492.0, 
+   2.0, 
+   1.0
+  ], 
+  "faces": 9, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Notched Plate", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1458.0, 
+   -1.0, 
+   0.0, 
+   1462.0, 
+   1.0, 
+   1.0
+  ], 
+  "faces": 10, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Rounded Pad", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1468.0, 
+   -1.0, 
+   0.0, 
+   1472.0, 
+   1.0, 
+   1.0
+  ], 
+  "faces": 8, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Two Round Corners", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1445.0, 
+   -1.0, 
+   0.0, 
+   1447.0, 
+   0.0, 
+   1.0
+  ], 
+  "faces": 5, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Wedge Back", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1435.0, 
+   0.0, 
+   -1.0, 
+   1437.0, 
+   1.0, 
+   0.0
+  ], 
+  "faces": 5, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Wedge Bottom", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1440.0, 
+   0.0, 
+   0.0, 
+   1442.0, 
+   1.0, 
+   1.0
+  ], 
+  "faces": 5, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Wedge Front", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   -1.0, 
+   1455.0, 
+   0.0, 
+   0.0, 
+   1457.0, 
+   1.0
+  ], 
+  "faces": 5, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Wedge Left", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   0.0, 
+   1450.0, 
+   0.0, 
+   1.0, 
+   1452.0, 
+   1.0
+  ], 
+  "faces": 5, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Wedge Right", 
+  "solid": true, 
+  "type": "Brep"
+ }, 
+ {
+  "bbox": [
+   1430.0, 
+   0.0, 
+   0.0, 
+   1432.0, 
+   1.0, 
+   1.0
+  ], 
+  "faces": 5, 
+  "groups": 0, 
+  "layer": "Test_Outlines", 
+  "name": "Wedge Top", 
+  "solid": true, 
+  "type": "Brep"
+ }
+]

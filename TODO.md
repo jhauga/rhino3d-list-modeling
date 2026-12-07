@@ -25,7 +25,9 @@ test cannot reach from inside a running script, plus the routes that prompt.
 - [ ] Record verification results in the roadmap
 - [ ] Check the panel's line numbers by eye: scrolled, wrapped, docked narrow and floating wide, and in Rhino's dark mode
 - [ ] Verify by hand that one undo restores the model after a list with steps
-- [ ] Add the next components of `tests/progress.3dm` to `tests/progress.md` as the model gains them, and run `-Suite progress`
+- [x] Add the next components of `tests/progress.3dm` to `tests/progress.md` as the model gains them, and run `-Suite progress`
+- [ ] Look over the module built from `tests/progress.md` beside `tests/progress.3dm` by eye
+- [ ] Decide where the plated holes live: the model keeps them on `Default` while its `annulars` layer is empty, and the list follows the model
 
 ## Found Issues
 
@@ -38,8 +40,12 @@ Known rough edges observed in the current build.
 - [ ] A `LayerName` on an existing layer never updates that layer's color, even when the list gives one
 - [x] Nested layer paths (`Parent::Child`) are treated as a flat layer name
 - [ ] RhinoCommon 8.0.23304.9001 restores through the net48 fallback (NU1701 suppressed); evaluate a newer package with a proper net8.0 lib
-- [ ] `filletEdge` cannot reach edges made by a cut, so one shell in `tests/progress.3dm` has two small fillets its list cannot make
-- [ ] A list colors only the layer it builds on; parent layers it creates keep Rhino's default color
+- [x] `filletEdge` cannot reach edges made by a cut, so one shell in `tests/progress.3dm` has two small fillets its list cannot make
+- [x] A list colors only the layer it builds on; parent layers it creates keep Rhino's default color
+- [ ] Six solder pieces of the progress model are sculpted surfaces; the list builds stand-ins, so the progress suite reports 95.2% (120 of 126: 112 exact, 8 match, 6 near)
+- [ ] Lists the plugin writes round numbers to four decimals, so a value such as `0.0023432` is written back as `0.0023`
+- [ ] A part in a surface element (`Loft`, ...) is still asked for a depth, although only its profile is built
+- [ ] A `BooleanUnion` leaves the coplanar faces of the merged solids as separate faces
 
 ## Improvements
 
@@ -61,30 +67,36 @@ Known rough edges observed in the current build.
 - [x] `select` by header and by object name
 - [ ] `select` across the sublayers of a layer
 - [ ] `select, subtract` and `select, union`, and `select` in `BooleanUnion` elements
-- [ ] `filletEdge` on solids read with `select`
+- [x] `filletEdge` on solids read with `select`
 - [ ] GenerateFromSelection writes `square` for equal sides and `depth: through` for holes that pass all the way through
 - [ ] Steps route: prompts for `square`, world coordinates, `through` and `select`
 - [ ] Panel: show where each value of a part comes from (its definition, the place it is rebuilt in, the element)
 - [ ] Tune the thin-part warning (now under twice the model tolerance) against more models, and say which size of the part it means
-- [ ] `filletEdge` as a step on selected solids, with a way to name edges made by a cut
+- [x] `filletEdge` as a step on selected solids, with a way to name edges made by a cut (done as edge blocks on a `select` part, with `at` to pick a loop by its coordinate)
 - [ ] More steps: `booleanUnion`, `move`, `rotate`, `mirror`, `scale`
 - [ ] `select: current` to start from what is selected in the viewport
 - [ ] `extrude` as a step on open curves, giving surfaces
-- [ ] A way to name a layer and its color without building on it
+- [x] A way to name a layer and its color without building on it
 - [ ] Suggest the closest word for a misspelled property (action words have it)
 - [ ] Panel: line numbers on Rhino for Mac
 - [ ] Panel: follow the editor's scrolling through an event instead of a timer
 - [ ] Panel: jump to the line a warning or error names
 - [ ] GenerateFromSelection and the Steps route for sequences
+- [ ] Steps route prompts and GenerateFromSelection for outlines, revolve, helix, chamfers, inlays and positions
+- [ ] Open outlines for curve parts (`closed: no`)
+- [ ] A start angle for a helix and an angle for a partial revolve
+- [ ] An arc by center and radius in `points`; `cornerRadius` on outlines from points
+- [ ] Edge blocks on pipes and revolved parts
 
 ## New Ideas
 
-- [ ] Surface elements: `Loft` from parts at increasing `offset`, then `Revolve`, `Sweep1`, `Sweep2`, `Patch`, `Cap`
+- [ ] Surface elements: `Loft` from parts at increasing `offset`, then `Sweep1`, `Sweep2`, `Patch`, `Cap` (solids of revolution exist as the `revolve` action)
 - [x] Fillet edges with a loop and edge selection vocabulary (`filletEdge`)
-- [ ] `chamferEdge` and `blendEdge` blocks on the `filletEdge` pattern, with a distance in place of the radius
+- [x] `chamferEdge` blocks on the `filletEdge` pattern, with a distance in place of the radius
+- [ ] `blendEdge` blocks on the `filletEdge` pattern
 - [ ] `select: all` in a `filletEdge` block for every edge of the part
 - [ ] Transform properties: `rotation` about the depth axis, `mirror`
-- [ ] Repeat syntax for patterns (`repeat: 4 along x every 10mm`)
+- [ ] Repeat syntax for patterns (`repeat: 4 along x every 10mm`); `positions` lists places one by one today
 - [ ] Variables at the top of a list (`$thickness = 3mm`) reused in parts
 - [ ] JSON and XML list formats behind the same document model
 - [ ] Watch a list file and rerun on save
@@ -97,6 +109,8 @@ Known rough edges observed in the current build.
 - [ ] `as: <name>` on a step, to name what it makes
 - [ ] Steps on a group reference, so one sequence runs for each part of a group
 - [ ] A dry run that lists what each step would select and change
+- [ ] `mirror` for a part or a group, so one half of a symmetric model is written once
+- [ ] Non-uniform `scale` and a rail revolve, for sculpted parts
 
 ## Documentation
 
@@ -125,6 +139,8 @@ The syntax layer has no Rhino dependency and can be tested with plain .NET.
 - [x] Fixtures, goldens and in-Rhino cases for nested containers, reused headers, group references, world coordinates, squares, through cuts and select
 - [x] Fixtures, goldens and in-Rhino cases for steps, targets and selections, and UI cases for the menu items, Wrap Words and line numbers
 - [x] An on-request `progress` suite that compares `tests/progress.md` with `tests/progress.3dm`
+- [x] Fixtures, goldens and in-Rhino cases for the document block, outlines, rounded corners, revolves, helixes, edge blocks, inlays, positions and the one cutter at a time fallback; a unit test that parses every list example in the docs
+- [x] The progress suite grades every object (exact, match, near, missing, extra), measures volumes again on meshes when the breps disagree, and reports an accuracy
 
 ### Improve Tests
 
@@ -145,6 +161,7 @@ The syntax layer has no Rhino dependency and can be tested with plain .NET.
 - [ ] `offset` on the front and right orientations, and an offset that comes back as several curves
 - [ ] Steps on locked and hidden objects (not found), and a list with steps run twice
 - [ ] Line numbers after a change of font size or display scaling
+- [ ] A millimeter run of the progress list
 
 ## Packaging and Release
 

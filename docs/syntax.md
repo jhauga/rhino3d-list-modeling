@@ -9,6 +9,7 @@ plugin turns each part into geometry.
 Headers give the structure and bullets give the values:
 
 ```text
+# Document                 settings for the whole list: units, tolerance, layers
 # Element: <Type>          one operation applied across the parts below it
 - key: value               a default for every part in the element
 ## <Name>                  a header: a part, or a container for deeper headers
@@ -25,6 +26,8 @@ Headers give the structure and bullets give the values:
 - A level 1 header starts an **element**. The word after `Element:` is the
   element type (see [Element types](#element-types)). `# BooleanDifference`
   without the `Element:` prefix also works.
+- `# Document` is not an element: its lines hold the units, the tolerance and
+  the layers of the whole list (see [Document block](#document-block)).
 - Every other header names a **part**, and the name becomes the object name in
   Rhino. A header belongs under the nearest header above it with fewer `#`, at
   any depth, and a level may be skipped.
@@ -47,8 +50,10 @@ Headers give the structure and bullets give the values:
   `-`. Keys are case-insensitive and ignore spaces and underscores, so
   `LayerName`, `layer name` and `layer_name` are the same key.
 - A property can carry **nested lines**, indented under it. `filletEdge`,
-  `radius` and `LayerName` read their nested lines (see
-  [Fillet edges](#fillet-edges), [Pipes](#pipes) and
+  `chamferEdge`, `points`, `positions`, `radius` and `LayerName` read their
+  nested lines (see [Fillet edges](#fillet-edges),
+  [Outlines from points](#outlines-from-points),
+  [Several places](#several-places), [Pipes](#pipes) and
   [Nested layers](#nested-layers)). Under any other property, nested lines are
   read as ordinary properties of the part, so uneven indentation does no harm.
 
@@ -58,6 +63,50 @@ skipped without comment, so notes can sit between parts. Code fence lines are
 ignored, so a list pasted inside a fenced block still runs. An empty value,
 `null` or `none` clears a value set by a header above (see
 [Empty values](#empty-values)).
+
+## Document block
+
+A `# Document` block holds settings for the whole list. It is usually written
+first:
+
+```markdown
+# Document
+
+- units: mm
+- tolerance: 0.01
+- layers:
+  - Shop: #808080
+    - Plate: #0000bf
+    - Fixtures
+      - Clamp (left): 200, 200, 200
+```
+
+| Line | Meaning |
+| --- | --- |
+| `units` | The unit of every number written without one: `in`, `inch`, `inches`, `mm`, `millimeters`, `cm`, `m`, `ft` or `feet`. Without it, plain numbers are in the units of the open document. The document's unit system is never changed. |
+| `tolerance` | The absolute tolerance the run works at, for booleans, joins, caps, fillets, pipes and loops, in place of the document's. It is a length: it takes a unit, and a plain number is in the list's units. The document's own setting is not changed; the command line says which tolerance the run used when it differs. |
+| `layers` | A tree of nested bullets, one layer each, made before anything is built, parents first, in the order written. |
+
+- A layer line is a name, optionally followed by a colon and a color in any form
+  `LayerColor` accepts (see [Colors](#colors)). When the text before the colon
+  holds characters a key cannot, such as parentheses, the line splits at its last
+  colon when what follows reads as a color, and is all name when it does not.
+  Quotes around a name are dropped, and `Parent::Child` on one line is the same
+  as nesting the child under its parent.
+- A written color is applied also to a layer that exists already, so the block
+  is how a parent layer gets its color. A line without a color leaves an
+  existing layer's color alone. A part's `LayerColor` never recolors a declared
+  layer.
+- A part's `LayerName` finds a declared layer by its path, as it finds any
+  layer.
+- A list may hold only a document block, to make layers without building
+  anything.
+- A second `# Document` block continues the first, and its lines win; an info
+  line says so. A line the block does not know is kept and reported with an
+  info line, like an unknown property.
+- A tolerance of zero or less, or one that cannot be read, warns and the
+  document's tolerance is used. An unknown unit warns and leaves plain numbers
+  in the document's units.
 
 ## Shared values
 
@@ -95,9 +144,17 @@ an earlier one.
 #### group:feet
 
 - position: 4, 2
+
+#### group:feet
+
+- position: 4, -2
+
+#### group:feet
+
+- position: -4, 2
 ```
 
-Every part of this element is on `Shop::Plate`. Both foot pockets are 1 by 1
+Every part of this element is on `Shop::Plate`. The four foot pockets are 1 by 1
 squares cut .25 deep into the underside of the plate: the action and the square
 come from `Pockets`, the `z-position` and the depth from `Foot Pocket`, and only
 the position is each part's own.
@@ -220,19 +277,24 @@ own would build every one.
 | Key | Value | Default | Notes |
 | --- | --- | --- | --- |
 | `LayerName` | text, or a nested layer path | current layer | Optional on every part. Created if missing; a missing or `null` value builds on the layer that is current when the list runs. On a `select` part with no target, the layer to read; a `select` step without a value reads the nearest one above it. See [Nested layers](#nested-layers). |
-| `LayerColor` | color | layer default | Only used when the layer is created. See [Colors](#colors). |
+| `LayerColor` | color | layer default | Only used when the layer is created. A layer the [Document block](#document-block) declares takes its color from there. See [Colors](#colors). |
 | `orientation` | `top`, `bottom`, `front`, `back`, `right`, `left` (`side` = left) | `top` | Decides the axis mapping. |
-| `shape` | `rectangle`, `square`, `circle`, `ellipse`, `polygon:N`, `hexagon`, `octagon`, ... | `rectangle` | See [Shapes](#shapes). |
+| `shape` | `rectangle`, `square`, `circle`, `ellipse`, `polygon:N`, `hexagon`, `octagon`, `points`, `helix`, ... | `rectangle` | See [Shapes](#shapes). |
+| `points` | pairs on one line, or one pair, `arc` or `bezier` per nested line | | An outline measured from the part's position. See [Outlines from points](#outlines-from-points). |
+| `cornerRadius` | one to four numbers with optional units | | Rounds the corners of a rectangle or a square. See [Rounded corners](#rounded-corners). |
+| `turns`, `pitch` | a count; a number with optional unit | | A helix's turns and its rise per turn. See [Helixes](#helixes). |
 | `radius` | number with optional unit, or nested stations | | One value for both plane axes; sets width and height together and implies `circle` when no shape is named. On a pipe, the pipe's radius. |
 | `height` | number with optional unit | required unless `radius` is given | Along the height axis of the orientation. A square needs only one of `height` and `width`. Not used by pipes. |
 | `width` | number with optional unit | required unless `radius` is given | Along the width axis. Not used by pipes. |
 | `depth` | number with optional unit, or `through` | required for `extrude` | Extrusion distance along the depth axis; a negative depth extrudes the other way. `through` cuts through the element's kept solids (see [Through cuts](#through-cuts)). `distance`, `length` and `thickness` mean the same. |
 | `position` | two numbers, comma separated | `0, 0` | Center of the profile on the orientation plane. A third value sets `offset`. |
+| `positions` | pairs on one line, or one pair per nested line | | One copy of the part at each place, in place of `position`. See [Several places](#several-places). |
 | `offset` | number with optional unit | `0` | Optional start along the depth axis. |
 | `x-position`, `y-position`, `z-position` | number with optional unit | | One world coordinate of the profile, whatever the orientation. See [World coordinates](#world-coordinates). |
-| `filletEdge` | nested `select` and `radius` lines | | Rounds edges of an extruded part. See [Fillet edges](#fillet-edges). |
+| `filletEdge` | nested `select` and `radius` lines | | Rounds edges of an extruded part or of the solids a select part reads. See [Fillet edges](#fillet-edges). |
+| `chamferEdge` | nested `select` and `distance` lines | | Bevels edges the same way. See [Chamfers](#chamfers). |
 | `curve` | a part name or an object name | | The curve a pipe follows. See [Pipes](#pipes). |
-| `actions` | `extrude`, `curve`, `pipe` or `select`, then `subtract` or `union`; or step words | `extrude` | See [Actions](#actions). The step words (`select`, `deselect`, `deselectAll`, `offset`, `extrude`, `booleanDifference`, `copy`, `paste`, `changeLayer`, `delete`) run as steps; see [Steps](#steps). |
+| `actions` | `extrude`, `curve`, `pipe`, `revolve` or `select`, then `subtract`, `union` or `inlay`; or step words | `extrude` | See [Actions](#actions). The step words (`select`, `deselect`, `deselectAll`, `offset`, `extrude`, `booleanDifference`, `copy`, `paste`, `changeLayer`, `delete`) run as steps; see [Steps](#steps). |
 | `select` | a target, or nothing | | A step that adds the objects a target names to the selection. Alone under a header, it makes a select part. See [Targets](#targets). |
 | `deselect` | a target | | A step that takes the objects a target names out of the selection. |
 | `value` | a number, a layer or a target | | The input of the step above it, the one Rhino would ask for. See [Steps](#steps). |
@@ -240,10 +302,11 @@ own would build every one.
 ### Units
 
 Write a unit directly after the number: `.84in`, `10 mm`, `2cm`, `1.5m`,
-`3ft`. A number without a unit is in the model's units. Recognized units are
-inches, millimeters, centimeters, meters and feet. Values are converted to the
-model units of the open document, so one list works in a millimeter file and
-an inch file alike.
+`3ft`. A number without a unit is in the model's units, or in the units the
+[Document block](#document-block) names. Recognized units are inches,
+millimeters, centimeters, meters and feet. Values are converted to the model
+units of the open document, so one list works in a millimeter file and an inch
+file alike.
 
 ### Arithmetic
 
@@ -325,6 +388,8 @@ result as `position` and `offset`.
 | `circle` | radius | ignored (write the same value, or use `radius`) |
 | `ellipse` | radius along the width axis | radius along the height axis |
 | `polygon:N` | radius of the circle the polygon is inscribed in | ignored |
+| `points` | not used | not used |
+| `helix` | radius (write `radius`) | not used |
 
 Circles and polygons are easier to write with `radius`, which fills width and
 height with one value relative to the orientation plane:
@@ -343,12 +408,121 @@ A `square` needs one side, written as `width` or as `height`. When both are
 written and differ, the run warns and uses the width. `box` and `rect` are
 other names for `rectangle`.
 
+### Outlines from points
+
+`points` draws the profile from the places written, so a part can take any
+outline made of straight lines, arcs and curves:
+
+```markdown
+## Bracket
+
+- orientation: top
+- points:
+  - 0, 0
+  - 40, 0
+  - 40, 10
+  - arc: 37, 17, 30, 20
+  - 0, 20
+- depth: 5
+```
+
+Short polygons fit on one line: `- points: (0, 0), (40, 0), (40, 20), (0, 20)`.
+
+- A `points` line gives the part the shape `points`; writing `shape: points` is
+  allowed but not needed. Width, height and radius are not used.
+- Each pair is a place on the profile plane, in the two axes `position` uses
+  for the orientation, measured from the part's position. With no position they
+  are world coordinates on that plane. Numbers take units and arithmetic.
+- A plain pair is a straight line from the point before it.
+  `arc: mx, my, ex, ey` is a circular arc from the point before it through
+  (mx, my) to (ex, ey). `bezier: ax, ay, bx, by, ex, ey` is a cubic Bezier
+  curve from the point before it with control points a and b, ending at e. The
+  first line is a plain pair.
+- The outline closes itself with a straight line back to the first point. A
+  last point that repeats the first is fine.
+- An empty `points:` drops the points a header above gave.
+- An outline works wherever a profile does: `extrude` with any role, `curve`,
+  `revolve`, `depth: through`, edge blocks, and steps on the curve.
+- The solid has one side face per segment, also where a line runs into an arc
+  without a kink, so edge blocks can name each segment's edge.
+- Fewer than three points and no arc or curve, a line that cannot be read, an
+  arc whose three points lie on one line, and an outline that starts with an
+  arc are errors that skip the part. An outline that crosses itself cannot be
+  capped, which the run reports as a solid it could not build.
+
+### Rounded corners
+
+`cornerRadius` rounds the corners of a `rectangle` or a `square`:
+
+```markdown
+## Pad
+
+- height: 20
+- width: 30
+- depth: 2
+- cornerRadius: 3, 0
+```
+
+One value rounds all four corners. Several values go corner by corner the way
+CSS `border-radius` does, seen with the width axis to the right and the height
+axis up:
+
+| Value | Top left | Top right | Bottom right | Bottom left |
+| --- | --- | --- | --- | --- |
+| `a` | a | a | a | a |
+| `a, b` | a | b | a | b |
+| `a, b, c` | a | b | c | b |
+| `a, b, c, d` | a | b | c | d |
+
+`0` leaves a corner sharp, so the pad above has its top left and bottom right
+corners rounded. Two radii that do not fit on the side between them warn, and
+the corners stay sharp. On any other shape `cornerRadius` warns and is ignored.
+A negative radius warns and leaves its corner sharp; more than four values warn
+and the rest are ignored.
+
+### Helixes
+
+`shape: helix` is a curve that winds around the part's depth axis, for a pipe
+to follow:
+
+```markdown
+## Spring Path
+
+- orientation: top
+- shape: helix
+- radius: 5
+- turns: 8
+- pitch: 1.5
+- actions: curve
+
+## Spring
+
+- curve: Spring Path
+- radius: .4
+- actions: pipe
+```
+
+- `radius` is the distance from the axis, `turns` how many turns (fractions
+  allowed), `pitch` the rise per turn. `depth` may give the whole rise in place
+  of `pitch`; when both are written, `pitch` wins with a warning.
+- The axis is the depth axis through `position`. The curve starts on the width
+  axis side of the profile plane and rises along the depth axis. A positive
+  `turns` winds counter-clockwise seen from the tip of the depth axis; a
+  negative one winds the other way.
+- A helix is only a curve: with any action other than `curve` it is an error
+  that says to write `actions: curve` and build a pipe along it. A pipe names it
+  with `curve:` as it names any curve part, and a sequence can delete the path
+  once the pipe is built (see [Pipes](#pipes)).
+- A missing radius, turns or rise, zero turns and a zero rise are errors. A unit
+  written on `turns` warns and is ignored.
+
 ### Colors
 
-`LayerColor` accepts .NET color names with or without spaces (`Dark Blue`,
-`darkblue`, `Brown`), hex triplets (`#1f2a44`, `#fa0`), and channel lists
-(`31, 42, 68` or `rgb(31, 42, 68)`). A value that cannot be read produces a
-warning and the layer keeps Rhino's default color.
+`LayerColor` and the layer lines of the [Document block](#document-block)
+accept .NET color names with or without spaces (`Dark Blue`, `darkblue`,
+`Brown`), hex triplets (`#1f2a44`, `#fa0`), and channel lists (`31, 42, 68` or
+`rgb(31, 42, 68)`). A value that cannot be read produces a warning and the layer
+keeps its color.
 
 ### Nested layers
 
@@ -365,7 +539,8 @@ the same layer, `Posts` under `Shop`:
 ```
 
 - Every level is created on demand. Only the last level takes the
-  `LayerColor`; parents created on the way keep Rhino's default color.
+  `LayerColor`; parents created on the way keep Rhino's default color unless
+  the [Document block](#document-block) declares them with a color.
 - A plain name with no path finds a layer of that name wherever it sits.
 - Quotes split levels only when the value is nothing but quoted names and
   commas, so `Bolts, spare` is still one layer with a comma in its name.
@@ -383,9 +558,11 @@ in the element.
 | `extrude` | made by | The profile extruded along the depth axis. The default. |
 | `curve` | made by | Only the profile curve; `depth` is not needed. |
 | `pipe` | made by | A round tube along a curve. See [Pipes](#pipes). |
+| `revolve` | made by | The outline turned a full turn around the depth axis. See [Revolve](#revolve). |
 | `select` | made by | The objects already in the model that it names, or those on its layer. See [Editing solids already in the model](#editing-solids-already-in-the-model). |
 | `subtract` | role | The solid cuts into every kept solid it reaches in the element and is consumed. |
 | `union` | role | The solid merges into the kept solids. |
+| `inlay` | role | The solid cuts into every kept solid it reaches, then stays as its own object. See [Inlays](#inlays). |
 
 The same `actions` key also runs **steps** on what is selected, such as
 `offset`, `copy` or `delete`. A header whose own lines hold steps is a sequence
@@ -409,6 +586,103 @@ the surface step can be done by hand.
 A cutter that reaches none of the element's kept solids cuts nothing. It
 produces a warning and is left in the model, so a cutter in the wrong place is
 easy to find.
+
+When the cut of a kept solid with all the cutters that reach it fails, also on
+the retry with longer cutters, the cutters cut one at a time, in list order,
+each with its own retry. A cutter that fails alone is named in a warning and
+added to the model for manual work, while the others still cut. Only when every
+single cut fails is the solid kept as it was, with its cutters added beside it.
+
+### Revolve
+
+`revolve` turns an outline from `points` a full turn around the part's depth
+axis:
+
+```markdown
+## Knob
+
+- orientation: top
+- position: 10, 10
+- points: (0, 0), (6, 0), (6, 2), (4, 8), (0, 8)
+- actions: revolve
+```
+
+- The first number of each pair is the distance from the axis and is never
+  negative; the second is the distance along the axis, counted from the profile
+  plane, so `offset` or the world coordinate along the depth axis moves the
+  whole solid.
+- The axis is the part's depth axis through its `position`: Z for `top` and
+  `bottom`, Y for `front` and `back`, X for `right` and `left`. `bottom`,
+  `back` and `left` count the second number the other way, as their depth does.
+- Segments that lie on the axis are left out, and every other segment gives one
+  face: a line square to the axis a flat ring, a line along it a cylinder, a
+  slanted line a cone, an arc a sphere or a torus.
+- `depth`, `width` and `height` are not used. A role may follow: `revolve,
+  subtract` cuts with the revolved solid, `revolve, inlay` inlays it.
+- A revolve without `points`, a negative distance from the axis (control points
+  included), and an outline that does not close into a solid are errors. Edge
+  blocks on a revolved part warn and are ignored.
+
+### Inlays
+
+`inlay` is a role, written after the generator: `actions: extrude, inlay`. The
+part cuts every kept solid of its element that it reaches, as `subtract` does,
+and is then added to the model as its own object, on its own layer, as it was
+written:
+
+```markdown
+# Element: BooleanDifference
+
+## Plate
+
+- LayerName: Shop::Plate
+- height: 4
+- width: 6
+- depth: 1
+
+## Stripe
+
+- LayerName: Shop::Stripe
+- height: .5
+- width: 5
+- depth: -.1
+- z-position: 1
+- actions: extrude, inlay
+```
+
+The plate gets a pocket of the stripe's shape and the stripe fills it. An inlay
+cannot be `depth: through`, because it stays as it is written. One that reaches
+no kept solid warns as a cutter does and is still added.
+
+### Several places
+
+`positions` builds one copy of a part at each place, in order:
+
+```markdown
+## Posts
+
+- orientation: top
+- radius: 2
+- depth: 10
+- positions:
+  - 10, 10
+  - 30, 10
+  - 50, 10
+```
+
+A short list fits on one line: `- positions: (10, 10), (30, 10), (50, 10)`.
+
+- Each pair is read like `position`. When a part has `positions`, they stand in
+  for its `position`; the `x-position`, `y-position` and `z-position` lines
+  still give the coordinate along the depth axis for every copy.
+- Each copy is its own object. The header owns them in order, so `Posts[2]` is
+  the third (see [Targets](#targets)), and all join the part's group.
+- `positions` works for kept parts, cutters, inlays, revolved parts and curves.
+  A pipe that names a curve part with copies follows the first. On a `select`
+  part, a pipe or a sequence it warns and is ignored.
+- An empty `positions:` drops the places a header above gave. Copies that differ
+  along the depth axis are written as children of one header, each with its own
+  `offset`.
 
 ### Through cuts
 
@@ -491,6 +765,9 @@ of three forms:
 - For now a selected solid is always kept: `select, subtract` and
   `select, union` are errors, and so is `select` in a `BooleanUnion` or surface
   element. A `union` part in the same element merges into the selected solid.
+- A select part may hold `filletEdge` and `chamferEdge` blocks. They round or
+  bevel each solid it reads before the element's booleans, which is how an edge
+  a cut made is reached (see [Edges of a selected solid](#edges-of-a-selected-solid)).
 
 ## Steps
 
@@ -837,7 +1114,20 @@ way CSS margins do:
 The plate's bottom loop is rounded `.1` all around. On its top loop the two
 edges along the width get `.5` and the two along the height get `.25`. A loop
 with other than four edges takes the values in clockwise order, repeating the
-list.
+list. Clockwise is measured by the middle of each edge around the middle of the
+loop, so on an outline from points the order starts at the edge nearest the
+top and goes round.
+
+Inside a bracketed list, `0` leaves its edge as it is:
+
+```markdown
+- filletEdge:
+  - select: 1
+  - radius: [.5, 0, .5, 0]
+```
+
+rounds the two edges along the width and leaves the other two sharp. A plain
+`0` for a whole loop is still a warning, since it rounds nothing.
 
 ### Face groups
 
@@ -856,6 +1146,17 @@ edges are ordered as seen in the matching Rhino view:
 `bottom`, `back` and `left` (or `side`) count along the same axes as `top`,
 `front` and `right`, with `0` still the lowest loop.
 
+Inside a group, `at: <coordinate>` picks the loop on the plane at that world
+coordinate along the group's axis, in place of `0` or `1`. Several coordinates
+may be written, with one radius entry per coordinate:
+
+```markdown
+- filletEdge:
+  - select: top
+    - at: 2.4, 2.6
+    - radius: .05
+```
+
 When two selects name the same edge, the first one wins. That makes it short
 to round every edge of a box:
 
@@ -873,15 +1174,96 @@ The `top` group takes all eight horizontal edges, `.1` below and `.2` above.
 The `front` group's loops also contain four of those edges, which keep their
 radius, so it adds only the four upright edges at `.05`.
 
+### Chamfers
+
+`chamferEdge` bevels edges. It reads the same lines as `filletEdge`, with
+`distance` in place of `radius`, and the chamfer is even: the same distance on
+both faces.
+
+```markdown
+## Block
+
+- orientation: top
+- height: 10
+- width: 20
+- depth: 8
+- chamferEdge:
+  - select: 1
+  - distance: [1, 0]
+- filletEdge:
+  - select: right
+    - select: 0, 1
+    - radius: [.5, .5, .5, 0, .5, .5]
+```
+
+### Several blocks
+
+A header may hold several `filletEdge` and `chamferEdge` blocks. They are
+applied in the order written, each to the solid the block before it left, so
+the fillet above rounds the chamfered block. A block that fails warns and
+leaves the solid as it was before that block; the blocks after it still run.
+
+The blocks a header writes replace all the blocks it got from the headers above
+it. An empty `filletEdge:` or `chamferEdge:` drops every inherited block.
+
+### Edges of a selected solid
+
+A select part can hold edge blocks too. They act on every closed solid the part
+reads, as it stands, before the element's booleans, and the object keeps its id
+and is reported as changed. This reaches edges a cut made: cut in one element,
+select the solid in a later one.
+
+```markdown
+# Element: BooleanDifference
+
+## Post
+
+- shape: circle
+- radius: 1
+- depth: 4
+
+## Groove Path
+
+- shape: circle
+- radius: 1
+- offset: 2
+- actions: curve
+
+## Groove
+
+- curve: Groove Path
+- radius: .1
+- actions: pipe, subtract
+
+## Groove Cleanup
+
+- select: Groove Path
+- actions: delete
+
+# Element: Boolean
+
+## Groove Rims
+
+- select: Post
+- filletEdge:
+  - select: top
+    - at: 1.9, 2.1
+    - radius: .03
+```
+
+A solid read from the model has no depth axis of its own, so its edges are
+picked with face groups only; a numbered `select` there is an error.
+
 ### When fillets are applied
 
-Fillets are applied to a part's own solid as soon as it is extruded, before
+Edge blocks are applied to a part's own solid as soon as it is extruded, before
 the element's union and subtract steps, so loop `0` and loop `1` always mean
-the ends of the extrusion. A filleted cutter cuts with its rounded edges.
+the ends of the extrusion. A filleted cutter cuts with its rounded edges. On a
+select part they are applied to the solids it reads, also before the booleans.
 
-A radius too large for the edges around it produces a warning, and the part is
-kept without fillets. A `filletEdge` on a curve or pipe part produces a
-warning and is ignored.
+A radius or distance too large for the edges around it produces a warning, and
+the solid is kept as it was before that block. A `filletEdge` or `chamferEdge`
+on a curve, pipe or revolved part produces a warning and is ignored.
 
 ## Pipes
 
@@ -957,7 +1339,8 @@ radius.
 
 A pipe whose radius is within five times the model's absolute tolerance is
 still built, but booleans with it often fail. The run warns when that happens;
-a smaller absolute tolerance in Document Properties solves it.
+a finer `tolerance` in the [Document block](#document-block), or a smaller
+absolute tolerance in Document Properties, solves it.
 
 ## Element types
 
@@ -966,7 +1349,7 @@ a smaller absolute tolerance in Document Properties solves it.
 | `Boolean`, `Solid` | solid | Kept parts stay separate; union parts merge in; subtract parts cut. |
 | `BooleanDifference`, `Difference` | solid | Same as `Boolean`; the name documents intent. On the Steps route, a BooleanDifference with no cutters asks how to get them. |
 | `BooleanUnion`, `Union` | union | All extruded parts are unioned first, then cutters are applied. |
-| `Loft`, `Revolve`, `Sweep1`, `Sweep2`, `Patch`, `Cap`, `Surface` | surface | Planned. Every part produces its profile curve and a warning is reported. |
+| `Loft`, `Revolve`, `Sweep1`, `Sweep2`, `Patch`, `Cap`, `Surface` | surface | Planned. Every part produces its profile curve and a warning is reported. A solid of revolution is the `revolve` action instead (see [Revolve](#revolve)). |
 
 An unknown type produces a warning and is treated like `Boolean`. If the first
 part appears before any element header, `# Element: Boolean` is assumed.
@@ -1031,6 +1414,13 @@ recess and through holes into a plate with shared values, then builds the feet
 again from the same headers as solids on a layer of their own.
 [examples/inlaid-stripe.md](../examples/inlaid-stripe.md) uses steps to cut a
 stripe round with a ring, copy it, and inlay it in the top of a knob.
+[examples/knob-and-spring.md](../examples/knob-and-spring.md) is written in
+millimeters with a document block: a plate with rounded, chamfered corners and
+holes at several places, a knob turned from an outline, and a spring along a
+helix.
+[examples/bracket.md](../examples/bracket.md) draws a bracket from points with a
+rounded end, fillets its top edges edge by edge, cuts a row of holes from one
+part, and inlays a label strip in its face.
 
 A longer walk-through of writing a parts list, with small standalone scripts
 that build one in Rhino and in FreeCAD:
@@ -1047,7 +1437,11 @@ part is built:
   curve or radius, a curve name that cannot be found, `depth: through` on a part
   that does not cut or with nothing to cut through, a `select` part that finds
   nothing or has a role, and a group reference that cannot be followed are
-  errors. So are a step that cannot be read (a missing or unreadable value, a
+  errors. So are an outline line that cannot be read or does not enclose an
+  area, an arc on a straight line, a revolve without points or with a negative
+  distance from the axis, a helix without radius, turns or rise or one asked to
+  extrude, an inlay that is `through`, a numbered select in an edge block on a
+  select part, and a position in `positions` that cannot be read. So are a step that cannot be read (a missing or unreadable value, a
   zero distance, `depth: through` with `extrude`, a word that builds a part, or
   any action word that cannot be read in a sequence), a target that names
   nothing or an index past its end, a step with nothing selected that it can
@@ -1059,19 +1453,27 @@ part is built:
   height differs from its width, a fillet that could not be made, a pipe close
   to the model tolerance, a solid in a boolean thinner than about twice the
   model tolerance, a cutter that reaches none of the kept solids, a boolean that
-  failed and left its parts behind, and a planned element type are warnings.
+  failed and left its parts behind, a cutter that failed alone while the others
+  cut, and a planned element type are warnings. So are an edge block that
+  failed, a `0` for a whole loop, corner radii that do not fit or are written on
+  another shape, both `pitch` and `depth` on a helix, `positions` on a part that
+  cannot use them, and a document block line whose unit, tolerance or color
+  cannot be read.
   So are a `value` with no step above it or under a step that takes none,
   steps written on a container, in an element's defaults or under a group
   reference, selected objects of a kind a step cannot use, and a step's cutter
   that reaches no selected solid. An unknown action word names the closest
   known word when one is near.
 - **Info**: ignored lines, assumed defaults, a repeated container whose lines
-  only change its values, a part mentioned twice in one element, and a shape,
-  dimensions or position written on a sequence, which steps do not use.
+  only change its values, a part mentioned twice in one element, a shape,
+  dimensions or position written on a sequence, which steps do not use, a
+  second document block, an unknown document line, and `turns` or `pitch` on a
+  shape other than a helix.
 
 Booleans with a solid about as thin as the model's absolute tolerance can fail,
-or worse, succeed with the wrong shape. When the run warns about one, a smaller
-absolute tolerance in Document Properties solves it.
+or worse, succeed with the wrong shape. When the run warns about one, a finer
+`tolerance` in the [Document block](#document-block), or a smaller absolute
+tolerance in Document Properties, solves it.
 
 All three print to the command line. When a person triggered the run, the
 completion popup repeats the warnings and errors.

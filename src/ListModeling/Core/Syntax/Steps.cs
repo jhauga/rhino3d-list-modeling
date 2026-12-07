@@ -176,14 +176,14 @@ namespace ListModeling.Core.Syntax
     static readonly HashSet<string> PartWords = new HashSet<string>(StringComparer.Ordinal)
     {
       "curve", "profile", "outline", "pipe", "tube", "subtract", "cut", "difference",
-      "union", "add", "join", "surface", "solid",
+      "union", "add", "join", "surface", "solid", "revolve", "inlay",
     };
 
     /// <summary>Every action word, in the spelling a suggestion uses.</summary>
     static readonly string[] Spellings =
     {
       "extrude", "solid", "subtract", "cut", "difference", "union", "add", "join",
-      "curve", "profile", "outline", "pipe", "tube", "select", "surface",
+      "curve", "profile", "outline", "pipe", "tube", "select", "surface", "revolve", "inlay",
       "deselect", "deselectAll", "selNone", "offset", "booleanDifference",
       "copy", "paste", "changeLayer", "setLayer", "delete",
     };
@@ -200,7 +200,7 @@ namespace ListModeling.Core.Syntax
 
     public static bool IsStepOnly(StepKind kind) => kind != StepKind.Select && kind != StepKind.Extrude;
 
-    /// <summary>True for a word that builds a part (curve, pipe, subtract, union, surface and their other names).</summary>
+    /// <summary>True for a word that builds a part (curve, pipe, revolve, subtract, union, inlay, surface and their other names).</summary>
     public static bool BuildsAPart(string word) => PartWords.Contains(Key(word));
 
     /// <summary>True for any word an actions line can hold.</summary>
