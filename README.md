@@ -12,7 +12,7 @@ you.
 
 Current version: `0.0.0-alpha.2.0.0` (see [CHANGELOG.md](CHANGELOG.md)).
 
-![A board with two mount holes modeled from the example list](docs/assets/banner.gif)
+![A buck boost converter module built step by step from tests/progress.md in the List Modeling panel](docs/assets/banner.gif)
 
 ## Build and Install
 
