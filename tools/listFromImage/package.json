@@ -1,0 +1,21 @@
+{
+  "name": "list-from-image",
+  "version": "0.0.0-alpha.2.1.0",
+  "description": "Gives pictures, drawings or model files to an AI command line tool and gets back a List Modeling list.",
+  "type": "module",
+  "main": "bin/listFromImage.mjs",
+  "bin": {
+    "listFromImage": "bin/listFromImage.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "private": true,
+  "optionalDependencies": {
+    "rhino3dm": "9.2.0"
+  }
+}

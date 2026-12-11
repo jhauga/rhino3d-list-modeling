@@ -10,7 +10,7 @@ list in a file or in the plugin's dockable panel, run it, and the parts appear
 on their layers. Select existing objects and the plugin writes the list for
 you.
 
-Current version: `0.0.0-alpha.2.0.0` (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: `0.0.0-alpha.2.1.0` (see [CHANGELOG.md](CHANGELOG.md)).
 
 ![A buck boost converter module built step by step from tests/progress.md in the List Modeling panel](docs/assets/banner.gif)
 
@@ -88,6 +88,28 @@ the panel. Every run ends with a popup:
 count and any warnings.
 
 See [docs/usage.md](docs/usage.md) for the prompts and panel in detail.
+
+## List From Image
+
+A command line tool beside the plugin writes the first draft of a list from a
+picture. Give it a sketch, a drawing, a screenshot or a model file, and it
+asks an AI command line tool you already have (`claude`, `copilot`, `codex`
+or `gemini`) for the list, checks the answer with the plugin's own parser,
+and prints it or writes it to a file.
+
+```text
+node tools/listFromImage C:\Projects\sample\sketches\bracket.png -p "A steel bracket, 3 mm thick, with two 6 mm holes." -l C:\Projects\sample\lists\bracket.md
+```
+
+It needs Node.js 20 or later and one of those AI tools, signed in. The files
+you name go to the AI service you chose, under your own account, and every
+call uses your own usage there. Several pictures of one part give one list,
+and a folder with a `prompt.md` can hold a whole job: the pictures, the
+description, the AI tool and where the list goes.
+
+[docs/list-from-image.md](docs/list-from-image.md) covers getting started,
+the file kinds it reads (pictures, SVG, PDF, Rhino models, meshes, STEP and
+G-code), what is sent and to whom, and what to do when a list is wrong.
 
 ## Syntax
 
@@ -235,8 +257,10 @@ src/ListModeling/             Plugin source (RhinoCommon, Eto panel)
   Commands/                   ListModeling and ListModelingPanel commands
   Views/                      Eto panel with the embedded list editor
   ListModelingScriptObject.cs Object returned by GetPlugInObject
-tests/                        Unit, smoke, regression and UI suites
-docs/                         Syntax, usage, roadmap and sibling compatibility
+tools/listFromImage/          Command line tool: pictures, drawings and models in, a list out (Node.js)
+tools/listCheck/              Console program that checks a list with the plugin's parser
+tests/                        Unit, tool, smoke, regression and UI suites, and two that run on request
+docs/                         Syntax, usage, List From Image, roadmap and sibling compatibility
   assets/                     Images and other files the documentation links to
 examples/                     Ready-to-run lists
 manifest.yml                  yak package manifest
@@ -245,16 +269,24 @@ manifest.yml                  yak package manifest
 ## Tests
 
 ```powershell
-powershell -File tests\run-tests.ps1                 # all four suites
+powershell -File tests\run-tests.ps1                 # all five everyday suites
 powershell -File tests\run-tests.ps1 -Suite unit     # fast, no Rhino needed
+powershell -File tests\run-tests.ps1 -Suite tool     # the List From Image tool, no Rhino and no AI
 ```
 
-The unit suite runs the syntax layer through xUnit without Rhino. The smoke,
+The unit suite runs the syntax layer through xUnit without Rhino. The tool
+suite runs the List From Image tool's own tests with `node --test`, with a
+stand-in for the AI tool, and needs Node.js 20 or later. The smoke,
 regression and UI suites run inside Rhino: the runner builds the plugin, starts
 Rhino with the freshly built binary, and reads the report it writes. The UI
 suite drives the panel by control id, click and keystroke, the way a Playwright
-test drives a page. See [tests/README.md](tests/README.md) for the layout,
-the golden file workflow and the two checks that have to be done by hand.
+test drives a page.
+
+Two more suites run only when they are named. `progress` grades the list in
+`tests/progress.md` against the model it is meant to build. `image` has a
+real AI tool make lists from the test images, which costs usage, and builds
+them in Rhino. See [tests/README.md](tests/README.md) for the layout, the
+golden file workflow and the two checks that have to be done by hand.
 
 ## Roadmap
 

@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.2.0.0
+## Current state: 0.0.0-alpha.2.1.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -51,6 +51,18 @@ that, `tests/progress.md` rebuilds the whole module, and the progress suite
 grades every object against the model: 120 of 126 match it exactly or but for
 a face count, and the other six, sculpted by hand, are stand-ins. Treat every
 build as experimental.
+
+The sixth alpha adds a way in from outside Rhino. List From Image is a
+command line tool that hands a sketch, a drawing, a screenshot or a model
+file to an AI command line tool the person already has, and gets back a
+list, checked with the plugin's own parser and sent back once for repair
+when it has errors. It reads pictures, SVG, PDF, Rhino models, meshes, STEP
+and G-code, takes a whole job from a folder with a `prompt.md`, and knows
+four AI tools, two of them tried on a live install. Its lists are first
+drafts: they parse, and a part with a few features usually builds as drawn,
+while a finished model still needs a person's eye. The guide it sends to the
+AI is where what was learned about robust lists is kept. See
+[list-from-image.md](list-from-image.md).
 
 ## Expanding the syntax
 
@@ -142,9 +154,12 @@ panel stays open. The contract is written down in
 4. Done: the module in `tests/progress.3dm` is rebuilt from
    `tests/progress.md` in a new document, graded object by object by the
    progress suite. What is left there is sculpted by hand.
-5. Surface elements, starting with `Loft` via `offset`.
-6. Tooling: `blendEdge` on the `filletEdge` pattern (`chamferEdge` is done).
-7. Sibling integration with `rhino3d-markdown-notes`.
-8. Marketplace release.
+5. List From Image: try it on real sketches and drawings by eye, try the
+   `codex` and `gemini` adapters on live installs, then start it from inside
+   Rhino with a panel button or a command.
+6. Surface elements, starting with `Loft` via `offset`.
+7. Tooling: `blendEdge` on the `filletEdge` pattern (`chamferEdge` is done).
+8. Sibling integration with `rhino3d-markdown-notes`.
+9. Marketplace release.
 
 [TODO.md](../TODO.md) tracks the items above at task granularity.

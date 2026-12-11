@@ -13,8 +13,11 @@ the results, so the launcher reads the report.
 Environment variables:
     LISTMODELING_TESTS_DIR      the tests folder (falls back to this file's location)
     LISTMODELING_RHP            the .rhp to load when it is not registered yet
-    LISTMODELING_SUITES         comma separated: smoke, regression, ui, progress
-                                (default smoke, regression, ui; progress only when named)
+    LISTMODELING_SUITES         comma separated: smoke, regression, ui, progress, image
+                                (default smoke, regression, ui; progress and image only
+                                when named)
+    LISTMODELING_IMAGE_CASES    the cases file the image suite reads (default
+                                tests/artifacts/list-from-image/cases.json)
     LISTMODELING_UPDATE_GOLDEN  set to 1 to rewrite golden files instead of comparing
 """
 
@@ -121,10 +124,12 @@ def main():
         import lm_regression
         import lm_ui
         import lm_progress
+        import lm_image
         modules["smoke"] = lm_smoke.SUITE
         modules["regression"] = lm_regression.SUITE
         modules["ui"] = lm_ui.SUITE
         modules["progress"] = lm_progress.SUITE
+        modules["image"] = lm_image.SUITE
 
         for name in selected_suites():
             if name not in modules:

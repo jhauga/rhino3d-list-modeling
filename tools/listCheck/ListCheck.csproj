@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Matches the plugin's target so the syntax sources compile identically here. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- Runs on a newer runtime when .NET 8 itself is not installed. -->
+    <RollForward>Major</RollForward>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>ListModeling.ListCheck</RootNamespace>
+    <AssemblyName>ListCheck</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The syntax layer has no RhinoCommon dependency, so it compiles straight into
+         this program and the parser runs without Rhino installed. One source: the
+         checker reads a list exactly as the plugin does. -->
+    <Compile Include="..\..\src\ListModeling\Core\Syntax\*.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,31 +1,40 @@
 # Tests
 
-Four everyday suites, ordered by how much they need to run and by how early they
-should fail, and one that runs on request.
+Five everyday suites, ordered by how much they need to run and by how early they
+should fail, and two that run on request.
 
 | Suite | Runs in | Needs Rhino | What it proves |
 | --- | --- | --- | --- |
 | `unit` | `dotnet test` | no | Parsing, writing, units and colors behave, case by case |
+| `tool` | `node --test` | no | The List From Image tool reads its arguments, settings and files, builds its prompt and handles every kind of answer, with a stand-in for the AI tool |
 | `smoke` | Rhino | yes | The plugin loads, registers and does its headline actions |
 | `regression` | Rhino | yes | Fixture geometry matches hand worked numbers and golden files |
 | `ui` | Rhino | yes | The panel behaves when driven by control id, click and keystroke |
 | `progress` | Rhino, on request | yes | `tests/progress.md` builds the module that `tests/progress.3dm` holds, graded object by object to an accuracy |
+| `image` | a real AI tool, then Rhino, on request | yes | Lists that List From Image makes from the test images parse, and the ones marked for it build what the image shows |
 
 ## Running them
 
 ```powershell
-powershell -File tests\run-tests.ps1                    # the four everyday suites
+powershell -File tests\run-tests.ps1                    # the five everyday suites
 powershell -File tests\run-tests.ps1 -Suite unit        # fast, no Rhino
+powershell -File tests\run-tests.ps1 -Suite tool        # the List From Image tool: no Rhino, no AI
 powershell -File tests\run-tests.ps1 -Suite rhino       # smoke, regression and ui
 powershell -File tests\run-tests.ps1 -Suite ui -SkipBuild
 powershell -File tests\run-tests.ps1 -Suite progress    # only when named
+powershell -File tests\run-tests.ps1 -Suite image       # only when named; calls a real AI tool
 ```
 
-The unit suite also runs on its own through the normal .NET tooling:
+The unit suite also runs on its own through the normal .NET tooling, and the
+tool suite through Node.js, from the tool's folder:
 
 ```bash
 dotnet test tests/ListModeling.Syntax.Tests/ListModeling.Syntax.Tests.csproj
+cd tools/listFromImage && node --test
 ```
+
+The tool suite needs Node.js 20 or later. On a machine without it,
+`-Suite unit,rhino` runs everything else.
 
 The runner builds the plugin in Release, launches Rhino with an inch template
 and `RHINO_PACKAGE_DIRS` pointed at the build output, and waits for
@@ -45,7 +54,12 @@ tests/
   fixtures/                     lists the in-Rhino suites build
   golden/                       checked-in baselines
   rhino/                        the in-Rhino suites and their harness
+  listFromImage/                what the image suite reads and writes
+    images/                     the test images
+    configFiles/                one folder with a prompt.md for each config folder case
+    outputFiles/                lists the suite writes to a file (ignored)
   artifacts/                    reports, screenshots, generated lists (ignored)
+tools/listFromImage/test/       the tool suite, beside the tool it tests
 ```
 
 ### Fixtures
@@ -160,6 +174,166 @@ in `global-properties.md` are shallower than the template's tolerance, so those
 cases switch the document to 0.001 for the run and restore the tolerance
 afterward. Separate cases check that
 a pipe, or a solid, this close to the tolerance warns when it is built at 0.01.
+
+## The tool suite
+
+`-Suite tool` tests List From Image, the command line tool in
+`tools/listFromImage`, without Rhino, without the network and without an AI
+tool. It does three things in order:
+
+1. builds the list checker, `tools/listCheck`, in Release, because the tool
+   checks its lists with it and some tests use the build;
+2. runs `npm install` in `tools/listFromImage` when `node_modules` is not
+   there, for the one optional package that reads Rhino models; when that
+   fails the suite goes on, and the tests that read a model are skipped;
+3. runs `node --test` there.
+
+It prints a dot for each test, every failure in full and one line of counts,
+and writes the whole report to `tests/artifacts/tool-tests.log`.
+
+How it stays offline and harmless:
+
+- `test/fakes/fake-ai.mjs` stands in for any of the four AI tools. It records
+  its arguments, its working folder and what it was given on standard input,
+  and answers with a canned text: a good list, a list inside a code fence
+  with prose around it, a list with errors, plain prose, a non-zero exit
+  code, or a sleep past the timeout. The tests put it in through
+  `_LIST_FROM_IMAGE_BIN_<TOOL>`.
+- Every test gives the tool its own settings folder through
+  `_LIST_FROM_IMAGE_HOME` and its own temporary folder, so no test reads or
+  changes a person's saved settings and none leaves a folder behind.
+- `node --test` starts every `.mjs` file under a `test` folder, whatever its
+  name. The helpers, the fake and the live runner of the image suite
+  therefore do nothing unless they are told to, and four tests pin that the
+  live runner calls nothing when it is started that way.
+
+What else it guards:
+
+- `prompts/guide.md`, the advice the tool sends to the AI: it stays plain
+  ASCII, names no file, drive or home folder, and every term it puts in
+  backticks is found in `docs/syntax.md`, so the guide cannot teach a key
+  that does not exist.
+- The tool's entry point is not ignored by git, although it sits in a folder
+  named `bin`.
+- The reader of Rhino models against Rhino's own numbers:
+  `test/fixtures/shapes.json` holds the extents and volumes Rhino measured
+  for `shapes.3dm`.
+
+`test/fixtures/shapes.3dm` is a clean copy. A model as Rhino saves it holds
+details of the machine it was saved on, so the copy carries only the
+settings, layers, groups and objects. `make-shapes-model.py` is the Rhino
+script that drew the model, and `make-clean-copy.mjs` makes such a copy of
+any model:
+
+```text
+node tools/listFromImage/test/fixtures/make-clean-copy.mjs <model saved by Rhino>.3dm <clean copy>.3dm
+```
+
+## The image suite
+
+`-Suite image` is the only suite that calls a real AI tool. It has List From
+Image make a list from each test image, checks every list with the parser,
+and builds the lists marked for it in Rhino. It runs only when it is named,
+like `progress`, for four reasons: it needs an AI tool that is signed in, it
+needs the network, it costs usage, and the AI gives another answer on every
+run.
+
+```powershell
+powershell -File tests\run-tests.ps1 -Suite image                          # make the lists, check them, build them
+powershell -File tests\run-tests.ps1 -Suite image -SkipGenerate            # check and build the lists that are there
+powershell -File tests\run-tests.ps1 -Suite image -Case cube-3dm,plate-views
+```
+
+It runs in two parts:
+
+1. **The live part**, `tools/listFromImage/test/live/run-live.mjs`, calls the
+   tool once for each case, the way a person would. A case passes this part
+   when the tool ends with exit code 0, what it wrote has the shape of a
+   list, and the parser finds no error in it. A case that fails is run once
+   more, and the report says which attempt passed.
+2. **The in-Rhino part**, `tests/rhino/lm_image.py`, runs each list marked
+   for it on the test document, emptied first, and tests what it built. Rhino
+   starts only when a case of the run has something to build. Each list
+   brings its own units in its `# Document` block, so a list in millimeters
+   and one in inches both build at their true size.
+
+`-SkipGenerate` calls no AI tool. It checks the lists an earlier run left
+and builds them again. That is the way to try a change to the in-Rhino
+tests, or to the plugin, without paying for new lists. The report then says
+that the lists were there, and gives no times and no costs.
+
+### The cases
+
+| Case | How the tool is called | Input | The list goes to | Tested in Rhino |
+| --- | --- | --- | --- | --- |
+| `ideation` | `--config` on `configFiles/ideation` | `ideation-sketch.png` and the description in the folder's `prompt.md` | `outputFiles/ideation-list.md` | `two-parts` |
+| `ideation-stdout` | `-i` and `-p` | the same picture and description | standard output | |
+| `absolute-paths` | `--config` on a folder written for the run, with full paths for the image and the list | the same picture and description | `outputFiles/absolute-paths-list.md` | |
+| `cube-png` | the path alone | `hollow-cube.png` | standard output | |
+| `cube-3dm` | the path alone | `hollow-cube.3dm` | standard output | `extents` |
+| `cube-both` | `--config` on `configFiles/hollow-cube` | both files, as a nested `image` list | `outputFiles/hollow-cube-list.md` | `extents` |
+| `progress-one` | `-i` and `-l` | `progress.png` | `outputFiles/progress-list.md` | |
+| `progress-shaded`, `progress-artistic` | `--image` | one picture each | standard output | |
+| `progress-views` | `--config` on `configFiles/progress` | the three pictures, as a nested `image` list | `outputFiles/progress-views-list.md` | |
+| `plate-svg`, `plate-pdf`, `plate-jpg`, `plate-gif` | `-i` | one format fixture each | standard output | |
+| `plate-views` | `-i`, `-i` and `-l` | `plate.svg` and `plate.pdf`, as two views | `outputFiles/plate-list.md` | `solids`, one |
+| `plate-stl`, `plate-obj` | the path alone | one mesh fixture each | standard output | |
+
+- The three `ideation` cases read their AI tool, model and effort from
+  `configFiles/ideation/prompt.md`, which names a large model at a high
+  effort. Each of them takes several minutes, and together they are most of
+  what the suite costs. Every other case runs on `claude` with `sonnet` at
+  `medium`, which is enough to prove that each kind of input goes in and a
+  list comes out.
+- The `progress` pictures show a whole electronics module, far more than one
+  call can model well. Those cases ask only for a list that parses, and the
+  report marks them "parses only".
+- A list that goes to standard output is kept as
+  `tests/artifacts/list-from-image/lists/<case>.md`.
+
+### What is tested in Rhino
+
+| Test | Passes when |
+| --- | --- |
+| `solids` | the list runs without an error and leaves the given number of closed solids, and nothing else, on a visible layer |
+| `extents` | as `solids`, and each side of the solid's box is within 5 percent of the model the list was made from |
+| `two-parts` | the list leaves two closed solids on two different layers and nothing else; the larger one has at least five cylinder faces (its round holes) and is hollow; the smaller one lies inside the larger one's box, to within 0.001; and the two share no more than 1 percent of the smaller one's volume |
+
+- For `extents` the expected size is measured from `hollow-cube.3dm` when
+  the suite runs, with the tool's own reader. The sides are compared largest
+  to smallest, so a list that lays the part down another way round still
+  passes.
+- "Hollow" means that the middle of the part's box is empty space. Counting
+  faces or measuring the outside cannot tell: an inner solid that cut
+  nothing leaves both as they would be.
+- A list that only warns still passes. Its warnings are written to the
+  report.
+
+These tests stand in for "it looks like the picture", which only a person can
+judge. Open the list in Rhino beside the image before trusting a pass.
+
+### The test images
+
+| Files | What they are |
+| --- | --- |
+| `ideation-sketch.png` | a hand drawn sketch of an assembly of two parts |
+| `hollow-cube.png`, `hollow-cube.3dm` | a four view screenshot of a hollow block, open at the top, and the Rhino model it was taken from |
+| `progress.png`, `progress-shaded.png`, `progress-artistic.png` | three pictures of the electronics module: four views, shaded, and pen style |
+| `plate.svg` | a drawing written by hand: the top view of a 120 by 80 plate with four holes 6 across, 10 from the edges, a note that it is 5 thick, and its sizes as text |
+| `plate.png`, `plate.jpg`, `plate.gif`, `plate.pdf` | the same drawing in the other formats, made from `plate.svg` |
+| `plate.stl`, `plate.obj` | the plate's box, 120 by 80 by 5, as meshes, without the holes |
+
+### The reports
+
+Everything is written to `tests/artifacts/list-from-image/`:
+
+| File | Contents |
+| --- | --- |
+| `report.txt` | one block for each case: what it is, whether it passed and on which attempt, the seconds and the cost the AI tool reported, the lines of the list, the parser's warnings, and for a failed case the last lines the tool said |
+| `report.json` | the same, for a program to read |
+| `cases.json` | what the in-Rhino part reads: each case of the run, its list, and what to test of it |
+| `lists/<case>.md` | the list of a case that prints to standard output |
+| `rhino.txt` | what each list built in Rhino: every solid with its layer, size, volume and face count, the numbers each test compared, and the plugin's warnings |
 
 ## Why the in-Rhino suites are written this way
 

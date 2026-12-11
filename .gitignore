@@ -20,3 +20,14 @@ task.bat
 # Test output (reports, screenshots, generated lists)
 tests/artifacts/
 *.3dm.rhl 
+
+# The listFromImage tool: its entry point sits in a folder named bin, which is source
+# here and not build output; then its installed package, and a test model as Rhino
+# saves it, which holds paths of the machine it was saved on
+!tools/listFromImage/bin/
+tools/listFromImage/node_modules/
+tools/listFromImage/test/fixtures/*-raw.3dm
+tools/listFromImage/test/fixtures/*-done.txt
+
+# Lists the image suite makes from the test images; they differ on every run
+tests/listFromImage/outputFiles/

@@ -28,6 +28,8 @@ test cannot reach from inside a running script, plus the routes that prompt.
 - [x] Add the next components of `tests/progress.3dm` to `tests/progress.md` as the model gains them, and run `-Suite progress`
 - [ ] Look over the module built from `tests/progress.md` beside `tests/progress.3dm` by eye
 - [ ] Decide where the plated holes live: the model keeps them on `Default` while its `annulars` layer is empty, and the list follows the model
+- [ ] Look over the list the `image` suite made from its hand drawn sketch beside the sketch, in Rhino (`-Suite image -Case ideation -SkipGenerate` builds it again)
+- [ ] Try `listFromImage` with Codex CLI and with Gemini CLI on a machine where they are installed and signed in, and `--model` and `--effort` with GitHub Copilot CLI
 
 ## Found Issues
 
@@ -46,6 +48,7 @@ Known rough edges observed in the current build.
 - [ ] Lists the plugin writes round numbers to four decimals, so a value such as `0.0023432` is written back as `0.0023`
 - [ ] A part in a surface element (`Loft`, ...) is still asked for a depth, although only its profile is built
 - [ ] A `BooleanUnion` leaves the coplanar faces of the merged solids as separate faces
+- [ ] A cutter that lies wholly inside the solid it should cut, such as the inner solid of a closed hollow body written before the opening that leads into it, cuts nothing; with other cutters in the element the run gives no warning and the part comes out solid
 
 ## Improvements
 
@@ -112,6 +115,21 @@ Known rough edges observed in the current build.
 - [ ] `mirror` for a part or a group, so one half of a symmetric model is written once
 - [ ] Non-uniform `scale` and a rail revolve, for sculpted parts
 
+## List From Image
+
+- [ ] A panel button and a command that run `listFromImage` from inside Rhino
+- [ ] A second look by the AI at a picture of what its list built, so a part that parses but builds wrong is caught before a person sees it
+- [ ] Views of a `.3dm` rendered by Rhino itself when it is installed, for exact outlines
+- [ ] Call a provider's API directly, for machines with no AI command line tool
+- [ ] A `prompt.md` that names several models, one list each
+- [ ] Bundle the syntax reference so the tool can be published to npm
+- [ ] `.3mf`, `.3ds`, `.dxf`, `.dwg` and `.iges` inputs
+- [ ] Photos of real objects as a supported case
+- [ ] Try a `.webp` picture with an AI tool; the format is accepted but untried
+- [ ] Try the STEP and G-code summaries on files written by CAD and slicer programs; so far only small samples written by hand
+- [ ] Try turning PDF pages into pictures with `pdftoppm` and with ImageMagick and Ghostscript; so far tested with stand-ins only
+- [ ] Teach the guide when steps are worth using; it names part actions only, while one of the examples sent with it uses a step
+
 ## Documentation
 
 - [ ] Add a screenshot of the panel and the Steps prompts to docs/usage.md
@@ -141,10 +159,12 @@ The syntax layer has no Rhino dependency and can be tested with plain .NET.
 - [x] An on-request `progress` suite that compares `tests/progress.md` with `tests/progress.3dm`
 - [x] Fixtures, goldens and in-Rhino cases for the document block, outlines, rounded corners, revolves, helixes, edge blocks, inlays, positions and the one cutter at a time fallback; a unit test that parses every list example in the docs
 - [x] The progress suite grades every object (exact, match, near, missing, extra), measures volumes again on meshes when the breps disagree, and reports an accuracy
+- [x] A `tool` suite for the List From Image tool: `node --test` with a stand-in for the AI tool, part of the everyday run
+- [x] An on-request `image` suite that has a real AI tool make lists from the test images, checks them with the parser and builds them in Rhino
 
 ### Improve Tests
 
-- [ ] Run all four suites in CI (GitHub Actions); the in-Rhino suites need a runner with Rhino installed
+- [ ] Run all five everyday suites in CI (GitHub Actions); the in-Rhino suites need a runner with Rhino installed, and the tool suite needs Node.js
 - [ ] Add a millimeter template run so unit conversion is covered in both directions
 - [ ] Report timings per case so a slow suite is visible
 - [ ] Capture the panel alone rather than the whole Rhino window in the UI screenshot

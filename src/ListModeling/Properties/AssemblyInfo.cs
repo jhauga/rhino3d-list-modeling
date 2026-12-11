@@ -31,4 +31,4 @@ using System.Runtime.InteropServices;
 // yak spec reads AssemblyInformationalVersion first, then AssemblyVersion.
 [assembly: AssemblyVersion("0.0.0.0")]
 [assembly: AssemblyFileVersion("0.0.0.0")]
-[assembly: AssemblyInformationalVersion("0.0.0-alpha.2.0.0")]
+[assembly: AssemblyInformationalVersion("0.0.0-alpha.2.1.0")]

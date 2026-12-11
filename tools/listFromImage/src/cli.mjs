@@ -1,0 +1,167 @@
+// The command line: its options, the help text and the version.
+
+import { readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+
+import { usageError } from './errors.mjs';
+import { DEFAULTS, GETTING_STARTED } from './resolve.mjs';
+
+const OPTIONS = {
+  image: { type: 'string', short: 'i', multiple: true },
+  'list-file': { type: 'string', short: 'l' },
+  output: { type: 'string', short: 'o' },
+  prompt: { type: 'string', short: 'p' },
+  config: { type: 'string', short: 'c' },
+  'ai-tool': { type: 'string', short: 'a' },
+  model: { type: 'string', short: 'm' },
+  effort: { type: 'string', short: 'e' },
+  timeout: { type: 'string' },
+  'no-check': { type: 'boolean' },
+  'repair-rounds': { type: 'string' },
+  'dry-run': { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+};
+
+/**
+ * Reads the arguments that follow the command.
+ *
+ * A value that was not given is `undefined`, so "not given" and "given but empty" stay
+ * apart: `--model=` (or `-m ""`) means no model, which is how a saved model is removed.
+ *
+ * @param {string[]} argv
+ * @returns {{
+ *   help: boolean, version: boolean, dryRun: boolean, check: boolean,
+ *   images: string[], listFile?: string, prompt?: string, config?: string,
+ *   aiTool?: string, model?: string, effort?: string,
+ *   timeoutSeconds?: number, repairRounds?: number,
+ * }}
+ */
+export function parseCommandLine(argv) {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+  } catch (error) {
+    if (typeof error.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS')) {
+      throw usageError(`${plainParseMessage(error)}\nRun listFromImage --help to see the options.`);
+    }
+    throw error;
+  }
+  const { values, positionals } = parsed;
+
+  // Paths written without a flag are images too, read before the --image ones.
+  const images = [...positionals, ...(values.image ?? [])].map((written) => written.trim());
+  if (images.some((written) => written === '')) throw usageError('An image path is empty.');
+
+  const listFile = trimmed(values['list-file']);
+  const output = trimmed(values.output);
+  if (listFile !== undefined && output !== undefined && listFile !== output) {
+    throw usageError('--list-file and --output mean the same. Give one of them.');
+  }
+
+  const config = trimmed(values.config);
+  if (config === '') throw usageError('The --config folder is empty.');
+
+  return {
+    help: values.help === true,
+    version: values.version === true,
+    dryRun: values['dry-run'] === true,
+    check: values['no-check'] !== true,
+    images,
+    listFile: listFile ?? output,
+    prompt: trimmed(values.prompt),
+    config,
+    aiTool: lowered(values['ai-tool']),
+    model: lowered(values.model),
+    effort: lowered(values.effort),
+    timeoutSeconds: positiveNumber(values.timeout, '--timeout', 'a number of seconds above 0'),
+    repairRounds: wholeNumber(values['repair-rounds'], '--repair-rounds'),
+  };
+}
+
+/** The version in the tool's package.json. */
+export function toolVersion() {
+  const text = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+  return JSON.parse(text).version;
+}
+
+/** The text `--help` prints. The saved settings are added below it by the caller. */
+export function helpText(version) {
+  return `listFromImage ${version}
+
+Gives pictures, drawings or model files to an AI command line tool you already have
+and gets back a List Modeling list: the Markdown the plugin turns into geometry.
+
+Usage: listFromImage [options] [image ...]
+
+  -i, --image <path>       a picture, drawing or model file; may be repeated
+  -l, --list-file <path>   write the list to this file (-o, --output mean the same)
+  -p, --prompt <text>      what the picture shows, sizes, anything that helps
+  -c, --config <folder>    read everything from the folder's prompt.md
+  -a, --ai-tool <name>     claude, copilot, codex or gemini
+  -m, --model <name>       for example opus5.5 or sonnet; the tool's own default when left out
+  -e, --effort <level>     low, medium, high, extra or max
+      --timeout <seconds>  how long one AI call may take (default ${DEFAULTS.timeoutSeconds})
+      --no-check           do not check the list with the parser
+      --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds})
+      --dry-run            print what would be sent and the command that would run; call nothing
+  -h, --help               this text and the saved settings
+  -v, --version
+
+Several images are views of one model and give one list. The list is printed unless
+--list-file names a file.
+
+Examples:
+  listFromImage sketch.png                          the list is printed
+  listFromImage -i sketch.png -l bracket.md         the list is written to a file
+  listFromImage sketch.png -p "A steel bracket, 3 mm thick, with two 6 mm holes."
+  listFromImage --config "folder with prompt.md"    everything comes from a config folder
+  listFromImage -a claude -m opus5.5 -e extra       saves which AI tool, model and effort to use
+
+Given without an image, -a, -m and -e are saved for later runs; an empty value, as in
+--model=, removes one (PowerShell drops the empty value of -m ""). Given with an image
+they apply to that run only.
+
+Without "npm link", write "node" and the path of this tool's folder in place of
+listFromImage.
+
+Exit codes: 0 a list was produced, 1 the run failed, 2 the call was wrong,
+3 the list was written but the checker still finds errors in it.
+
+${GETTING_STARTED}
+`;
+}
+
+// parseArgs explains an unknown option with a second sentence about "--" that does not
+// help here. Its other messages are kept whole: they say how to give a value that starts
+// with a dash.
+function plainParseMessage(error) {
+  const message =
+    error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ? error.message.split('. ')[0] : error.message;
+  return /[.!?]$/.test(message) ? message : `${message}.`;
+}
+
+function trimmed(value) {
+  return value === undefined ? undefined : value.trim();
+}
+
+function lowered(value) {
+  return value === undefined ? undefined : value.trim().toLowerCase();
+}
+
+function positiveNumber(value, option, wanted) {
+  if (value === undefined) return undefined;
+  const number = Number(value.trim());
+  if (value.trim() === '' || !Number.isFinite(number) || number <= 0) {
+    throw usageError(`${option} takes ${wanted}, not "${value}".`);
+  }
+  return number;
+}
+
+function wholeNumber(value, option) {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value.trim())) {
+    throw usageError(`${option} takes a whole number, 0 or more, not "${value}".`);
+  }
+  return Number(value.trim());
+}

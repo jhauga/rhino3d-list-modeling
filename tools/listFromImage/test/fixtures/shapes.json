@@ -1,0 +1,284 @@
+{
+ "layers": [
+  {
+   "is_visible": true, 
+   "path": "Default"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "Layer 01"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "Layer 02"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "Layer 03"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "Layer 04"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "Layer 05"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "parts"
+  }, 
+  {
+   "is_visible": true, 
+   "path": "parts::inner"
+  }, 
+  {
+   "is_visible": false, 
+   "path": "stock"
+  }, 
+  {
+   "is_visible": false, 
+   "path": "stock::child"
+  }
+ ], 
+ "objects": [
+  {
+   "max": [
+    4.0, 
+    2.0, 
+    1.0
+   ], 
+   "meshes_made": 1, 
+   "min": [
+    0.0, 
+    0.0, 
+    0.0
+   ], 
+   "name": "box-extrusion", 
+   "note": "extrusion box 4 x 2 x 1", 
+   "type": "Extrusion", 
+   "volume": 7.9999999999999991
+  }, 
+  {
+   "max": [
+    9.0, 
+    1.0, 
+    3.0
+   ], 
+   "meshes_made": 1, 
+   "min": [
+    7.0, 
+    -1.0, 
+    0.0
+   ], 
+   "name": "cylinder-extrusion", 
+   "note": "extrusion cylinder r 1 h 3", 
+   "type": "Extrusion", 
+   "volume": 9.4247780770763647
+  }, 
+  {
+   "max": [
+    1.0, 
+    7.0, 
+    2.0
+   ], 
+   "meshes_made": 2, 
+   "min": [
+    -1.0, 
+    5.0, 
+    0.0
+   ], 
+   "name": "sphere", 
+   "note": "brep sphere r 1", 
+   "type": "Brep", 
+   "volume": 4.1887902047984724
+  }, 
+  {
+   "max": [
+    5.0, 
+    7.0, 
+    2.0
+   ], 
+   "meshes_made": 4, 
+   "min": [
+    3.0, 
+    5.0, 
+    0.0
+   ], 
+   "name": "cone", 
+   "note": "brep cone h 2 r 1, apex down", 
+   "type": "Brep", 
+   "volume": 2.0943951153161890
+  }, 
+  {
+   "max": [
+    10.0, 
+    8.0, 
+    1.0
+   ], 
+   "meshes_made": 2, 
+   "min": [
+    6.0, 
+    4.0, 
+    0.0
+   ], 
+   "name": "torus", 
+   "note": "brep torus R 1.5 r 0.5", 
+   "type": "Brep", 
+   "volume": 7.4022033063727317
+  }, 
+  {
+   "max": [
+    13.0, 
+    1.0, 
+    1.0
+   ], 
+   "meshes_made": 1, 
+   "min": [
+    12.0, 
+    0.0, 
+    0.0
+   ], 
+   "name": "mesh-box", 
+   "note": "mesh box 1 x 1 x 1", 
+   "type": "Mesh", 
+   "volume": 1.0
+  }, 
+  {
+   "max": [
+    13.0, 
+    8.0, 
+    0.5
+   ], 
+   "meshes_made": 12, 
+   "min": [
+    12.0, 
+    6.0, 
+    0.0
+   ], 
+   "name": "nested-box", 
+   "note": "brep box on parts::inner", 
+   "type": "Brep", 
+   "volume": 0.999999999999999
+  }, 
+  {
+   "max": [
+    18.0, 
+    2.0, 
+    0.0
+   ], 
+   "meshes_made": 2, 
+   "min": [
+    16.0, 
+    0.0, 
+    0.0
+   ], 
+   "name": "sheet", 
+   "note": "open brep, one planar face", 
+   "type": "Brep", 
+   "volume": 0.0
+  }, 
+  {
+   "max": [
+    4.0, 
+    -4.0, 
+    0.0
+   ], 
+   "meshes_made": 0, 
+   "min": [
+    0.0, 
+    -4.0, 
+    0.0
+   ], 
+   "name": "line", 
+   "note": "curve", 
+   "type": "Curve"
+  }, 
+  {
+   "max": [
+    6.0, 
+    -4.0, 
+    0.0
+   ], 
+   "meshes_made": 0, 
+   "min": [
+    6.0, 
+    -4.0, 
+    0.0
+   ], 
+   "name": "point", 
+   "note": "point", 
+   "type": "Point"
+  }, 
+  {
+   "max": [
+    8.0, 
+    -4.0, 
+    0.0
+   ], 
+   "meshes_made": 0, 
+   "min": [
+    8.0, 
+    -4.0, 
+    0.0
+   ], 
+   "name": "dot", 
+   "note": "text dot", 
+   "type": "TextDot"
+  }, 
+  {
+   "max": [
+    21.0, 
+    1.0, 
+    1.0
+   ], 
+   "meshes_made": 12, 
+   "min": [
+    20.0, 
+    0.0, 
+    0.0
+   ], 
+   "name": "on-hidden-layer", 
+   "note": "brep box on a hidden layer", 
+   "type": "Brep", 
+   "volume": 1.0000000000000024
+  }, 
+  {
+   "max": [
+    21.0, 
+    5.0, 
+    1.0
+   ], 
+   "meshes_made": 12, 
+   "min": [
+    20.0, 
+    4.0, 
+    0.0
+   ], 
+   "name": "on-child-of-hidden", 
+   "note": "brep box on a visible child of a hidden layer", 
+   "type": "Brep", 
+   "volume": 1.0000000000000018
+  }, 
+  {
+   "max": [
+    25.0, 
+    1.0, 
+    1.0
+   ], 
+   "meshes_made": 12, 
+   "min": [
+    24.0, 
+    0.0, 
+    0.0
+   ], 
+   "name": "hidden-object", 
+   "note": "hidden brep box on a visible layer", 
+   "type": "Brep", 
+   "volume": 1.0000000000000016
+  }
+ ], 
+ "tolerance": 0.01, 
+ "units": "Inches", 
+ "written": true
+}

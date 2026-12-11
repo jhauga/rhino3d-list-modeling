@@ -5,6 +5,44 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.0-alpha.2.1.0] - 2026-12-10
+
+### Added
+
+- List From Image: `listFromImage`, a Node.js command line tool in
+  `tools/listFromImage` that gives pictures, drawings or model files to an AI
+  command line tool and returns a list. The list is printed, or written to a
+  file with `--list-file`; `--prompt` adds a description. The tool has no
+  required dependency.
+- Inputs: PNG, JPEG, GIF, WebP, SVG and PDF; Rhino `.3dm` models and STL and
+  OBJ meshes, which are read into a written inventory with four rendered
+  views; and STEP and G-code files, which are read into a summary of sizes.
+  Several files are read as views of one model and give one list. Each kind
+  has a size limit, and a file past its limit stops the run.
+- `--ai-tool`, `--model` and `--effort` choose the AI tool, its model and its
+  effort. Given without an image they are saved for later runs, and an empty
+  value such as `--model=` removes one. Claude Code and GitHub Copilot CLI
+  were tried on live installs; the adapters for Codex CLI and Gemini CLI are
+  written from their documentation and not verified on a live install.
+- `--config <folder>` reads the AI tool, model, effort, images, output and
+  description from the folder's `prompt.md`. Paths in it start at the folder.
+- The files are copied to a temporary folder, the AI tool is started there
+  without permission to write files or run commands, and the folder is
+  removed after the run. `--dry-run` prints what would be sent and calls
+  nothing.
+- `tools/listCheck`, a console program that reads a list with the plugin's
+  parser and prints its diagnostics. `listFromImage` checks each list with it
+  and sends a list with errors back for one correction; exit code 3 says that
+  errors are left.
+- A guide for the AI, `tools/listFromImage/prompts/guide.md`, sent with the
+  syntax reference and three example lists. It holds the rules that keep a
+  list buildable, such as writing the cutter that opens a hollow body before
+  the inner solid.
+- The `tool` test suite, part of the everyday run, which tests the tool with
+  a stand-in for the AI tool, and the on-request `image` suite, which has a
+  real AI tool make lists from the test images and builds them in Rhino.
+- `docs/list-from-image.md`.
+
 ## [0.0.0-alpha.2.0.0] - 2026-12-06
 
 ### Added

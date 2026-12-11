@@ -171,6 +171,14 @@ Script calls report to the command line and never show a popup. How another
 plugin reaches the same object is described in
 [docs/compatibility.md](compatibility.md).
 
+## A list from a picture
+
+A list does not have to start from an empty page. List From Image, a command
+line tool in this repository, writes a first draft from a sketch, a drawing,
+a screenshot or a model file by asking an AI command line tool you already
+have. Run the draft through **Import** or **Load List** like any other list.
+See [list-from-image.md](list-from-image.md).
+
 ## Undo and layers
 
 Each run is one undo step named after the list source. Layers named in the

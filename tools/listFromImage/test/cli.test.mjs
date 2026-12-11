@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+
+import { helpText, parseCommandLine, toolVersion } from '../src/cli.mjs';
+import { EXIT, ToolError } from '../src/errors.mjs';
+import { TOOL_DIR } from './helpers.mjs';
+
+function usageFailure(argv, pattern) {
+  assert.throws(
+    () => parseCommandLine(argv),
+    (error) => {
+      assert.ok(error instanceof ToolError, `expected a ToolError, got ${error}`);
+      assert.equal(error.exitCode, EXIT.usage);
+      assert.match(error.message, pattern);
+      return true;
+    },
+  );
+}
+
+test('nothing given: every value is unset and the switches are at their defaults', () => {
+  assert.deepEqual(parseCommandLine([]), {
+    help: false,
+    version: false,
+    dryRun: false,
+    check: true,
+    images: [],
+    listFile: undefined,
+    prompt: undefined,
+    config: undefined,
+    aiTool: undefined,
+    model: undefined,
+    effort: undefined,
+    timeoutSeconds: undefined,
+    repairRounds: undefined,
+  });
+});
+
+test('every option in its long form', () => {
+  const flags = parseCommandLine([
+    '--image', 'bracket-top.png',
+    '--list-file', 'lists/bracket.md',
+    '--prompt', 'A steel bracket.',
+    '--config', 'jobs/bracket',
+    '--ai-tool', 'claude',
+    '--model', 'opus5.5',
+    '--effort', 'extra',
+    '--timeout', '120',
+    '--no-check',
+    '--repair-rounds', '2',
+    '--dry-run',
+    '--help',
+    '--version',
+  ]);
+  assert.deepEqual(flags, {
+    help: true,
+    version: true,
+    dryRun: true,
+    check: false,
+    images: ['bracket-top.png'],
+    listFile: 'lists/bracket.md',
+    prompt: 'A steel bracket.',
+    config: 'jobs/bracket',
+    aiTool: 'claude',
+    model: 'opus5.5',
+    effort: 'extra',
+    timeoutSeconds: 120,
+    repairRounds: 2,
+  });
+});
+
+test('every option that has one in its short form', () => {
+  const flags = parseCommandLine([
+    '-i', 'bracket-top.png',
+    '-l', 'lists/bracket.md',
+    '-p', 'A steel bracket.',
+    '-c', 'jobs/bracket',
+    '-a', 'copilot',
+    '-m', 'sonnet',
+    '-e', 'low',
+    '-h',
+    '-v',
+  ]);
+  assert.deepEqual(flags.images, ['bracket-top.png']);
+  assert.equal(flags.listFile, 'lists/bracket.md');
+  assert.equal(flags.prompt, 'A steel bracket.');
+  assert.equal(flags.config, 'jobs/bracket');
+  assert.equal(flags.aiTool, 'copilot');
+  assert.equal(flags.model, 'sonnet');
+  assert.equal(flags.effort, 'low');
+  assert.equal(flags.help, true);
+  assert.equal(flags.version, true);
+});
+
+test('a value may follow its option after an equals sign', () => {
+  const flags = parseCommandLine(['--image=plate.svg', '--model=sonnet', '--timeout=30']);
+  assert.deepEqual(flags.images, ['plate.svg']);
+  assert.equal(flags.model, 'sonnet');
+  assert.equal(flags.timeoutSeconds, 30);
+});
+
+test('-o and --output mean the same as --list-file', () => {
+  assert.equal(parseCommandLine(['-o', 'plate.md']).listFile, 'plate.md');
+  assert.equal(parseCommandLine(['--output', 'plate.md']).listFile, 'plate.md');
+  assert.equal(parseCommandLine(['-l', 'plate.md', '-o', 'plate.md']).listFile, 'plate.md');
+  usageFailure(['-l', 'plate.md', '-o', 'knob.md'], /--list-file and --output mean the same/);
+});
+
+test('values keep their spaces and their quotes', () => {
+  const flags = parseCommandLine([
+    'my sketches/bracket top.png',
+    '-i', "it's a plate.png",
+    '-p', 'A \'quoted\' -- prompt with a "L-shaped" slot',
+    '-l', 'my lists/bracket list.md',
+  ]);
+  assert.deepEqual(flags.images, ['my sketches/bracket top.png', "it's a plate.png"]);
+  assert.equal(flags.prompt, 'A \'quoted\' -- prompt with a "L-shaped" slot');
+  assert.equal(flags.listFile, 'my lists/bracket list.md');
+});
+
+test('several images: paths without a flag come first, then the --image ones in order', () => {
+  const flags = parseCommandLine(['-i', 'c.png', 'a.png', '--image', 'd.pdf', 'b.svg', '-i', 'e.3dm']);
+  assert.deepEqual(flags.images, ['a.png', 'b.svg', 'c.png', 'd.pdf', 'e.3dm']);
+});
+
+test('values are trimmed; the AI tool, the model and the effort are lower cased', () => {
+  const flags = parseCommandLine([
+    '-i', '  Plate.PNG  ',
+    '-a', ' Claude ',
+    '-m', ' Opus5.5 ',
+    '-e', ' EXTRA ',
+    '-p', '  Keep My Case.  ',
+    '-l', '  Lists/Plate.md ',
+    '-c', '  Jobs/Plate ',
+  ]);
+  assert.deepEqual(flags.images, ['Plate.PNG']);
+  assert.equal(flags.aiTool, 'claude');
+  assert.equal(flags.model, 'opus5.5');
+  assert.equal(flags.effort, 'extra');
+  assert.equal(flags.prompt, 'Keep My Case.');
+  assert.equal(flags.listFile, 'Lists/Plate.md');
+  assert.equal(flags.config, 'Jobs/Plate');
+});
+
+test('an empty value is kept apart from a value that was not given', () => {
+  const flags = parseCommandLine(['-m', '', '-a', '', '-e', '', '-l', '', '-p', '']);
+  assert.equal(flags.model, '');
+  assert.equal(flags.aiTool, '');
+  assert.equal(flags.effort, '');
+  assert.equal(flags.listFile, '');
+  assert.equal(flags.prompt, '');
+});
+
+test('the long form with nothing after the equals sign is an empty value', () => {
+  // Windows PowerShell drops an empty argument, so `-m ""` arrives there as `-m` alone.
+  // This form is one argument and reaches the tool from every shell.
+  const flags = parseCommandLine(['--model=', '--ai-tool=', '--effort=']);
+  assert.equal(flags.model, '');
+  assert.equal(flags.aiTool, '');
+  assert.equal(flags.effort, '');
+});
+
+test('an unknown option is a wrong call', () => {
+  usageFailure(['--bogus'], /^Unknown option '--bogus'\.\nRun listFromImage --help/);
+  usageFailure(['-z'], /Unknown option '-z'/);
+  usageFailure(['plate.png', '--yolo'], /Unknown option '--yolo'/);
+});
+
+test('an option without its value is a wrong call', () => {
+  usageFailure(['--model'], /argument missing\.\n/);
+  usageFailure(['-i'], /argument missing/);
+});
+
+test('a value that starts with a dash needs the equals form, and the message says so', () => {
+  usageFailure(['-p', '-5 degrees'], /--prompt=/);
+  assert.equal(parseCommandLine(['--prompt=-5 degrees']).prompt, '-5 degrees');
+});
+
+test('--timeout takes a number of seconds above zero', () => {
+  assert.equal(parseCommandLine(['--timeout', '900']).timeoutSeconds, 900);
+  assert.equal(parseCommandLine(['--timeout', ' 1.5 ']).timeoutSeconds, 1.5);
+  for (const bad of ['0', 'soon', '', '--timeout=-5', 'Infinity']) {
+    const argv = bad.startsWith('--') ? [bad] : ['--timeout', bad];
+    usageFailure(argv, /--timeout takes a number of seconds above 0/);
+  }
+});
+
+test('--repair-rounds takes a whole number, zero included', () => {
+  assert.equal(parseCommandLine(['--repair-rounds', '0']).repairRounds, 0);
+  assert.equal(parseCommandLine(['--repair-rounds', '3']).repairRounds, 3);
+  for (const bad of ['1.5', 'two', '', '--repair-rounds=-1']) {
+    const argv = bad.startsWith('--') ? [bad] : ['--repair-rounds', bad];
+    usageFailure(argv, /--repair-rounds takes a whole number/);
+  }
+});
+
+test('an empty image path or config folder is a wrong call', () => {
+  usageFailure(['-i', ''], /An image path is empty/);
+  usageFailure(['   '], /An image path is empty/);
+  usageFailure(['-c', ' '], /--config folder is empty/);
+});
+
+test('the version is the one in package.json', () => {
+  const pack = JSON.parse(fs.readFileSync(path.join(TOOL_DIR, 'package.json'), 'utf8'));
+  assert.equal(toolVersion(), pack.version);
+  assert.match(toolVersion(), /^\d+\.\d+\.\d+/);
+});
+
+test('the help names every option and is plain ASCII', () => {
+  const text = helpText('1.2.3');
+  assert.match(text, /^listFromImage 1\.2\.3\n/);
+  for (const option of [
+    '-i, --image', '-l, --list-file', '-o, --output', '-p, --prompt', '-c, --config',
+    '-a, --ai-tool', '-m, --model', '-e, --effort', '--timeout', '--no-check',
+    '--repair-rounds', '--dry-run', '-h, --help', '-v, --version',
+  ]) {
+    assert.ok(text.includes(option), `the help does not name ${option}`);
+  }
+  assert.match(text, /default 900/);
+  assert.match(text, /default 1\)/);
+  assert.match(text, /Exit codes: 0 /);
+  assert.doesNotMatch(text, /[^\x0A\x20-\x7E]/, 'the help holds a character outside plain ASCII');
+});
