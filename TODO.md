@@ -1,49 +1,78 @@
-# TODO
+# List Modeling for Rhino TODO
 
-Task-level tracking for the List Modeling plugin. Higher-level direction lives
-in [docs/roadmap.md](docs/roadmap.md).
+Task-level tracking for the List Modeling plugin and its tools. Higher-level
+direction lives in [docs/roadmap.md](docs/roadmap.md). `## Current` is the
+queue of the next run, the section after it holds the work only a person can
+do, the sections that follow are the roadmap by area, each with the version
+step its items earn, and `## Complete` keeps the newest finished items, with
+the earlier ones in [TODO-archive.md](TODO-archive.md).
 
 ## Current
 
-The automated suites now cover most of the first alpha. What is left is what a
-test cannot reach from inside a running script, plus the routes that prompt.
+The work queued for the next run. Each item was moved here from the section
+its nested `From:` line names, and is filed under `## Complete` once it is
+done.
 
-- [x] Verify the `Import` route with the example list on an inch file
-- [x] Verify `GenerateFromSelection` and that a generated list rebuilds the same geometry
-- [x] Verify the panel: Submit List, Export, Import, Close Panel, and the editor binding
-- [x] Verify layers, colors, groups, orientations, units and shapes against hand worked numbers
+- [ ] Verify the documentation site deployed
+  - From: version.control = null
+- [ ] Accept `diameter` as an alternative to `radius` for circles
+  - From: Improvements
+- [ ] Circle parts written with differing height and width warn; `radius` avoids it, a `diameter` form does not exist yet
+  - From: Found Issues
+- [ ] Suggest the closest element type when one is misspelled (`Boolen` for `Boolean`)
+  - From: Improvements
+- [ ] Suggest the closest word for a misspelled property (action words have it)
+  - From: Improvements
+
+## User Only - Work That Needs a Person
+
+What a test cannot reach from inside a running script, the routes that prompt,
+and work that needs an account, another machine or a decision. No automated
+run works these items, checks them off or counts them. "Manual checks" in
+[tests/README.md](tests/README.md#manual-checks) says why undo and the file
+pickers cannot be scripted.
+
 - [ ] Verify the `Import` route on a millimeter document
 - [ ] Compare the fillet, pipe and groove fixtures by eye with the models in `.support/3d-examples/`
 - [ ] Compare the global properties fixture by eye with the board in `tests/progress.3dm` (the board there sits at other heights, so compare topology only)
-- [x] Rebuild the board of `tests/progress.3dm` from a list at the model's own sizes and heights
 - [ ] Verify by hand that one undo restores a solid edited through `select`
 - [ ] Verify the `Steps` route end to end, including the `Command` and `Input` follow-ups for BooleanDifference
 - [ ] Verify one undo step per run by hand (undo is a no-op inside the test harness)
 - [ ] Verify the three file pickers by hand (Load List, Export, Import)
 - [ ] Verify the embedded list saves into the `.3dm` and restores when the file reopens
-- [ ] Verify `GenerateFromSelection` on meshes and on rotated geometry
 - [ ] Record verification results in the roadmap
 - [ ] Check the panel's line numbers by eye: scrolled, wrapped, docked narrow and floating wide, and in Rhino's dark mode
 - [ ] Verify by hand that one undo restores the model after a list with steps
-- [x] Add the next components of `tests/progress.3dm` to `tests/progress.md` as the model gains them, and run `-Suite progress`
 - [ ] Look over the module built from `tests/progress.md` beside `tests/progress.3dm` by eye
 - [ ] Decide where the plated holes live: the model keeps them on `Default` while its `annulars` layer is empty, and the list follows the model
 - [ ] Look over the list the `image` suite made from its hand drawn sketch beside the sketch, in Rhino (`-Suite image -Case ideation -SkipGenerate` builds it again)
 - [ ] Try `listFromImage` with Codex CLI and with Gemini CLI on a machine where they are installed and signed in, and `--model` and `--effort` with GitHub Copilot CLI
+- [ ] Verify and polish behavior on Rhino for Mac
+  - From: Improvements
+- [ ] Panel: line numbers on Rhino for Mac
+  - From: Improvements
+- [ ] Try a `.webp` picture with an AI tool; the format is accepted but untried
+  - From: List From Image
+- [ ] Try the STEP and G-code summaries on files written by CAD and slicer programs; so far only small samples written by hand
+  - From: List From Image
+- [ ] Build a yak package and smoke-test it on the package test server
+  - From: Packaging and Release
+- [ ] Confirm the inferred `rh8` distribution tag and install the package on a clean Rhino 8
+  - From: Packaging and Release
+- [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
+  - From: Packaging and Release
 
 ## Found Issues
 
 Known rough edges observed in the current build.
 
+Next version: patch.
+
 - [ ] GenerateFromSelection describes outer extents only; holes and other subtracted features are not written as `subtract` parts
 - [ ] Ellipse detection in GenerateFromSelection assumes the ellipse axes line up with the width and height axes
 - [ ] Rectangles are detected by bounding box only, so a rotated rectangle is written as its enclosing box
-- [ ] Circle parts written with differing height and width warn; `radius` avoids it, a `diameter` form does not exist yet
 - [ ] A `LayerName` on an existing layer never updates that layer's color, even when the list gives one
-- [x] Nested layer paths (`Parent::Child`) are treated as a flat layer name
 - [ ] RhinoCommon 8.0.23304.9001 restores through the net48 fallback (NU1701 suppressed); evaluate a newer package with a proper net8.0 lib
-- [x] `filletEdge` cannot reach edges made by a cut, so one shell in `tests/progress.3dm` has two small fillets its list cannot make
-- [x] A list colors only the layer it builds on; parent layers it creates keep Rhino's default color
 - [ ] Six solder pieces of the progress model are sculpted surfaces; the list builds stand-ins, so the progress suite reports 95.2% (120 of 126: 112 exact, 8 match, 6 near)
 - [ ] Lists the plugin writes round numbers to four decimals, so a value such as `0.0023432` is written back as `0.0023`
 - [ ] A part in a surface element (`Loft`, ...) is still asked for a depth, although only its profile is built
@@ -52,9 +81,12 @@ Known rough edges observed in the current build.
 
 ## Improvements
 
+Changes that make what the plugin already does more complete or easier to use:
+the syntax, the Steps route, GenerateFromSelection and the panel.
+
+Next version: minor.
+
 - [ ] Optional `anchor` property (`center`, `corner`) so a position can name a corner instead of the center
-- [ ] Accept `diameter` as an alternative to `radius` for circles
-- [x] Per-element defaults: properties written directly under a `# Element:` header apply to every part
 - [ ] Accept unit suffixes in the Steps prompts
 - [ ] Steps route: prompts for `filletEdge` blocks and for pipes along a curve
 - [ ] GenerateFromSelection: recognize fillets and pipes instead of writing their outer box
@@ -62,26 +94,18 @@ Known rough edges observed in the current build.
 - [ ] Panel: syntax highlighting or at least a monospace theme that follows Rhino's dark mode
 - [ ] Panel: run only the selected text of the embedded list
 - [ ] Options page (default units, popup on or off, temp folder) persisted through PlugIn.Settings
-- [ ] Verify and polish behavior on Rhino for Mac
 - [ ] An `inherit` value that drops a header's own value so the header above it shows through (an empty value resets to the default instead)
 - [ ] Group selectors with lists, ranges and counting from the end: `[0, 2]`, `[1-3]`, `[-1]`
 - [ ] Written lists keep containers, repeated headers and group references instead of writing every part out in full, so a target that names a container still finds it in a written list
-- [ ] Suggest the closest element type when one is misspelled (`Boolen` for `Boolean`)
-- [x] `select` by header and by object name
 - [ ] `select` across the sublayers of a layer
 - [ ] `select, subtract` and `select, union`, and `select` in `BooleanUnion` elements
-- [x] `filletEdge` on solids read with `select`
 - [ ] GenerateFromSelection writes `square` for equal sides and `depth: through` for holes that pass all the way through
 - [ ] Steps route: prompts for `square`, world coordinates, `through` and `select`
 - [ ] Panel: show where each value of a part comes from (its definition, the place it is rebuilt in, the element)
 - [ ] Tune the thin-part warning (now under twice the model tolerance) against more models, and say which size of the part it means
-- [x] `filletEdge` as a step on selected solids, with a way to name edges made by a cut (done as edge blocks on a `select` part, with `at` to pick a loop by its coordinate)
 - [ ] More steps: `booleanUnion`, `move`, `rotate`, `mirror`, `scale`
 - [ ] `select: current` to start from what is selected in the viewport
 - [ ] `extrude` as a step on open curves, giving surfaces
-- [x] A way to name a layer and its color without building on it
-- [ ] Suggest the closest word for a misspelled property (action words have it)
-- [ ] Panel: line numbers on Rhino for Mac
 - [ ] Panel: follow the editor's scrolling through an event instead of a timer
 - [ ] Panel: jump to the line a warning or error names
 - [ ] GenerateFromSelection and the Steps route for sequences
@@ -93,9 +117,11 @@ Known rough edges observed in the current build.
 
 ## New Ideas
 
+New syntax and new ways of working that the plugin does not have yet.
+
+Next version: minor.
+
 - [ ] Surface elements: `Loft` from parts at increasing `offset`, then `Sweep1`, `Sweep2`, `Patch`, `Cap` (solids of revolution exist as the `revolve` action)
-- [x] Fillet edges with a loop and edge selection vocabulary (`filletEdge`)
-- [x] `chamferEdge` blocks on the `filletEdge` pattern, with a distance in place of the radius
 - [ ] `blendEdge` blocks on the `filletEdge` pattern
 - [ ] `select: all` in a `filletEdge` block for every edge of the part
 - [ ] Transform properties: `rotation` about the depth axis, `mirror`
@@ -117,6 +143,11 @@ Known rough edges observed in the current build.
 
 ## List From Image
 
+Work on List From Image, the command line tool in `tools/listFromImage` that
+writes the first draft of a list from a picture or a model file.
+
+Next version: minor.
+
 - [ ] A panel button and a command that run `listFromImage` from inside Rhino
 - [ ] A second look by the AI at a picture of what its list built, so a part that parses but builds wrong is caught before a person sees it
 - [ ] Views of a `.3dm` rendered by Rhino itself when it is installed, for exact outlines
@@ -125,12 +156,14 @@ Known rough edges observed in the current build.
 - [ ] Bundle the syntax reference so the tool can be published to npm
 - [ ] `.3mf`, `.3ds`, `.dxf`, `.dwg` and `.iges` inputs
 - [ ] Photos of real objects as a supported case
-- [ ] Try a `.webp` picture with an AI tool; the format is accepted but untried
-- [ ] Try the STEP and G-code summaries on files written by CAD and slicer programs; so far only small samples written by hand
 - [ ] Try turning PDF pages into pictures with `pdftoppm` and with ImageMagick and Ghostscript; so far tested with stand-ins only
 - [ ] Teach the guide when steps are worth using; it names part actions only, while one of the examples sent with it uses a step
 
 ## Documentation
+
+Pages, guides and graphics still to make. The items here carry no version
+weight, so the section has no version line: each one is queued with
+`- From: version.control = null`.
 
 - [ ] Add a screenshot of the panel and the Steps prompts to docs/usage.md
 - [ ] Write docs/architecture.md (syntax layer without Rhino dependency, runner, generator, and how definitions, repeats and group references resolve, and how steps, targets and ownership work)
@@ -138,29 +171,13 @@ Known rough edges observed in the current build.
 - [ ] Add a troubleshooting/FAQ doc (boolean failed, layer color not applied, nothing built)
 - [ ] Write a release checklist for the yak pipeline (test server first, immutable version discipline)
 - [ ] Add CONTRIBUTING.md with build, test, and style notes
+- [ ] Draw the logo and the icon as SVG sources in docs/assets/, and export the icon and the favicon from them
 
 ## Testing
 
 The syntax layer has no Rhino dependency and can be tested with plain .NET.
-
-### Done
-
-- [x] Add a `tests/ListModeling.Syntax.Tests` project (parser, writer round trip, units, colors)
-- [x] Add a markdownlint configuration (allow duplicate sibling headings for the list format)
-- [x] Parser tests for every header form, bullet style, comment style and annotation
-- [x] Unit conversion tests against an inch document
-- [x] Runner tests for each orientation and shape, with hand worked bounding boxes
-- [x] Generate-from-selection round trip: build, generate, rebuild, compare bounding boxes
-- [x] Golden baselines for the written form, the diagnostics and the geometry of every fixture
-- [x] UI suite driving the panel by control id, click and keystroke
-- [x] Fixtures, goldens and in-Rhino cases for fillets, pipes, nested layers, arithmetic and action sequences
-- [x] Fixtures, goldens and in-Rhino cases for nested containers, reused headers, group references, world coordinates, squares, through cuts and select
-- [x] Fixtures, goldens and in-Rhino cases for steps, targets and selections, and UI cases for the menu items, Wrap Words and line numbers
-- [x] An on-request `progress` suite that compares `tests/progress.md` with `tests/progress.3dm`
-- [x] Fixtures, goldens and in-Rhino cases for the document block, outlines, rounded corners, revolves, helixes, edge blocks, inlays, positions and the one cutter at a time fallback; a unit test that parses every list example in the docs
-- [x] The progress suite grades every object (exact, match, near, missing, extra), measures volumes again on meshes when the breps disagree, and reports an accuracy
-- [x] A `tool` suite for the List From Image tool: `node --test` with a stand-in for the AI tool, part of the everyday run
-- [x] An on-request `image` suite that has a real AI tool make lists from the test images, checks them with the parser and builds them in Rhino
+The items here carry no version weight, so the section has no version line:
+each one is queued with `- From: version.control = null`.
 
 ### Improve Tests
 
@@ -182,11 +199,37 @@ The syntax layer has no Rhino dependency and can be tested with plain .NET.
 - [ ] Steps on locked and hidden objects (not found), and a list with steps run twice
 - [ ] Line numbers after a change of font size or display scaling
 - [ ] A millimeter run of the progress list
+- [ ] Verify `GenerateFromSelection` on meshes and on rotated geometry
 
 ## Packaging and Release
 
+The steps from a built plugin to a published package and a release. The items
+here carry no version weight, so the section has no version line: each one is
+queued with `- From: version.control = null`.
+
+- [ ] Attach the built plugin to each GitHub release, so Getting Started can start from a download
+
+## Complete
+
+> 24 earlier items in `TODO-archive.md`, newest last.
+
+- [x] Fixtures, goldens and in-Rhino cases for fillets, pipes, nested layers, arithmetic and action sequences
+  - From: Testing `->` Done
+- [x] Fixtures, goldens and in-Rhino cases for nested containers, reused headers, group references, world coordinates, squares, through cuts and select
+  - From: Testing `->` Done
+- [x] Fixtures, goldens and in-Rhino cases for steps, targets and selections, and UI cases for the menu items, Wrap Words and line numbers
+  - From: Testing `->` Done
+- [x] An on-request `progress` suite that compares `tests/progress.md` with `tests/progress.3dm`
+  - From: Testing `->` Done
+- [x] Fixtures, goldens and in-Rhino cases for the document block, outlines, rounded corners, revolves, helixes, edge blocks, inlays, positions and the one cutter at a time fallback; a unit test that parses every list example in the docs
+  - From: Testing `->` Done
+- [x] The progress suite grades every object (exact, match, near, missing, extra), measures volumes again on meshes when the breps disagree, and reports an accuracy
+  - From: Testing `->` Done
+- [x] A `tool` suite for the List From Image tool: `node --test` with a stand-in for the AI tool, part of the everyday run
+  - From: Testing `->` Done
+- [x] An on-request `image` suite that has a real AI tool make lists from the test images, checks them with the parser and builds them in Rhino
+  - From: Testing `->` Done
 - [x] Add a LICENSE file (MIT)
-- [ ] Push the repository to a GitHub remote
-- [ ] Build a yak package and smoke-test it on the package test server
-- [ ] Confirm the inferred `rh8` distribution tag and install the package on a clean Rhino 8
-- [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
+  - From: Packaging and Release
+- [x] Push the repository to a GitHub remote
+  - From: Packaging and Release

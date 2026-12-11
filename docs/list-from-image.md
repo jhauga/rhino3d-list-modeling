@@ -541,4 +541,4 @@ Tests: `powershell -File tests\run-tests.ps1 -Suite tool` builds the checker
 and runs `node --test` in `tools/listFromImage`. It starts no AI tool. The
 `image` suite makes lists with a real AI tool and builds them in Rhino; it
 runs only when it is named. Both are described in
-[tests/README.md](../tests/README.md).
+[tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md).

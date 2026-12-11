@@ -1,0 +1,76 @@
+# List Modeling for Rhino
+
+![A buck boost converter module built step by step from tests/progress.md in the List Modeling panel](assets/banner.gif)
+
+A Rhino 8 plugin that models geometry from a Markdown list. Each part in the
+list names its layer, color, orientation, height, width, depth, position and
+action; a part can be drawn from points, turned into a solid of revolution,
+rounded or beveled along its edges, inlaid in another, built at several places,
+or run as a pipe along a curve or a helix. Elements combine parts with boolean
+operations, and can cut into solids already in the model. Values written once
+on a header reach every part below it. Write the list in a file or in the
+plugin's dockable panel, run it, and the parts appear on their layers. Select
+existing objects and the plugin writes the list for you.
+
+## Getting Started
+
+1. **Download.** Clone the repository:
+
+   ```shell
+   git clone https://github.com/jhauga/rhino3d-list-modeling.git
+   cd rhino3d-list-modeling
+   ```
+
+   No release carries a built plugin yet, so the source is all there is to
+   download.
+
+2. **Install.** The plugin needs Rhino 8, and building it needs the .NET 8
+   SDK. Build it:
+
+   ```shell
+   dotnet build src/ListModeling/ListModeling.csproj -c Release
+   ```
+
+   Then drag `src/ListModeling/bin/Release/net8.0/ListModeling.rhp` onto an
+   open Rhino window. [Build and Install](install.md) has the other install
+   routes.
+
+3. **Run.** In Rhino, run the command `ListModelingPanel`. The
+   **List Modeling** panel opens.
+4. **Check it works.** In the panel choose **Load List** and pick
+   `examples/circuit-board.md` from the cloned folder. A popup says
+   `Script called from 'List Modeling' is complete`, followed by
+   `Objects added: 2`: the board with its two mount holes on the layer
+   `Circuit_Board`, and a box on the layer `Shipping_Box`.
+
+## Pages
+
+- [Build and Install](install.md): building the plugin from source, and the
+  three ways to load it into Rhino.
+- [Usage](usage.md): the `ListModeling` command and its three routes, the
+  panel, scripting, undo and layers, and the known limitations.
+- [Syntax](syntax.md): the full reference of the list, from its structure and
+  properties to steps, targets, fillets, pipes and diagnostics.
+- [List From Image](list-from-image.md): the command line tool that writes the
+  first draft of a list from a sketch, a drawing, a screenshot or a model file.
+- [Development](development.md): how the repository is laid out, and how its
+  test suites run.
+- [Roadmap](roadmap.md): the goal, the current state, and what is planned, in
+  order.
+- [Sibling Plugin Compatibility](compatibility.md): the contract with the
+  `rhino3d-markdown-notes` plugin.
+
+## On GitHub
+
+- [Examples](https://github.com/jhauga/rhino3d-list-modeling/tree/main/examples):
+  ready-to-run lists.
+- [Test guide](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md):
+  the layout of the suites, the golden file workflow and the checks done by
+  hand.
+- [Changelog](https://github.com/jhauga/rhino3d-list-modeling/blob/main/CHANGELOG.md):
+  what each version changed.
+- [TODO](https://github.com/jhauga/rhino3d-list-modeling/blob/main/TODO.md):
+  the work ahead, task by task.
+- [Model From a Parts List](https://gist.github.com/jhauga/615902a81b4200e557ca62bb8e99f7ea):
+  a longer walk-through of writing a parts list, with small standalone scripts
+  that build one in Rhino and in FreeCAD.

@@ -169,7 +169,9 @@ lm.SetEmbeddedList(text)            # shows up in the panel
 
 Script calls report to the command line and never show a popup. How another
 plugin reaches the same object is described in
-[docs/compatibility.md](compatibility.md).
+[docs/compatibility.md](compatibility.md), the contract the sibling
+`rhino3d-markdown-notes` plugin uses to export a note straight into List
+Modeling.
 
 ## A list from a picture
 

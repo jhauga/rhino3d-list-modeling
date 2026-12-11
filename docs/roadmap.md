@@ -162,4 +162,4 @@ panel stays open. The contract is written down in
 8. Sibling integration with `rhino3d-markdown-notes`.
 9. Marketplace release.
 
-[TODO.md](../TODO.md) tracks the items above at task granularity.
+[TODO.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/TODO.md) tracks the items above at task granularity.

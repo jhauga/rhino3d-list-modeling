@@ -31,3 +31,17 @@ tools/listFromImage/test/fixtures/*-done.txt
 
 # Lists the image suite makes from the test images; they differ on every run
 tests/listFromImage/outputFiles/
+
+# A global excludes file can ignore every dotfile. These rules outrank it, so
+# the workflow is added by a plain `git add <path>` on any machine.
+!.gitignore
+!.github/
+.github/*
+!.github/workflows/
+
+# Local working material of AI tooling. Never committed.
+.claude/
+
+# The documentation site's build output
+_site/
+_jekyll/

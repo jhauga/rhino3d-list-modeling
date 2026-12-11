@@ -953,7 +953,7 @@ them:
 
 ### A sequence in a list
 
-[examples/inlaid-stripe.md](../examples/inlaid-stripe.md) inlays a stripe in
+[examples/inlaid-stripe.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/inlaid-stripe.md) inlays a stripe in
 the flat top of a knob. Its parts build a filleted knob, a plain block for the
 stripe, and one circle:
 
@@ -1406,19 +1406,19 @@ A board with two round mount holes on one layer and a box on another:
 * actions: extrude
 ```
 
-The same file lives at [examples/circuit-board.md](../examples/circuit-board.md).
-[examples/filleted-post.md](../examples/filleted-post.md) puts fillets, a pipe
+The same file lives at [examples/circuit-board.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/circuit-board.md).
+[examples/filleted-post.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/filleted-post.md) puts fillets, a pipe
 groove, nested layers and arithmetic together.
-[examples/plate-with-feet.md](../examples/plate-with-feet.md) cuts pockets, a
+[examples/plate-with-feet.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/plate-with-feet.md) cuts pockets, a
 recess and through holes into a plate with shared values, then builds the feet
 again from the same headers as solids on a layer of their own.
-[examples/inlaid-stripe.md](../examples/inlaid-stripe.md) uses steps to cut a
+[examples/inlaid-stripe.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/inlaid-stripe.md) uses steps to cut a
 stripe round with a ring, copy it, and inlay it in the top of a knob.
-[examples/knob-and-spring.md](../examples/knob-and-spring.md) is written in
+[examples/knob-and-spring.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/knob-and-spring.md) is written in
 millimeters with a document block: a plate with rounded, chamfered corners and
 holes at several places, a knob turned from an outline, and a spring along a
 helix.
-[examples/bracket.md](../examples/bracket.md) draws a bracket from points with a
+[examples/bracket.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/bracket.md) draws a bracket from points with a
 rounded end, fillets its top edges edge by edge, cuts a row of holes from one
 part, and inlays a label strip in its face.
 
