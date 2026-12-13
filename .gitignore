@@ -21,16 +21,16 @@ task.bat
 tests/artifacts/
 *.3dm.rhl 
 
-# The listFromImage tool: its entry point sits in a folder named bin, which is source
+# The listModeling tool: its entry point sits in a folder named bin, which is source
 # here and not build output; then its installed package, and a test model as Rhino
 # saves it, which holds paths of the machine it was saved on
-!tools/listFromImage/bin/
-tools/listFromImage/node_modules/
-tools/listFromImage/test/fixtures/*-raw.3dm
-tools/listFromImage/test/fixtures/*-done.txt
+!tools/listModeling/bin/
+tools/listModeling/node_modules/
+tools/listModeling/test/fixtures/*-raw.3dm
+tools/listModeling/test/fixtures/*-done.txt
 
 # Lists the image suite makes from the test images; they differ on every run
-tests/listFromImage/outputFiles/
+tests/listModeling/outputFiles/
 
 # A global excludes file can ignore every dotfile. These rules outrank it, so
 # the workflow is added by a plain `git add <path>` on any machine.

@@ -2,6 +2,7 @@
 
 - units: mm
 - tolerance: 0.0254
+- FileName: document-fixture.3dm
 - layers:
   - Test_Document: #808080
     - Plates: #0000bf

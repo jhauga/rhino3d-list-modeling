@@ -25,7 +25,8 @@ namespace ListModeling.Commands
   /// In scripted mode ("-ListModeling Import path") the file path is read from the
   /// command line instead of a dialog, which is how sibling plugins call this command.
   /// ScriptRunner style is needed for the Steps route's hand-off to Rhino's own
-  /// BooleanDifference command.
+  /// BooleanDifference command, and for the Save As that the Import route offers when a
+  /// list names its model.
   /// </summary>
   [CommandStyle(Style.ScriptRunner)]
   public class ListModelingCommand : Command
@@ -90,6 +91,13 @@ namespace ListModeling.Commands
 
       var report = ListRunner.RunFile(doc, path);
       Notifier.Complete(report, showPopup: interactive);
+
+      // A list that names its model: a person is offered Save As, a script is not.
+      string listFolder = null;
+      try { listFolder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)); }
+      catch (Exception) { /* a path that cannot be read gives the window no place to start */ }
+      SaveAsOffer.AfterRun(doc, report, listFolder, interactive);
+
       return report.Succeeded ? Result.Success : Result.Failure;
     }
 

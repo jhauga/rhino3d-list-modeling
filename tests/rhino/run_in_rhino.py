@@ -17,7 +17,7 @@ Environment variables:
                                 (default smoke, regression, ui; progress and image only
                                 when named)
     LISTMODELING_IMAGE_CASES    the cases file the image suite reads (default
-                                tests/artifacts/list-from-image/cases.json)
+                                tests/artifacts/list-modeling/cases.json)
     LISTMODELING_UPDATE_GOLDEN  set to 1 to rewrite golden files instead of comparing
 """
 

@@ -10,7 +10,7 @@ namespace ListModeling.Core.Syntax
   /// Reads the Markdown list format into a ListDocument.
   ///
   /// Structure:
-  ///   # Document               the document block: units, tolerance and layers (see ReadDocumentLine)
+  ///   # Document               the document block: units, tolerance, FileName and layers (see ReadDocumentLine)
   ///   # Element: Type          starts an element (Type is Boolean, BooleanDifference, ...)
   ///   - key: value             before the first header: a default for every part in the element
   ///   ## Name                  a header; deeper headers ("###", "####", ...) nest under it
@@ -758,8 +758,9 @@ namespace ListModeling.Core.Syntax
     // ---- Document block -------------------------------------------------------------
 
     /// <summary>
-    /// One top level line of a "# Document" block: units, tolerance or the layer tree.
-    /// A later line wins over an earlier one; an empty value drops what was said before.
+    /// One top level line of a "# Document" block: units, tolerance, the model's file name
+    /// or the layer tree. A later line wins over an earlier one; an empty value drops what
+    /// was said before.
     /// </summary>
     static void ReadDocumentLine(DocumentSettings settings, Node node, List<Diagnostic> diagnostics)
     {
@@ -787,6 +788,19 @@ namespace ListModeling.Core.Syntax
         case "tolerance":
         case "absolutetolerance":
           settings.Tolerance = ReadTolerance(value, node.Line, diagnostics);
+          IgnoreNested(node, diagnostics);
+          return;
+
+        case "filename":
+          // A name that cannot be a file name warns, and the list runs as if the line were
+          // not written: what an earlier line said stays.
+          if (value.Length == 0)
+            settings.FileName = null;
+          else if (ModelFileName.TryNormalize(value, out var fileName, out var problem))
+            settings.FileName = fileName;
+          else
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+              $"Cannot use FileName '{value}': {problem}; the line is not used."));
           IgnoreNested(node, diagnostics);
           return;
 
@@ -1070,6 +1084,16 @@ namespace ListModeling.Core.Syntax
           // Steps are read from a header's own lines once every line is applied (see
           // ReadSteps); on the part itself these lines change nothing.
           break;
+
+        case "filename":
+          // The model's name is said once for the whole list, in the document block. Here
+          // the line is kept for the writer, like any line that is not used.
+          if (value.Length > 0 || node.Children.Count == 0)
+            part.Extra[node.Key.Trim()] = value;
+          FlattenExtra(part, node.Key.Trim(), node.Children);
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+            $"'{node.Key.Trim()}' names the model and belongs in the '# Document' block; under a header it is not used."));
+          return;
 
         default:
           // Unknown keys are kept for the writer; nested lines under them are kept too,

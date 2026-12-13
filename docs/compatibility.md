@@ -100,10 +100,17 @@ object is not reachable.
   `.txt`. Markdown that is not list syntax is ignored line by line with info
   diagnostics, so a note with prose around the list still runs. A level 1
   heading that reads exactly `Document` is list syntax: it opens the block that
-  sets the list's units, tolerance and layers, so a note that uses that heading
-  for prose should word it differently.
+  sets the list's units, tolerance, file name and layers, so a note that uses
+  that heading for prose should word it differently.
 - One undo record per run, named after the file.
-- No modal dialog from `RunFile`, `RunText` or scripted `Import`.
+- No modal dialog from `RunFile`, `RunText` or scripted `Import`. That holds
+  for a list that names its model with `FileName` as well: the offer to save
+  under that name is made only to a person who runs the list from the panel or
+  the command.
+- A run through the scripting members saves nothing. `LastFileName` gives the
+  model the list of the most recent run names, or an empty string, and
+  `SaveModelAs(path)` saves the active document under a name when the caller
+  wants that.
 - The embedded list can be read and written through `GetEmbeddedList` and
   `SetEmbeddedList`, so the notes plugin may also hand text to the panel
   instead of running it.

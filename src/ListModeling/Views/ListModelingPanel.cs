@@ -277,14 +277,20 @@ namespace ListModeling.Views
     {
       var path = PickListFile("Load List");
       if (path != null)
-        RunListFile(path);
+        RunListFile(path, Path.GetDirectoryName(path));
     }
 
-    /// <summary>Runs a list file against this panel's document and reports the result.</summary>
-    public RunReport RunListFile(string path)
+    /// <summary>
+    /// Runs a list file against this panel's document and reports the result. When the list
+    /// names a model, Save As is offered afterwards (see SaveAsOffer); listFolder is where
+    /// its window may start, and is left out for a list that is not a file of the person's.
+    /// </summary>
+    public RunReport RunListFile(string path, string listFolder = null)
     {
-      var report = ListRunner.RunFile(Document, path);
+      var doc = Document;
+      var report = ListRunner.RunFile(doc, path);
       Notifier.Complete(report, showPopup: true);
+      SaveAsOffer.AfterRun(doc, report, listFolder, interactive: true);
       return report;
     }
 

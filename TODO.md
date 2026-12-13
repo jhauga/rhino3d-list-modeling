@@ -46,7 +46,11 @@ pickers cannot be scripted.
 - [ ] Look over the module built from `tests/progress.md` beside `tests/progress.3dm` by eye
 - [ ] Decide where the plated holes live: the model keeps them on `Default` while its `annulars` layer is empty, and the list follows the model
 - [ ] Look over the list the `image` suite made from its hand drawn sketch beside the sketch, in Rhino (`-Suite image -Case ideation -SkipGenerate` builds it again)
-- [ ] Try `listFromImage` with Codex CLI and with Gemini CLI on a machine where they are installed and signed in, and `--model` and `--effort` with GitHub Copilot CLI
+- [ ] Try `listModeling` with Codex CLI and with Gemini CLI on a machine where they are installed and signed in, and `--model` and `--effort` with GitHub Copilot CLI
+- [ ] Check the Save As offer by hand: run a list that has `FileName` from the panel in a model with another name, answer Yes and see the name filled in in the Save As window, then answer No and see that nothing changes
+- [ ] Try `listModeling --run` in a terminal by hand: the question for a list without `FileName`, the answer `I`, and the question for a model that exists
+- [ ] Look at the site's top bar on a narrow window and on a phone
+- [ ] Try the Save As offer on Rhino for Mac, where the name goes to the clipboard
 - [ ] Verify and polish behavior on Rhino for Mac
   - From: Improvements
 - [ ] Panel: line numbers on Rhino for Mac
@@ -143,12 +147,13 @@ Next version: minor.
 
 ## List From Image
 
-Work on List From Image, the command line tool in `tools/listFromImage` that
-writes the first draft of a list from a picture or a model file.
+Work on the `listModeling` command line tool in `tools/listModeling`: List
+From Image, the job that writes the first draft of a list from a picture or a
+model file, and the jobs beside it, `--run` and `--new`.
 
 Next version: minor.
 
-- [ ] A panel button and a command that run `listFromImage` from inside Rhino
+- [ ] A panel button and a command that run `listModeling` from inside Rhino
 - [ ] A second look by the AI at a picture of what its list built, so a part that parses but builds wrong is caught before a person sees it
 - [ ] Views of a `.3dm` rendered by Rhino itself when it is installed, for exact outlines
 - [ ] Call a provider's API directly, for machines with no AI command line tool
@@ -158,6 +163,13 @@ Next version: minor.
 - [ ] Photos of real objects as a supported case
 - [ ] Try turning PDF pages into pictures with `pdftoppm` and with ImageMagick and Ghostscript; so far tested with stand-ins only
 - [ ] Teach the guide when steps are worth using; it names part actions only, while one of the examples sent with it uses a step
+- [ ] `--run` straight after a list is made from a picture, in one call
+- [ ] `--run` on Rhino for Mac; the arguments for it are written and untried
+- [ ] `--run` into a model that is open, or from a template that is named
+- [ ] Answers on the command line for a call with nobody at the terminal (`--yes`, `--overwrite`)
+- [ ] `--new` that copies the named pictures into `img`
+- [ ] `**` and a wildcard in a folder part of an image path
+- [ ] A pattern for `--config` itself, to run several config folders in one call
 
 ## Documentation
 
@@ -172,6 +184,7 @@ weight, so the section has no version line: each one is queued with
 - [ ] Write a release checklist for the yak pipeline (test server first, immutable version discipline)
 - [ ] Add CONTRIBUTING.md with build, test, and style notes
 - [ ] Draw the logo and the icon as SVG sources in docs/assets/, and export the icon and the favicon from them
+- [ ] A "skip to content" link in the site's top bar, so a keyboard reaches the page without passing every link
 
 ## Testing
 
@@ -181,7 +194,7 @@ each one is queued with `- From: version.control = null`.
 
 ### Improve Tests
 
-- [ ] Run all five everyday suites in CI (GitHub Actions); the in-Rhino suites need a runner with Rhino installed, and the tool suite needs Node.js
+- [ ] Run all six everyday suites in CI (GitHub Actions); the in-Rhino suites and the run suite need a runner with Rhino installed, and the tool suite needs Node.js
 - [ ] Add a millimeter template run so unit conversion is covered in both directions
 - [ ] Report timings per case so a slow suite is visible
 - [ ] Capture the panel alone rather than the whole Rhino window in the UI screenshot
@@ -200,6 +213,7 @@ each one is queued with `- From: version.control = null`.
 - [ ] Line numbers after a change of font size or display scaling
 - [ ] A millimeter run of the progress list
 - [ ] Verify `GenerateFromSelection` on meshes and on rotated geometry
+- [ ] The Save As window driven by UI automation, so the name in its box is tested and not only seen
 
 ## Packaging and Release
 

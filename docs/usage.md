@@ -3,6 +3,10 @@
 Three ways in: a command with three routes, a dockable panel, and a scripting
 object for Python and other plugins.
 
+If you want the steps without the reasons, read the
+[quickstart](usage_quickstart.md). If you know the feature and want one fact,
+read the [cheatsheet](usage_cheatsheet.md).
+
 ## The `ListModeling` command
 
 Type `ListModeling` and pick a route:
@@ -17,6 +21,9 @@ Type `I`, `S` or `G`, or click the option.
 
 Opens a file picker for a `.txt` or `.md` list, parses it, builds the
 geometry, and shows a completion popup with the object count and any warnings.
+When the list names its model with `FileName`, an offer to save the model
+under that name follows (see
+[Saving under the list's file name](#saving-under-the-lists-file-name)).
 
 In scripted mode the path is read from the command line instead, which is how
 macros and other plugins call it:
@@ -24,6 +31,8 @@ macros and other plugins call it:
 ```text
 -ListModeling Import "C:\Projects\sample\lists\bracket.md"
 ```
+
+A scripted call shows no popup and makes no offer to save.
 
 ### Steps
 
@@ -140,6 +149,39 @@ Embedded List
 Every run ends with the popup `Script called from 'List Modeling' is
 complete`, followed by the object count and any warnings or errors.
 
+### Saving under the list's file name
+
+A list can name the model it builds, with a `FileName` line in its
+`# Document` block (see [Syntax](syntax.md#the-models-file-name)). When such a
+list is run with **Load List**, **Submit List** or the `Import` route, and the
+open model is another file or has not been saved yet, the plugin offers to
+save it under that name:
+
+1. The completion popup comes first, as after every run.
+2. A second popup, titled `List Modeling`, names the model the list asks for
+   and the model that is open, and asks whether to run Save As now.
+3. **Yes** opens the Save As window with the name filled in. Confirming it
+   saves the model under that name, and the open model is that file from then
+   on. Cancelling the window changes nothing.
+4. **No** changes nothing. The model is as if the list had no `FileName`.
+
+- The Save As window starts in the folder a full path in `FileName` names.
+  Without one it starts in the folder of the open model, and for a model that
+  was never saved in the folder of the list file. A folder written in front of
+  the name is looked for under it. Submit List has no list file, so for a
+  model that was never saved the window starts where it last was.
+- The window asks before it replaces a file.
+- On Rhino for Mac, and whenever the window cannot be opened with the name
+  filled in, the name is copied to the clipboard and Rhino's own Save As is
+  started, so the name can be pasted. The question says so beforehand.
+- Nothing is offered after a run with errors, because the model is then not
+  what the list describes, and nothing when the open model already has that
+  name.
+- A script is never asked. A scripted `-ListModeling`, the scripting object,
+  and a run while popups are suppressed write one line to the command line
+  instead: the list names a model, and Save As is offered when a person runs
+  the list.
+
 ## Scripting
 
 The plugin exposes an object through Rhino's standard plugin-object
@@ -164,10 +206,14 @@ lm.SetEmbeddedList(text)            # shows up in the panel
 | `GenerateFromSelection()` | List text describing the current selection. |
 | `GetEmbeddedList()` / `SetEmbeddedList(text)` | Read or replace the document's embedded list. |
 | `LastSummary` | Details of the most recent run. |
+| `LastFileName` | The model the list of the most recent run names with `FileName`, ending in `.3dm`; an empty string when it names none. |
+| `SaveModelAs(path)` | Saves the active document under a new name, as Save As does: afterwards the document has that name and path. `.3dm` is added when it is missing, a missing folder is made, and a file that is there is replaced without a question. Give a full path. Returns `True` when the document has the new path. |
 | `SuppressPopups` | Set to `True` to stop the panel's completion popup while running in the background, then set it back. |
 | `Version` | Plugin version string. |
 
-Script calls report to the command line and never show a popup. How another
+Script calls report to the command line and never show a popup. A run through
+the object saves nothing by itself, also when the list has a `FileName`: read
+`LastFileName` and call `SaveModelAs` to save. How another
 plugin reaches the same object is described in
 [docs/compatibility.md](compatibility.md), the contract the sibling
 `rhino3d-markdown-notes` plugin uses to export a note straight into List
@@ -175,11 +221,24 @@ Modeling.
 
 ## A list from a picture
 
-A list does not have to start from an empty page. List From Image, a command
-line tool in this repository, writes a first draft from a sketch, a drawing,
-a screenshot or a model file by asking an AI command line tool you already
-have. Run the draft through **Import** or **Load List** like any other list.
-See [list-from-image.md](list-from-image.md).
+A list does not have to start from an empty page. List From Image, one job of
+the `listModeling` command line tool in this repository, writes a first draft
+from a sketch, a drawing, a screenshot or a model file by asking an AI command
+line tool you already have. Run the draft through **Import** or **Load List**
+like any other list. See [list-from-image.md](list-from-image.md).
+
+## A model from a terminal
+
+A list can also be built without opening Rhino by hand. The same command line
+tool starts Rhino, has the plugin build the list in a new model, and saves the
+model under the name the list gives with `FileName`:
+
+```text
+node tools/listModeling --run C:\Projects\sample\lists\bracket.md
+```
+
+`listModeling` is typed in a terminal; `ListModeling`, with a capital, is the
+command typed in Rhino. See [command-line.md](command-line.md).
 
 ## Undo and layers
 

@@ -48,11 +48,21 @@ existing objects and the plugin writes the list for you.
 - [Build and Install](install.md): building the plugin from source, and the
   three ways to load it into Rhino.
 - [Usage](usage.md): the `ListModeling` command and its three routes, the
-  panel, scripting, undo and layers, and the known limitations.
+  panel, scripting, undo and layers, and the known limitations. Also as a
+  [quickstart](usage_quickstart.md) and a [cheatsheet](usage_cheatsheet.md).
 - [Syntax](syntax.md): the full reference of the list, from its structure and
-  properties to steps, targets, fillets, pipes and diagnostics.
-- [List From Image](list-from-image.md): the command line tool that writes the
-  first draft of a list from a sketch, a drawing, a screenshot or a model file.
+  properties to steps, targets, fillets, pipes and diagnostics. Also as a
+  [quickstart](syntax_quickstart.md) and a [cheatsheet](syntax_cheatsheet.md).
+- [Command Line](command-line.md): the `listModeling` command, typed in a
+  terminal. It writes a list from a picture, has Rhino build a list and save
+  the model, and makes a config folder for a run you want to repeat. Also as a
+  [quickstart](command-line_quickstart.md) and a
+  [cheatsheet](command-line_cheatsheet.md).
+- [List From Image](list-from-image.md): the first of those jobs in full. The
+  command writes the first draft of a list from a sketch, a drawing, a
+  screenshot or a model file. Also as a
+  [quickstart](list-from-image_quickstart.md) and a
+  [cheatsheet](list-from-image_cheatsheet.md).
 - [Development](development.md): how the repository is laid out, and how its
   test suites run.
 - [Roadmap](roadmap.md): the goal, the current state, and what is planned, in

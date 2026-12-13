@@ -1,0 +1,382 @@
+// --run: Rhino builds a list and saves the model.
+//
+// The list is read with the checker first, which also says what model the list names.
+// Then the name of the model is settled, Rhino is started with a script that has the List
+// Modeling plugin build the list in a new model and save it, and the command waits for
+// what that script reports. Rhino stays open with the model unless --close is given.
+
+import path from 'node:path';
+
+import { askChoice, askName, lineReader, personAtTerminal } from './ask.mjs';
+import { checkFileName, checkList, countText, diagnosticLines, locateChecker } from './check.mjs';
+import { USAGE, toolVersion } from './cli.mjs';
+import { EXIT, runError, usageError } from './errors.mjs';
+import { DEFAULTS, resolvePath } from './resolve.mjs';
+import {
+  OLD_PLUGIN_PROBLEM,
+  REQUEST_VARIABLE,
+  driverPath,
+  findRhino,
+  rhinoCommand,
+  rhinoSourceText,
+  startRhino,
+  stopProcess,
+  waitForEnd,
+  waitForReport,
+} from './rhino.mjs';
+
+// With --close: how long Rhino gets to end by itself before the command stops it.
+const CLOSE_WAIT_MS = 20000;
+
+// Where the plugin's install steps are.
+const INSTALL_PAGE = 'https://jhauga.github.io/rhino3d-list-modeling/install.html';
+
+/**
+ * Runs `--run <list-file>` and returns the exit code. A wrong call and a failed run are
+ * thrown as a ToolError, as everywhere in the tool.
+ *
+ * @param {object} flags the result of `parseCommandLine`, with `run` set
+ * @param {object} io the machine of the run, as `run()` builds it. Beside what every job
+ *   uses, this one reads `interactive` (whether a person is at the terminal), `ask` (gives
+ *   one answer, or null when the input has ended), `queryRegistry`, `startRhino`, `pollMs`
+ *   and `closeWaitMs`; each has a default that is the real thing.
+ * @returns {Promise<number>}
+ */
+export async function runList(flags, io) {
+  const say = (line) => io.stderr.write(`${line}\n`);
+  const note = (text) => io.stderr.write(`Note: ${text}\n`);
+
+  refuseOtherOptions(flags);
+
+  // ---- the list -----------------------------------------------------------------------
+  if (flags.run === '') throw usageError(`--run needs a list file.\nUsage: ${USAGE.run}`);
+  const listFile = resolvePath(flags.run, io.cwd, io);
+  switch (kindOf(listFile, io.fs)) {
+    case 'file':
+      break;
+    case 'folder':
+      throw usageError(`This is a folder, not a list file: ${listFile}`);
+    default:
+      throw usageError(`The list file was not found: ${listFile}`);
+  }
+
+  // ---- the checker, which --run cannot do without ---------------------------------------
+  const checker = locateChecker({ findProgram: io.findProgram, fs: io.fs, toolDir: io.toolDir, checkerDll: io.checkerDll });
+  if (!checker.ok) {
+    const how = checker.reason.startsWith('dotnet')
+      ? `Install the .NET SDK, then build the checker once with: ${checker.build}`
+      : `Build it once with: ${checker.build}`;
+    throw usageError(`--run reads the list with the list checker before Rhino is started, and ${checker.reason}.\n${how}`);
+  }
+  const machine = { startProgram: io.startProgram, env: io.env, platform: io.platform };
+
+  let listText;
+  try {
+    listText = io.fs.readFileSync(listFile, 'utf8');
+  } catch (error) {
+    throw usageError(`The list file could not be read (${listFile}): ${error.message}`);
+  }
+  const check = await checkList(listText, checker, machine);
+  if (!check.ok) throw runError(`The list was not built: ${check.note.replace(/^The list is not checked: /, '')}`);
+
+  const found =
+    check.errors.length + check.warnings.length === 0
+      ? ['The checker found nothing wrong with the list.']
+      : [`The checker found ${countText(check)} in the list:`, ...diagnosticLines(check).map((line) => `  ${line}`)];
+
+  // What a name stands for, by the rules of the list's FileName line.
+  const judge = async (typed) => {
+    const judged = await checkFileName(typed, checker, machine);
+    if (judged.ok) return { ok: true, value: judged.fileName };
+    if (judged.problem !== undefined) return { ok: false, problem: judged.problem };
+    throw runError(`The name could not be read: the checker did not work (${judged.broken}).`);
+  };
+
+  const listFolder = path.dirname(listFile);
+  const interactive = io.interactive ?? personAtTerminal();
+  const rhino = findRhino({ env: io.env, platform: io.platform, cwd: io.cwd, fs: io.fs, queryRegistry: io.queryRegistry });
+  const timeoutSeconds = flags.timeoutSeconds ?? DEFAULTS.runTimeoutSeconds;
+
+  // Without a FileName the model is named after the list file.
+  const fallback = check.fileName === null && check.errors.length === 0 ? await judge(`${path.parse(listFile).name}.3dm`) : null;
+
+  if (flags.dryRun) {
+    io.stdout.write(
+      dryRunText({ listFile, listFolder, found, check, fallback, interactive, rhino, timeoutSeconds, close: flags.close, io }),
+    );
+    return check.errors.length > 0 ? EXIT.listHasErrors : EXIT.ok;
+  }
+
+  found.forEach(say);
+  if (check.errors.length > 0) {
+    say('The list has errors, so Rhino is not started and nothing is built.');
+    return EXIT.listHasErrors;
+  }
+
+  // Nothing is asked when the call cannot go on anyway.
+  if (rhino.program === null) throw usageError(rhino.message);
+
+  // ---- the questions --------------------------------------------------------------------
+  // Standard input is read only when a question is asked, and let go of when the job ends.
+  let reader = null;
+  const ask =
+    io.ask ??
+    (() => {
+      reader ??= lineReader();
+      return reader.ask();
+    });
+  const terminal = { say, ask };
+  const cancelled = () => {
+    say('Cancelled: Rhino was not started and nothing was built.');
+    return EXIT.failed;
+  };
+
+  let modelFile;
+  try {
+    // ---- the name of the model ------------------------------------------------------------
+    let name = check.fileName;
+    if (name === null) {
+      if (!interactive) {
+        if (!fallback.ok) throw usageError(`${noNameText(fallback.problem)}\n${ADD_A_NAME}`);
+        name = fallback.value;
+        note(`the list has no FileName, so the model is named after the list file: ${name}`);
+      } else {
+        let choice = 'input';
+        if (fallback.ok) {
+          choice = await askChoice(`The file name property 'FileName' is missing. Name the Rhino model '${fallback.value}'?`, terminal);
+        } else {
+          say(noNameText(fallback.problem));
+        }
+        if (choice === 'no') return cancelled();
+        name = choice === 'yes' ? fallback.value : await askName(judge, terminal);
+        if (name === null) return cancelled();
+      }
+    }
+
+    // ---- where it is saved, and a model that is there already ---------------------------------
+    // A relative name starts at the list file's folder, as a path in a prompt.md starts at its own.
+    modelFile = resolvePath(name, listFolder, io);
+    for (;;) {
+      const kind = kindOf(modelFile, io.fs);
+      if (kind === 'folder') throw usageError(`The name of the model is the name of a folder: ${modelFile}`);
+      if (kind !== 'file') break;
+      if (!interactive) {
+        throw usageError(
+          `The model exists already: ${modelFile}\n` +
+            'Nobody is at the terminal to say whether it may be replaced. Remove the file, or give the model another name.',
+        );
+      }
+      const choice = await askChoice(`The model '${modelFile}' exists already. Replace it?`, terminal);
+      if (choice === 'no') return cancelled();
+      if (choice === 'yes') break;
+      const other = await askName(judge, terminal);
+      if (other === null) return cancelled();
+      modelFile = resolvePath(other, listFolder, io);
+    }
+  } finally {
+    reader?.close();
+  }
+
+  try {
+    io.fs.mkdirSync(path.dirname(modelFile), { recursive: true });
+  } catch (error) {
+    throw usageError(`The folder of the model could not be made (${modelFile}): ${error.message}`);
+  }
+
+  // ---- Rhino ----------------------------------------------------------------------------
+  const command = rhinoCommand(rhino.program, driverPath(io.toolDir), { platform: io.platform });
+  const folder = io.fs.mkdtempSync(path.join(io.tmpdir, 'list-modeling-run-'));
+  const reportFile = path.join(folder, 'report.json');
+  let started;
+  let outcome;
+  try {
+    const requestFile = path.join(folder, 'request.json');
+    const request = { list: listFile, model: modelFile, report: reportFile, close: flags.close };
+    io.fs.writeFileSync(requestFile, `${JSON.stringify(request, null, 1)}\n`, 'utf8');
+
+    say(`Starting Rhino (${rhino.program}). It builds the list in a new model, which can take a minute.`);
+    started = (io.startRhino ?? startRhino)(command, { env: { ...io.env, [REQUEST_VARIABLE]: requestFile } });
+    outcome = await waitForReport({ reportFile, rhino: started, timeoutMs: timeoutSeconds * 1000, fs: io.fs, pollMs: io.pollMs });
+  } finally {
+    // The script in Rhino has read its request by now. A report that comes after this
+    // has nobody waiting for it, and the script takes that in its stride.
+    try {
+      io.fs.rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A folder that stays behind in the temporary folder harms nothing.
+    }
+  }
+
+  if (outcome.notStarted) throw runError(`Rhino could not be started (${rhino.program}): ${outcome.notStarted.message}`);
+  if (outcome.timedOut) {
+    // The Rhino that is stopped here is the one this call started, by its process id.
+    if (flags.close) stopProcess(started.pid, io.platform);
+    throw runError(
+      `Rhino did not report within ${seconds(timeoutSeconds)} (process id ${started.pid}).\n` +
+        (flags.close
+          ? 'It was stopped, as --close asks. --timeout sets a longer time.'
+          : 'It is left open, so that you can see what it waits for. --timeout sets a longer time.'),
+    );
+  }
+  if (outcome.ended) throw runError('Rhino ended without a report, so nothing is known about the model.');
+  if (outcome.unreadable) throw runError(`The report of Rhino could not be read: ${outcome.unreadable}.`);
+
+  // With --close the script ends Rhino after its report. A Rhino that does not end by
+  // itself in time is stopped, by the process id it got when this call started it.
+  if (flags.close && !(await waitForEnd(started, io.closeWaitMs ?? CLOSE_WAIT_MS, io.pollMs))) {
+    stopProcess(started.pid, io.platform);
+  }
+
+  return report(outcome.report, { modelFile, close: flags.close, pid: started.pid, say, io });
+}
+
+// What Rhino reported, as the last lines of the call and its exit code.
+function report(answer, { modelFile, close, pid, say, io }) {
+  const summary = indented(text(answer.summary));
+  const version = text(answer.pluginVersion);
+
+  if (answer.pluginFound !== true) {
+    throw usageError(
+      'The List Modeling plugin is not installed in the Rhino that was started.\n' +
+        `Install it (${INSTALL_PAGE}), restart Rhino, and run the command again.`,
+    );
+  }
+  if (answer.ran !== true && text(answer.problem) === OLD_PLUGIN_PROBLEM) {
+    throw usageError(
+      `The List Modeling plugin in Rhino is version ${version || 'unknown'}, and this command is version ${toolVersion()}.\n` +
+        '--run needs a plugin that can save a model, which this one cannot yet. Build or install the plugin again and restart Rhino.',
+    );
+  }
+  if (answer.ran !== true) {
+    if (summary === '') {
+      throw runError(`The script in Rhino did not run the list:\n${indented(text(answer.problem) || 'it gave no reason')}`);
+    }
+    throw runError(`The run in Rhino had errors, so the model was not saved:\n${summary}`);
+  }
+  if (answer.saved !== true) {
+    throw runError(`Rhino built the list, and the model could not be saved as ${modelFile}\n${summary}`);
+  }
+
+  const saved = text(answer.model) || modelFile;
+  if (kindOf(saved, io.fs) !== 'file') {
+    throw runError(`Rhino reported the model as saved, and the file is not there: ${saved}`);
+  }
+
+  say(`Rhino built the list${version ? ` (List Modeling ${version})` : ''}:`);
+  if (summary !== '') say(summary);
+  say(`The model was saved as ${saved}`);
+  say(close ? 'Rhino was closed.' : `Rhino stays open with the model (process id ${pid}).`);
+  io.stdout.write(`${saved}\n`);
+  return EXIT.ok;
+}
+
+const ADD_A_NAME = 'Add a line such as "- FileName: bracket" to the "# Document" block of the list.';
+
+function noNameText(problem) {
+  return `The file name property 'FileName' is missing, and the name of the list file cannot name a model: ${problem}.`;
+}
+
+// Everything but --close, --timeout and --dry-run belongs to another job.
+function refuseOtherOptions(flags) {
+  const others = [];
+  if (flags.images.length > 0) others.push(flags.images.length === 1 ? 'an image' : 'images');
+  if (flags.config !== undefined) others.push('--config');
+  if (flags.listFile !== undefined) others.push('--list-file');
+  if (flags.prompt !== undefined) others.push('--prompt');
+  if (flags.aiTool !== undefined) others.push('--ai-tool');
+  if (flags.model !== undefined) others.push('--model');
+  if (flags.effort !== undefined) others.push('--effort');
+  if (!flags.check) others.push('--no-check');
+  if (flags.repairRounds !== undefined) others.push('--repair-rounds');
+  if (others.length === 0) return;
+
+  const named = others.length === 1 ? others[0] : `${others.slice(0, -1).join(', ')} and ${others.at(-1)}`;
+  throw usageError(
+    `--run does not go with ${named}.\n` +
+      'It takes a list file, and beside it only --close, --timeout and --dry-run.\n' +
+      `Usage: ${USAGE.run} [--timeout <seconds>] [--dry-run]`,
+  );
+}
+
+function dryRunText({ listFile, listFolder, found, check, fallback, interactive, rhino, timeoutSeconds, close, io }) {
+  const lines = ['Dry run: Rhino is not started, nothing is asked and nothing is saved.', '', `List:     ${listFile}`];
+  lines.push(`Checker:  ${found[0]}`, ...found.slice(1).map((line) => `        ${line}`));
+  if (check.errors.length > 0) {
+    lines.push('', `The list has errors: a real run stops here, with exit code ${EXIT.listHasErrors}.`);
+    return `${lines.join('\n')}\n`;
+  }
+
+  let name = check.fileName;
+  if (name !== null) {
+    lines.push(`Model:    ${name} (the FileName of the list)`);
+  } else if (fallback.ok) {
+    name = fallback.value;
+    lines.push(
+      `Model:    ${name} (the list has no FileName, so it is named after the list file)`,
+      interactive
+        ? '          A real run asks at the terminal whether to take this name.'
+        : '          With nobody at the terminal, a real run takes this name and says so.',
+    );
+  } else {
+    lines.push(
+      'Model:    not settled',
+      `          ${noNameText(fallback.problem)}`,
+      interactive ? '          A real run asks at the terminal for a name.' : '          With nobody at the terminal, a real run stops here.',
+    );
+  }
+
+  if (name !== null) {
+    const modelFile = resolvePath(name, listFolder, io);
+    lines.push(`Path:     ${modelFile}`);
+    const kind = kindOf(modelFile, io.fs);
+    if (kind === 'folder') lines.push('          This is a folder: a real run stops here.');
+    if (kind === 'file') {
+      lines.push(
+        interactive
+          ? '          The file exists already: a real run asks before it replaces it.'
+          : '          The file exists already: with nobody at the terminal, a real run stops here.',
+      );
+    }
+  }
+
+  if (rhino.program === null) {
+    lines.push('Rhino:    not found: a real run stops before Rhino is started.', ...rhino.message.split('\n').map((line) => `          ${line}`));
+  } else {
+    const command = rhinoCommand(rhino.program, driverPath(io.toolDir), { platform: io.platform });
+    lines.push(
+      `Rhino:    ${rhino.program} (${rhinoSourceText(rhino.source)})`,
+      `Command:  ${command.line}`,
+      `          The script finds its request through ${REQUEST_VARIABLE}.`,
+    );
+  }
+  lines.push(
+    `Close:    ${close ? 'Rhino is closed when the model is saved' : 'Rhino stays open with the model'}`,
+    `Timeout:  ${seconds(timeoutSeconds)}`,
+  );
+  return `${lines.join('\n')}\n`;
+}
+
+// "file", "folder", or "none" when there is nothing of that name.
+function kindOf(target, fs) {
+  try {
+    return fs.statSync(target).isDirectory() ? 'folder' : 'file';
+  } catch {
+    return 'none';
+  }
+}
+
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+// Each line two spaces in. An empty line stays empty.
+function indented(lines) {
+  return lines
+    .split(/\r?\n/)
+    .map((line) => (line === '' ? '' : `  ${line}`))
+    .join('\n');
+}
+
+function seconds(count) {
+  return `${count} ${count === 1 ? 'second' : 'seconds'}`;
+}

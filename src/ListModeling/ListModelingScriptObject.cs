@@ -27,6 +27,13 @@ namespace ListModeling
     public string LastSummary { get; private set; } = string.Empty;
 
     /// <summary>
+    /// The model the list of the most recent run names with "FileName" in its document
+    /// block, ending in ".3dm"; an empty string when it names none. A run through this
+    /// object saves nothing by itself: a caller that wants the model saved calls SaveModelAs.
+    /// </summary>
+    public string LastFileName { get; private set; } = string.Empty;
+
+    /// <summary>
     /// Suppresses the completion popup, including the one the panel's own buttons show.
     /// A caller running List Modeling in the background sets this, does its work, and
     /// clears it again. The methods on this object never show a popup either way.
@@ -43,7 +50,7 @@ namespace ListModeling
       var doc = RhinoDoc.ActiveDoc;
       if (doc == null)
         return false;
-      return Finish(ListRunner.RunFile(doc, path));
+      return Finish(doc, ListRunner.RunFile(doc, path));
     }
 
     /// <summary>Parses and runs list text directly. Returns true when no errors occurred.</summary>
@@ -52,7 +59,21 @@ namespace ListModeling
       var doc = RhinoDoc.ActiveDoc;
       if (doc == null)
         return false;
-      return Finish(ListRunner.RunText(doc, text, "script text"));
+      return Finish(doc, ListRunner.RunText(doc, text, "script text"));
+    }
+
+    /// <summary>
+    /// Saves the active document under a new name, as Save As does: afterwards the document
+    /// has that name and path. ".3dm" is added when it is missing, a missing folder is made,
+    /// and a file that is there is replaced without a question. Give a full path. Returns
+    /// true when the file is there and the document has its path.
+    /// </summary>
+    public bool SaveModelAs(string path)
+    {
+      var doc = RhinoDoc.ActiveDoc;
+      if (doc == null)
+        return false;
+      return SaveAsOffer.SaveModelAs(doc, path);
     }
 
     /// <summary>Describes the current selection as list text; empty when nothing is selected.</summary>
@@ -80,10 +101,14 @@ namespace ListModeling
         ListStore.ReplaceText(doc.RuntimeSerialNumber, text);
     }
 
-    bool Finish(RunReport report)
+    bool Finish(RhinoDoc doc, RunReport report)
     {
       LastSummary = report.Summary();
+      LastFileName = report.FileName ?? string.Empty;
       Notifier.Complete(report, showPopup: false);
+      // Never a question here. When the list names a model, one line says that Save As is
+      // offered to a person.
+      SaveAsOffer.AfterRun(doc, report, null, interactive: false);
       return report.Succeeded;
     }
   }

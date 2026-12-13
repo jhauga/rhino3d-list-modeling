@@ -52,6 +52,7 @@ namespace ListModeling.Core.Syntax
     static void WriteSettings(StringBuilder sb, DocumentSettings settings)
     {
       bool any = settings.Units != LengthUnit.Model || settings.Tolerance.HasValue
+        || !string.IsNullOrEmpty(settings.FileName)
         || settings.Layers.Count > 0 || settings.Extra.Count > 0;
       if (!settings.HasBlock && !any)
         return;
@@ -67,6 +68,8 @@ namespace ListModeling.Core.Syntax
         var tolerance = settings.Tolerance.Value;
         Line(sb, 0, "tolerance: " + tolerance.Value.ToString("0.##########", CultureInfo.InvariantCulture) + Units.Suffix(tolerance.Unit));
       }
+      if (!string.IsNullOrEmpty(settings.FileName))
+        Line(sb, 0, "FileName: " + settings.FileName);
       if (settings.Layers.Count > 0)
       {
         Line(sb, 0, "layers:");

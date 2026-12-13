@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 Image suite, the part that runs inside Rhino: lists made from pictures, drawings and
-models by the listFromImage tool are built here, and what they build is tested.
+models by the listModeling tool are built here, and what they build is tested.
 
 The lists come from a live run of an AI tool, which costs usage and differs from run to
 run, so this suite runs only when asked for by name (-Suite image). The live part
-(tools/listFromImage/test/live/run-live.mjs) runs first and writes
-tests/artifacts/list-from-image/cases.json: one entry for each case, with the list it
+(tools/listModeling/test/live/run-live.mjs) runs first and writes
+tests/artifacts/list-modeling/cases.json: one entry for each case, with the list it
 wrote and, for a case that is to be built, what to test of the result.
 
 Each such list runs on the test document, emptied first. Its own Document block gives
@@ -50,7 +50,7 @@ def _cases_path(context):
     from_env = os.environ.get("LISTMODELING_IMAGE_CASES")
     if from_env:
         return from_env
-    return os.path.join(context.artifacts_dir, "list-from-image", "cases.json")
+    return os.path.join(context.artifacts_dir, "list-modeling", "cases.json")
 
 
 def _read_cases(path):
@@ -63,7 +63,7 @@ def _read_cases(path):
 
 def _report(context, lines):
     """Adds lines to the suite's own report, beside the live part's."""
-    folder = os.path.join(context.artifacts_dir, "list-from-image")
+    folder = os.path.join(context.artifacts_dir, "list-modeling")
     if not os.path.isdir(folder):
         os.makedirs(folder)
     handle = open(os.path.join(folder, "rhino.txt"), "a")
@@ -249,19 +249,19 @@ def _register():
     path = os.environ.get("LISTMODELING_IMAGE_CASES")
     if not path:
         tests = os.environ.get("LISTMODELING_TESTS_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        path = os.path.join(tests, "artifacts", "list-from-image", "cases.json")
+        path = os.path.join(tests, "artifacts", "list-modeling", "cases.json")
 
     @SUITE.case("the live part has written its cases")
     def cases_are_there(context):
         h.ok(os.path.exists(_cases_path(context)),
              "there is no %s; run the suite with tests\\run-tests.ps1 -Suite image" % _cases_path(context))
         # A fresh report for this run.
-        report = os.path.join(context.artifacts_dir, "list-from-image", "rhino.txt")
+        report = os.path.join(context.artifacts_dir, "list-modeling", "rhino.txt")
         if os.path.exists(report):
             os.remove(report)
         _report(context, ["List From Image: the image suite, in-Rhino part",
                           "Each list was run on an empty inch document. Sizes are in inches."])
-        context.artifact("list-from-image/rhino.txt", "What the lists made from the test images built")
+        context.artifact("list-modeling/rhino.txt", "What the lists made from the test images built")
 
     if not os.path.exists(path):
         return

@@ -14,7 +14,7 @@ list in a file or in the plugin's dockable panel, run it, and the parts appear
 on their layers. Select existing objects and the plugin writes the list for
 you.
 
-Current version: `0.0.0-alpha.2.1.0` (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: `0.0.0-alpha.3.0.0` (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Getting Started
 
@@ -55,9 +55,10 @@ The full documentation is on the [site](https://jhauga.github.io/rhino3d-list-mo
 | Page | What it covers |
 | --- | --- |
 | [Build and Install](https://jhauga.github.io/rhino3d-list-modeling/install.html) | Building the plugin from source, and the three ways to load it into Rhino |
-| [Usage](https://jhauga.github.io/rhino3d-list-modeling/usage.html) | The `ListModeling` command and its three routes, the panel, scripting, undo and layers, and the known limitations |
-| [Syntax](https://jhauga.github.io/rhino3d-list-modeling/syntax.html) | The full reference of the list, from its structure and properties to steps, targets, fillets, pipes and diagnostics |
-| [List From Image](https://jhauga.github.io/rhino3d-list-modeling/list-from-image.html) | The command line tool that writes the first draft of a list from a sketch, a drawing, a screenshot or a model file |
+| [Usage](https://jhauga.github.io/rhino3d-list-modeling/usage.html) | The `ListModeling` command and its three routes, the panel, scripting, undo and layers, and the known limitations. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/usage_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/usage_cheatsheet.html). |
+| [Syntax](https://jhauga.github.io/rhino3d-list-modeling/syntax.html) | The full reference of the list, from its structure and properties to steps, targets, fillets, pipes and diagnostics. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/syntax_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/syntax_cheatsheet.html). |
+| [Command Line](https://jhauga.github.io/rhino3d-list-modeling/command-line.html) | The `listModeling` command, typed in a terminal: a list from a picture, a model from a list, and a new config folder. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/command-line_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/command-line_cheatsheet.html). |
+| [List From Image](https://jhauga.github.io/rhino3d-list-modeling/list-from-image.html) | The first of those jobs in full: the first draft of a list from a sketch, a drawing, a screenshot or a model file. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/list-from-image_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/list-from-image_cheatsheet.html). |
 | [Development](https://jhauga.github.io/rhino3d-list-modeling/development.html) | How the repository is laid out, and how its test suites run |
 | [Roadmap](https://jhauga.github.io/rhino3d-list-modeling/roadmap.html) | The goal, the current state, and what is planned, in order |
 | [Sibling Plugin Compatibility](https://jhauga.github.io/rhino3d-list-modeling/compatibility.html) | The contract with the `rhino3d-markdown-notes` plugin |

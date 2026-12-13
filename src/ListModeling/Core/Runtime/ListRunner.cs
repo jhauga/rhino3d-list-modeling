@@ -84,6 +84,7 @@ namespace ListModeling.Core.Runtime
     public RunReport Run(ListDocument list, string sourceName)
     {
       var report = new RunReport(sourceName);
+      report.FileName = list.Settings.FileName;
       report.AddDiagnostics(list.Diagnostics);
       ApplySettings(list.Settings, report);
 

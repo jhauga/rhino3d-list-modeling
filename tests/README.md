@@ -1,25 +1,27 @@
 # Tests
 
-Five everyday suites, ordered by how much they need to run and by how early they
+Six everyday suites, ordered by how much they need to run and by how early they
 should fail, and two that run on request.
 
 | Suite | Runs in | Needs Rhino | What it proves |
 | --- | --- | --- | --- |
 | `unit` | `dotnet test` | no | Parsing, writing, units and colors behave, case by case |
-| `tool` | `node --test` | no | The List From Image tool reads its arguments, settings and files, builds its prompt and handles every kind of answer, with a stand-in for the AI tool |
+| `tool` | `node --test` | no | The `listModeling` command line tool reads its arguments, settings and files, builds its prompt and handles every kind of answer, makes a config folder, and takes a list to Rhino and back, with a stand-in for the AI tool and one for Rhino |
 | `smoke` | Rhino | yes | The plugin loads, registers and does its headline actions |
 | `regression` | Rhino | yes | Fixture geometry matches hand worked numbers and golden files |
 | `ui` | Rhino | yes | The panel behaves when driven by control id, click and keystroke |
+| `run` | `listModeling --run`, in a Rhino it starts | yes | The command line tool builds a list in Rhino and saves the model under its name |
 | `progress` | Rhino, on request | yes | `tests/progress.md` builds the module that `tests/progress.3dm` holds, graded object by object to an accuracy |
 | `image` | a real AI tool, then Rhino, on request | yes | Lists that List From Image makes from the test images parse, and the ones marked for it build what the image shows |
 
 ## Running them
 
 ```powershell
-powershell -File tests\run-tests.ps1                    # the five everyday suites
+powershell -File tests\run-tests.ps1                    # the six everyday suites
 powershell -File tests\run-tests.ps1 -Suite unit        # fast, no Rhino
-powershell -File tests\run-tests.ps1 -Suite tool        # the List From Image tool: no Rhino, no AI
-powershell -File tests\run-tests.ps1 -Suite rhino       # smoke, regression and ui
+powershell -File tests\run-tests.ps1 -Suite tool        # the command line tool: no Rhino, no AI
+powershell -File tests\run-tests.ps1 -Suite rhino       # smoke, regression, ui and run
+powershell -File tests\run-tests.ps1 -Suite run         # listModeling --run, in a Rhino it starts and closes
 powershell -File tests\run-tests.ps1 -Suite ui -SkipBuild
 powershell -File tests\run-tests.ps1 -Suite progress    # only when named
 powershell -File tests\run-tests.ps1 -Suite image       # only when named; calls a real AI tool
@@ -30,11 +32,11 @@ tool suite through Node.js, from the tool's folder:
 
 ```bash
 dotnet test tests/ListModeling.Syntax.Tests/ListModeling.Syntax.Tests.csproj
-cd tools/listFromImage && node --test
+cd tools/listModeling && node --test
 ```
 
-The tool suite needs Node.js 20 or later. On a machine without it,
-`-Suite unit,rhino` runs everything else.
+The tool suite and the run suite need Node.js 20 or later. On a machine
+without it, `-Suite unit,smoke,regression,ui` runs everything else.
 
 The runner builds the plugin in Release, launches Rhino with an inch template
 and `RHINO_PACKAGE_DIRS` pointed at the build output, and waits for
@@ -54,12 +56,12 @@ tests/
   fixtures/                     lists the in-Rhino suites build
   golden/                       checked-in baselines
   rhino/                        the in-Rhino suites and their harness
-  listFromImage/                what the image suite reads and writes
+  listModeling/                 what the image suite reads and writes
     images/                     the test images
     configFiles/                one folder with a prompt.md for each config folder case
     outputFiles/                lists the suite writes to a file (ignored)
   artifacts/                    reports, screenshots, generated lists (ignored)
-tools/listFromImage/test/       the tool suite, beside the tool it tests
+tools/listModeling/test/        the tool suite, beside the tool it tests
 ```
 
 ### Fixtures
@@ -177,13 +179,15 @@ a pipe, or a solid, this close to the tolerance warns when it is built at 0.01.
 
 ## The tool suite
 
-`-Suite tool` tests List From Image, the command line tool in
-`tools/listFromImage`, without Rhino, without the network and without an AI
-tool. It does three things in order:
+`-Suite tool` tests `listModeling`, the command line tool in
+`tools/listModeling`, without Rhino, without the network and without an AI
+tool. All three of its jobs are covered: a list from a picture, a model from a
+list (`--run`) and a new config folder (`--new`). It does three things in
+order:
 
 1. builds the list checker, `tools/listCheck`, in Release, because the tool
    checks its lists with it and some tests use the build;
-2. runs `npm install` in `tools/listFromImage` when `node_modules` is not
+2. runs `npm install` in `tools/listModeling` when `node_modules` is not
    there, for the one optional package that reads Rhino models; when that
    fails the suite goes on, and the tests that read a model are skipped;
 3. runs `node --test` there.
@@ -198,12 +202,25 @@ How it stays offline and harmless:
   and answers with a canned text: a good list, a list inside a code fence
   with prose around it, a list with errors, plain prose, a non-zero exit
   code, or a sleep past the timeout. The tests put it in through
-  `_LIST_FROM_IMAGE_BIN_<TOOL>`.
+  `_LIST_MODELING_BIN_<TOOL>`.
+- `test/fakes/fake-rhino.mjs` stands in for Rhino in the tests of `--run`. The
+  tests put it in through `_LIST_MODELING_RHINO`, and the command starts it
+  the way it starts Rhino. It reads the request file the command wrote and
+  answers with a report, as the script inside Rhino does.
+  `_LIST_MODELING_FAKE_RHINO` says which report: a saved model, a plugin that
+  is not installed, a plugin that is too old, a run with errors, a save that
+  did not work, a script that failed, a report that cannot be read, no report
+  at all, or no answer until the time is up. It records its process id, its
+  arguments and the request, and it always ends by itself, so no test leaves
+  a process behind.
+- The questions `--run` asks at the terminal are answered by the tests
+  through `overrides.ask`, with `overrides.interactive` saying whether a
+  person is there.
 - Every test gives the tool its own settings folder through
-  `_LIST_FROM_IMAGE_HOME` and its own temporary folder, so no test reads or
+  `_LIST_MODELING_HOME` and its own temporary folder, so no test reads or
   changes a person's saved settings and none leaves a folder behind.
 - `node --test` starts every `.mjs` file under a `test` folder, whatever its
-  name. The helpers, the fake and the live runner of the image suite
+  name. The helpers, the two fakes and the live runner of the image suite
   therefore do nothing unless they are told to, and four tests pin that the
   live runner calls nothing when it is started that way.
 
@@ -215,6 +232,12 @@ What else it guards:
   that does not exist.
 - The tool's entry point is not ignored by git, although it sits in a folder
   named `bin`.
+- The option table of `docs/command-line.md`: a test fails when an option of
+  the command is missing from it, or when it names one the command does not
+  have.
+- `rhino/run_list.py`, the script that runs inside Rhino for `--run`: it
+  stays plain ASCII, and its opening text is not cut short by a quote, which
+  would stop Rhino with a syntax error that nobody is there to see.
 - The reader of Rhino models against Rhino's own numbers:
   `test/fixtures/shapes.json` holds the extents and volumes Rhino measured
   for `shapes.3dm`.
@@ -226,8 +249,38 @@ script that drew the model, and `make-clean-copy.mjs` makes such a copy of
 any model:
 
 ```text
-node tools/listFromImage/test/fixtures/make-clean-copy.mjs <model saved by Rhino>.3dm <clean copy>.3dm
+node tools/listModeling/test/fixtures/make-clean-copy.mjs <model saved by Rhino>.3dm <clean copy>.3dm
 ```
+
+## The run suite
+
+`-Suite run` is the one suite that calls the command line tool for real, with
+a real Rhino behind it. It is part of the everyday run and of `-Suite rhino`,
+and it calls no AI tool. It does this:
+
+1. builds the list checker and, unless `-SkipBuild` is given or an earlier
+   suite of the same call built it, the plugin;
+2. points the Rhino that will be started at the freshly built plugin through
+   `RHINO_PACKAGE_DIRS`, as the in-Rhino suites do, and names the Rhino to
+   start through `_LIST_MODELING_RHINO`;
+3. writes two lists to `tests/artifacts/list-modeling/run/`: the example
+   `examples/circuit-board.md` as it is, and the same list with a `FileName`
+   line in a document block;
+4. removes the models an earlier run left there, with their lock files;
+5. runs `node tools/listModeling --run <list> --close` for each list, with
+   nothing piped in, so no question is asked.
+
+A case passes when the exit code is 0, standard output is the full path of
+the model, and the model is there and not empty. The first case proves that a
+list without `FileName` is saved under the name of the list file, the second
+that a list with `FileName` is saved under that name, one with a space in it.
+
+Each call starts a Rhino of its own and closes it again. With `--close` the
+script inside Rhino ends Rhino after the save; a Rhino that does not end in
+time is stopped by the process id the command got when it started it, never by
+its name, so a Rhino you have open is left alone. The models are saved by
+Rhino and hold details of the machine, which is why they stay under
+`tests/artifacts/`.
 
 ## The image suite
 
@@ -246,7 +299,7 @@ powershell -File tests\run-tests.ps1 -Suite image -Case cube-3dm,plate-views
 
 It runs in two parts:
 
-1. **The live part**, `tools/listFromImage/test/live/run-live.mjs`, calls the
+1. **The live part**, `tools/listModeling/test/live/run-live.mjs`, calls the
    tool once for each case, the way a person would. A case passes this part
    when the tool ends with exit code 0, what it wrote has the shape of a
    list, and the parser finds no error in it. A case that fails is run once
@@ -289,7 +342,7 @@ that the lists were there, and gives no times and no costs.
   call can model well. Those cases ask only for a list that parses, and the
   report marks them "parses only".
 - A list that goes to standard output is kept as
-  `tests/artifacts/list-from-image/lists/<case>.md`.
+  `tests/artifacts/list-modeling/lists/<case>.md`.
 
 ### What is tested in Rhino
 
@@ -325,7 +378,7 @@ judge. Open the list in Rhino beside the image before trusting a pass.
 
 ### The reports
 
-Everything is written to `tests/artifacts/list-from-image/`:
+Everything is written to `tests/artifacts/list-modeling/`:
 
 | File | Contents |
 | --- | --- |
@@ -424,7 +477,7 @@ sequence whose `copy` finds nothing selected.
 
 ## Manual checks
 
-Two things the automated suites cannot reach. Both belong in a release check.
+Four things the automated suites cannot reach. They belong in a release check.
 
 - **Undo.** Rhino does not process undo records created while a script is still
   running, so `doc.Undo()` and the `_Undo` command are both no-ops inside the
@@ -436,3 +489,14 @@ Two things the automated suites cannot reach. Both belong in a release check.
   cover everything behind those dialogs by calling `RunListFile`,
   `ExportListTo` and `ImportListFrom` with a path, so only the picker itself is
   unverified.
+- **The Save As offer.** A list with `FileName`, run by a person in a model
+  with another name, ends in a Yes/No question and then in the Save As window
+  with the name filled in. Both wait for a person, and the suites run with
+  popups suppressed, so they prove the opposite: that a script is told and
+  never asked, and that `SaveModelAs` saves the document under a new name.
+  Check by hand that the question names both models, that Yes opens the window
+  with the name in its box, and that No and Cancel change nothing.
+- **The questions of `--run`.** Whether a person is at the terminal is told
+  from the terminal itself, and a test has none, so the tests give the answers
+  through an override. Check in a real terminal that a list without `FileName` asks its question, that `I`
+  asks for a name, and that a model that exists asks before it is replaced.

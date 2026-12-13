@@ -6,12 +6,17 @@ it a sketch, a drawing, a screenshot or a model file. It asks an AI tool you
 already have, and gives you back the list: the Markdown text the plugin turns
 into geometry in Rhino.
 
+If you want the steps without the reasons, read the
+[quickstart](list-from-image_quickstart.md). If you know the feature and want
+one fact, read the [cheatsheet](list-from-image_cheatsheet.md).
+
 The list is a starting point that you can run, read and correct. That is
 usually quicker than writing a list from an empty page.
 
-It is a command line tool (a program you start by typing in a terminal such
-as PowerShell). It is part of this repository, in the folder
-`tools/listFromImage`.
+It is one job of `listModeling`, the command line tool of this repository (a
+program you start by typing in a terminal such as PowerShell). The tool is in
+the folder `tools/listModeling`. Its other two jobs, building a list in Rhino
+and making a config folder, are on the [Command Line](command-line.md) page.
 
 ## What it does
 
@@ -87,7 +92,7 @@ Do this once.
 2. Type this command:
 
    ```text
-   node tools/listFromImage --version
+   node tools/listModeling --version
    ```
 
    You should see a version number. If the terminal says that `node` is not
@@ -95,13 +100,13 @@ Do this once.
 3. Save which AI tool, which model and which effort to use:
 
    ```text
-   node tools/listFromImage -a claude -m opus5.5 -e extra
+   node tools/listModeling -a claude -m opus5.5 -e extra
    ```
 
    You should see the saved settings and the file they are kept in:
 
    ```text
-   Saved settings (C:\Users\<user>\AppData\Roaming\list-from-image\settings.json):
+   Saved settings (C:\Users\<user>\AppData\Roaming\list-modeling\settings.json):
      AI tool: claude
      model:   opus5.5
      effort:  extra
@@ -113,7 +118,7 @@ Do this once.
    dotnet build tools/listCheck/ListCheck.csproj -c Release
    ```
 
-5. To read Rhino models (`.3dm`), go to the folder `tools/listFromImage`.
+5. To read Rhino models (`.3dm`), go to the folder `tools/listModeling`.
 6. There, type `npm install`. It fetches the one package that reads a model.
 
 What the three settings mean:
@@ -134,26 +139,20 @@ What the three settings mean:
   says which.
 - The tool keeps no list of models. When the AI tool turns a name down, its
   own message is shown, with the name that was sent.
-- `node tools/listFromImage --help` shows every option and the saved
+- `node tools/listModeling --help` shows every option and the saved
   settings.
 
 ### Three ways to call it
 
-| From | Type |
-| --- | --- |
-| The folder of this repository | `node tools/listFromImage` |
-| Any folder | `node` and the full path, such as `node C:\Projects\list-modeling\tools\listFromImage` |
-| Any folder, after `npm link` | `listFromImage` |
-
-For the third way, go to `tools/listFromImage` and type `npm link` once. It
-puts the command `listFromImage` on your computer;
-`npm uninstall -g list-from-image` takes it away again. The examples below
-use the first way.
+The command can be started in three ways, which
+[Command Line](command-line.md#three-ways-to-call-it) lists; the examples
+below use the first one, `node tools/listModeling`, typed in the folder of
+this repository.
 
 ## The simplest call
 
 ```text
-node tools/listFromImage C:\Projects\sample\sketches\bracket.png
+node tools/listModeling C:\Projects\sample\sketches\bracket.png
 ```
 
 While it works, the tool says what it is doing:
@@ -210,7 +209,7 @@ it, so the list can be sent to a file or to another program as it is.
 ## Writing to a file
 
 ```text
-node tools/listFromImage -i C:\Projects\sample\sketches\bracket.png -l C:\Projects\sample\lists\bracket.md
+node tools/listModeling -i C:\Projects\sample\sketches\bracket.png -l C:\Projects\sample\lists\bracket.md
 ```
 
 - `-l` (or `--list-file`, `-o`, `--output`) names the file.
@@ -232,7 +231,7 @@ The **Load List** button of the List Modeling panel does the same. See
 A picture rarely says how big something is. Say it in words with `-p`:
 
 ```text
-node tools/listFromImage C:\Projects\sample\sketches\bracket.png -p "A steel bracket, 3 mm thick, with two 6 mm holes. 80 mm long and 30 mm wide."
+node tools/listModeling C:\Projects\sample\sketches\bracket.png -p "A steel bracket, 3 mm thick, with two 6 mm holes. 80 mm long and 30 mm wide."
 ```
 
 - Where your description and the picture disagree, the description wins.
@@ -250,12 +249,24 @@ Name every view. They are read as views of **one** part and give **one**
 list.
 
 ```text
-node tools/listFromImage -i C:\Projects\sample\sketches\bracket-top.png -i C:\Projects\sample\sketches\bracket-side.png -l C:\Projects\sample\lists\bracket.md
+node tools/listModeling -i C:\Projects\sample\sketches\bracket-top.png -i C:\Projects\sample\sketches\bracket-side.png -l C:\Projects\sample\lists\bracket.md
 ```
 
 A path written without `-i` is an image too. Different kinds can be mixed: a
 screenshot together with the model it was taken from gives the AI the look
 and the exact numbers.
+
+When the views are in one folder, you do not have to name them one by one. A
+pattern takes every file whose name fits it, and a folder takes every file in
+it:
+
+```text
+node tools/listModeling -i "C:\Projects\sample\sketches\*.png" -l C:\Projects\sample\lists\bracket.md
+node tools/listModeling -i C:\Projects\sample\sketches -l C:\Projects\sample\lists\bracket.md
+```
+
+[What can be given as an image](#what-can-be-given-as-an-image) has the rules
+for both.
 
 ## The config folder and its `prompt.md`
 
@@ -278,8 +289,25 @@ folder. Put a file named `prompt.md` in it:
 Then one short command does the whole run:
 
 ```text
-node tools/listFromImage --config C:\Projects\sample\bracket
+node tools/listModeling --config C:\Projects\sample\bracket
 ```
+
+You do not have to make the folder by hand. This command makes it, with an
+empty folder `img` for the pictures and a `prompt.md` that already holds your
+saved AI tool, model and effort:
+
+```text
+node tools/listModeling --new C:\Projects\sample\bracket
+```
+
+1. Put the pictures in the new folder `img`.
+2. Open `prompt.md` and change the line `- image:` to `- image: img/`. That
+   takes every file in `img`.
+3. Write what the pictures show after `- prompt:`.
+4. Run the folder with `--config`, as above.
+
+[A new config folder](command-line.md#a-new-config-folder) has everything
+`--new` can fill in for you.
 
 How the file is read:
 
@@ -287,6 +315,8 @@ How the file is read:
   `ai-tool`, `model`, `effort`, `image`, `output` and `prompt`. Each one can
   be left out.
 - `image` takes one path on its line, or one path on each bullet under it.
+  A path can also be a pattern such as `img/*.png`, or a folder such as
+  `img/`, which stands for every file in it.
 - `prompt` can go on over the indented lines under it.
 - `output` names the list file. Left out, or written as `stdout`, the list
   is printed.
@@ -345,6 +375,53 @@ The limits:
 Past a limit the run stops and says which one. Nothing is ever cut short
 without telling you.
 
+### One file, a pattern, or a folder
+
+An image can be named in three ways. All three work after `-i`, as a path
+without a flag, and on the `image` line of a `prompt.md`.
+
+| You write | It stands for |
+| --- | --- |
+| A file: `img/top.png` | That file. |
+| A pattern: `img/*`, `img/*.png`, `img/plate-?.jpg` | Every file of the folder whose name fits. |
+| A folder: `img/`, `img`, or the full path of a folder | Every file in the folder. It is the same as `img/*`, and a note says so each time. |
+
+The rules:
+
+- `*` stands for any run of characters, also for none. `?` stands for exactly
+  one character. Capital and small letters are the same, so `*.png` also
+  takes `TOP.PNG`.
+- The wildcards work in the file name only. A pattern such as `*/top.png`,
+  with a wildcard in a folder name, is turned down, and so is `**`.
+- **Every file a pattern or a folder gives must be of a supported kind.**
+  Each one is checked like a file you named yourself. One file of another
+  kind stops the run, with a message that names the file and shows how to
+  narrow the pattern, for example to `img/*.png`. No file is skipped quietly
+  to make a call work.
+- A pattern or a folder gives files only. A folder inside it is not opened.
+- Names that start with a dot, and the files `Thumbs.db` and `desktop.ini`,
+  are left out. They are files a system keeps in a folder for itself.
+- The files come in the order of their names, without regard to capital and
+  small letters, so the same call gives the same order every time.
+- A pattern that fits no file stops the run, and so does a folder with no
+  file in it.
+- A file that is reached twice, by its own path and by a pattern or by two
+  patterns, is used once, and a note says so.
+- A path that does not start at a drive starts where every such path starts:
+  the folder you are in on the command line, the config folder in a
+  `prompt.md`.
+- The limit of 20 files counts what the patterns and folders give. The
+  message says how many each one gave.
+- `--dry-run` lists the files a run would use, so you can try a pattern
+  without sending anything.
+
+About the terminal you type in: PowerShell and the Windows command prompt
+hand a pattern to the command as you typed it, and the command finds the
+files. Bash and zsh replace a pattern that is not in quotes with the file
+names before the command starts. The files are the same either way, in the
+terminal's own order. In quotes, as in `-i "img/*.png"`, the command does the
+matching there as well.
+
 ## What each AI tool has been tried with
 
 | AI tool | Tried on a real install | What was tried |
@@ -383,18 +460,9 @@ tell whether the part looks like your sketch.
 
 ## Exit codes
 
-An exit code is the number a command hands back when it ends. A script can
-read it.
-
-| Code | Meaning |
-| --- | --- |
-| `0` | A list was produced. |
-| `1` | The run failed: the AI tool failed, took too long, or answered with something that is not a list. |
-| `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. |
-| `3` | The list was written, but the check still finds errors in it. |
-
-One AI call may take 900 seconds (15 minutes). After that it is stopped and
-the run fails. `--timeout <seconds>` changes the limit.
+The number the command hands back when it ends, for each way a call can end,
+is in the table of [Exit codes](command-line.md#exit-codes) on the Command
+Line page.
 
 ## When the list is wrong
 
@@ -423,7 +491,7 @@ first:
 Two more things help when a run fails outright:
 
 - When the AI answers with something that is not a list, its answer is saved
-  as `list-from-image-last-answer.txt` in your temporary folder, and the
+  as `list-modeling-last-answer.txt` in your temporary folder, and the
   path is shown.
 - `--dry-run` prints everything that would be sent and the command that
   would run, and calls nothing. It keeps its temporary folder so you can look
@@ -432,7 +500,9 @@ Two more things help when a run fails outright:
 
 ## What it does not do
 
-- It does not build geometry. It writes a list; the plugin builds it.
+- It does not build geometry. It writes a list; the plugin builds it. The
+  same command can have Rhino build a finished list from the terminal, as a
+  second call: see [A model from a list](command-line.md#a-model-from-a-list).
 - It is not a button or a command inside Rhino. It runs in a terminal.
 - It does not talk to an AI service by itself. It needs one of the four AI
   command line tools.
@@ -446,21 +516,8 @@ Two more things help when a run fails outright:
 
 ## Options
 
-| Option | What it does |
-| --- | --- |
-| `-i`, `--image <path>` | A picture, drawing or model file. May be repeated. |
-| `-l`, `--list-file <path>` | Write the list to this file. `-o` and `--output` mean the same. `stdout` means print it. |
-| `-p`, `--prompt <text>` | What the picture shows, sizes, anything that helps. |
-| `-c`, `--config <folder>` | Read everything from the folder's `prompt.md`. |
-| `-a`, `--ai-tool <name>` | `claude`, `copilot`, `codex` or `gemini`. |
-| `-m`, `--model <name>` | The model. |
-| `-e`, `--effort <level>` | `low`, `medium`, `high`, `extra` or `max`. |
-| `--timeout <seconds>` | How long one AI call may take. The default is 900. |
-| `--no-check` | Do not check the list with the parser. |
-| `--repair-rounds <n>` | How often a list with errors goes back to the AI. The default is 1. |
-| `--dry-run` | Print what would be sent and the command that would run. Call nothing. |
-| `-h`, `--help` | The help and the saved settings. |
-| `-v`, `--version` | The version. |
+Every option of the command, with what it does, is in the table of
+[Options](command-line.md#options) on the Command Line page.
 
 ## For developers
 
@@ -470,13 +527,14 @@ only when a `.3dm` is given.
 
 ```text
 tools/
-  listFromImage/
-    bin/listFromImage.mjs   entry point; sets the exit code
+  listModeling/
+    bin/listModeling.mjs    entry point; sets the exit code
     src/
       cli.mjs               arguments, help text, version
       settings.mjs          the saved AI tool, model and effort
       configFolder.mjs      reads a config folder's prompt.md
       resolve.mjs           merges flags, prompt.md, saved settings and defaults
+      expandImages.mjs      turns a pattern or a folder into the files of the run
       inputs.mjs            file kinds, first bytes, limits, staging
       prepare/              svg, pdf, model3dm, mesh, digest, render
       prompt.mjs            builds the text sent to the AI tool
@@ -484,15 +542,25 @@ tools/
       check.mjs             the checker and the repair round
       spawn.mjs             finds and starts a program, timeout, process tree
       tools/                one adapter for each AI tool, and the name rules
+      newFolder.mjs         --new: the config folder and its prefilled prompt.md
+      runList.mjs           --run: the checker, the name of the model, the outcome
+      rhino.mjs             --run: finds Rhino, starts it, waits for its report
+      ask.mjs               --run: the questions at the terminal
       run.mjs               the whole flow; every side effect is passed in
+    rhino/run_list.py       --run: the script that runs inside Rhino
     prompts/guide.md        what the AI is told about writing a list
-    test/                   node --test files, a fake AI tool, the live runner
+    test/                   node --test files, a fake AI tool, a fake Rhino, the live runner
   listCheck/                console program that compiles Core/Syntax
 ```
 
-One run: arguments, settings, config folder, resolve, classify the inputs,
-stage them, build the prompt, start the AI tool with the prompt on standard
-input, take the list out of the answer, check, repair, write.
+`--new` and `--run` are described for developers on the
+[Command Line](command-line.md#for-developers) page. What follows is the run
+that makes a list.
+
+One run: arguments, settings, config folder, resolve, turn patterns and
+folders into files, classify the inputs, stage them, build the prompt, start
+the AI tool with the prompt on standard input, take the list out of the
+answer, check, repair, write.
 
 The prompt is `prompts/guide.md`, then `docs/syntax.md` whole, then
 `examples/bracket.md`, `examples/plate-with-feet.md` and
@@ -524,21 +592,26 @@ Environment variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `_LIST_FROM_IMAGE_HOME` | The folder that holds `settings.json`, in place of `%APPDATA%\list-from-image` (or `~/.config/list-from-image`). The tests set it, so no test touches a person's settings. |
-| `_LIST_FROM_IMAGE_TOOL_ARGS` | Extra arguments for the AI tool, split on spaces. The tool itself never passes an option that lets the AI tool write files or run commands; what is added here is the caller's own choice. |
-| `_LIST_FROM_IMAGE_BIN_CLAUDE`, `_COPILOT`, `_CODEX`, `_GEMINI` | The program to start in place of the one on PATH. A value that ends in `.mjs`, `.cjs` or `.js` is started with Node. |
+| `_LIST_MODELING_HOME` | The folder that holds `settings.json`, in place of `%APPDATA%\list-modeling` (or `~/.config/list-modeling`). The tests set it, so no test touches a person's settings. |
+| `_LIST_MODELING_TOOL_ARGS` | Extra arguments for the AI tool, split on spaces. The tool itself never passes an option that lets the AI tool write files or run commands; what is added here is the caller's own choice. |
+| `_LIST_MODELING_BIN_CLAUDE`, `_COPILOT`, `_CODEX`, `_GEMINI` | The program to start in place of the one on PATH. A value that ends in `.mjs`, `.cjs` or `.js` is started with Node. |
 
 The checker on its own:
 
 ```text
 dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll [--json] <file | ->
+dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll --file-name <text>
 ```
 
 It prints one line for each diagnostic and one summary line, and exits with
-0 without errors, 1 with errors and 2 when the list cannot be read.
+0 without errors, 1 with errors and 2 when the list cannot be read. With
+`--json` the report also holds `fileName`, the model the list names with
+`FileName`, or `null`. `--file-name` reads no list: it prints
+`{"fileName":"bracket.3dm"}` for a name, or `{"problem":"..."}` with exit
+code 1 for one that cannot be a file name.
 
 Tests: `powershell -File tests\run-tests.ps1 -Suite tool` builds the checker
-and runs `node --test` in `tools/listFromImage`. It starts no AI tool. The
+and runs `node --test` in `tools/listModeling`. It starts no AI tool. The
 `image` suite makes lists with a real AI tool and builds them in Rhino; it
 runs only when it is named. Both are described in
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md).

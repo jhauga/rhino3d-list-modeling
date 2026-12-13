@@ -7,10 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
-## [Unreleased]
+## [0.0.0-alpha.3.0.0] - 2026-12-12
 
 ### Added
 
+- `listModeling --run <list-file>`: builds a list in Rhino from a terminal
+  and saves the model beside the list. The list is read with the checker
+  first, and a list with errors is not built. Rhino stays open with the
+  model; `--close` closes it. It runs on Windows.
+- `FileName` in the `# Document` block names the model a list builds.
+  `FileName: bracket` and `FileName: bracket.3dm` both name `bracket.3dm`.
+  Without it, `--run` asks in the terminal: name the model after the list
+  file, cancel, or type a name. A model that exists is replaced only after a
+  question, and with nobody at the terminal the call stops instead.
+- The plugin offers Save As after a list with `FileName` is run by a person
+  in a model with another name. Yes opens the Save As window with the name
+  filled in; No leaves the model as it is. A script is never asked.
+- `listModeling --new <folder-name> [options]`: makes a config folder with
+  an empty `img` folder and a `prompt.md` prefilled from the saved settings
+  and from `-i`, `-a`, `-m`, `-e`, `-p` and `-l`. A value that cannot be used
+  gives a warning and the folder is made all the same; a folder that exists
+  is never written into.
+- `-i, --image` and the `image` line of a `prompt.md` take a pattern with
+  `*` and `?`, such as `img/*.png`, and a folder, which stands for every
+  file in it as `img/*` does. Every file a pattern or a folder gives must
+  be of a supported kind. A folder given as an image used to be a wrong
+  call.
+- The scripting object has `LastFileName` and `SaveModelAs(path)`.
+- `ListCheck --json` reports the list's `fileName`, and
+  `ListCheck --file-name <text>` checks a name.
+- A test suite `run`, part of the everyday run, which builds a list through
+  `--run` in a real Rhino.
+- The documentation site has a top bar fixed to the top of every page, a
+  page for the command line, `docs/command-line.md`, and a quickstart and a
+  cheatsheet for Usage, Syntax, Command Line and List From Image.
 - A documentation site at <https://jhauga.github.io/rhino3d-list-modeling/>,
   built from `docs/` and deployed to GitHub Pages by the workflow
   `.github/workflows/pages.yml` on every push to `main`. Its home page,
@@ -22,6 +52,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking.** The command line tool `listFromImage` is now
+  `listModeling`. Its folder is `tools/listModeling`, its package
+  `list-modeling`, its variables start with `_LIST_MODELING_` in place of
+  `_LIST_FROM_IMAGE_`, and its settings are kept in a folder named
+  `list-modeling` in place of `list-from-image`. Settings saved under the
+  old name are still read, and the next save writes the new file. A variable
+  with the old name is no longer read, and the command says so when one is
+  set. After `npm link` under the old name:
+  `npm uninstall -g list-from-image`, then `npm link` in
+  `tools/listModeling`.
+- Exit code 3 now also means that `--run` was given a list with errors, exit
+  code 1 also means that a run was cancelled, and exit code 0 also means that
+  a folder was made or a model was saved.
+- A value an option cannot take, such as a `--timeout` that is no number, is
+  reported by the job that uses it. Given together with `--help`, the help
+  is printed.
+- The options and the exit codes of the command are on the page
+  `docs/command-line.md`; `docs/list-from-image.md` links to them.
+- The site's pages no longer repeat the site's title above their own; the
+  top bar carries it.
 - `README.md` is a short front door: a link to the documentation site,
   "Getting Started" in four steps, a table of the site's pages, one example
   list, the roadmap and the license. The sections that left it are on the

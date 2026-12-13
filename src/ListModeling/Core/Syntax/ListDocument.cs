@@ -169,7 +169,8 @@ namespace ListModeling.Core.Syntax
 
   /// <summary>
   /// What a "# Document" block says about the whole list: the unit of numbers written
-  /// without one, the absolute tolerance the run works at, and the layers to make first.
+  /// without one, the absolute tolerance the run works at, the name of the model the list
+  /// builds, and the layers to make first.
   /// </summary>
   public sealed class DocumentSettings
   {
@@ -181,6 +182,12 @@ namespace ListModeling.Core.Syntax
 
     /// <summary>The absolute tolerance the run works at in place of the document's; null for the document's.</summary>
     public Measure? Tolerance { get; set; }
+
+    /// <summary>
+    /// The Rhino model the list builds, as ModelFileName reads the "FileName" line: it ends
+    /// in ".3dm" and keeps a folder written in front of it. Null when the list names none.
+    /// </summary>
+    public string FileName { get; set; }
 
     /// <summary>The layer tree, top level first, in the order written.</summary>
     public List<DocumentLayer> Layers { get; } = new List<DocumentLayer>();

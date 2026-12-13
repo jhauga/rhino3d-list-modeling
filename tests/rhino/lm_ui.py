@@ -356,6 +356,43 @@ def panel_runs_a_file(context):
     h.equal(len(added), 2, "the example should add the board and the box")
 
 
+# The sample list with a document block that names the model it builds.
+NAMED_LIST = "# Document\n\n- FileName: panel-named\n\n" + SAMPLE_LIST
+
+NOT_OFFERED = ("List Modeling: the list names the model 'panel-named.3dm'. "
+               "Save As is offered when a person runs the list.")
+
+
+@SUITE.case("a list that names its model runs through the panel without a question while popups are suppressed")
+def panel_runs_a_named_list(context):
+    # Both buttons would ask a person whether to run Save As. With popups suppressed they
+    # must not: a question would wait forever, so that this case ends is the proof.
+    driver = _driver(context)
+    path = context.artifact_path("panel-named-list.md")
+    h.write_text(path, NAMED_LIST)
+
+    start = len(str(Rhino.RhinoApp.CommandHistoryWindowText))
+    before = context.object_ids()
+    report = driver.panel.RunListFile(path)
+    said = str(Rhino.RhinoApp.CommandHistoryWindowText)[start:]
+
+    h.not_none(report, "RunListFile returned no report")
+    h.ok(report.Succeeded, "the list with FileName reported errors through the panel")
+    h.equal(str(report.FileName), "panel-named.3dm", "the report carries the list's name")
+    h.equal(len(context.added_since(before)), 1, "the list builds its one solid")
+    h.contains(said, NOT_OFFERED, "Load List's route says that Save As is offered to a person")
+
+    driver.fill("embedded-list", NAMED_LIST)
+    start = len(str(Rhino.RhinoApp.CommandHistoryWindowText))
+    before = context.object_ids()
+    driver.click("submit-list")
+    said = str(Rhino.RhinoApp.CommandHistoryWindowText)[start:]
+
+    h.equal(len(context.added_since(before)), 1, "Submit List builds the list's one solid")
+    h.contains(said, NOT_OFFERED, "Submit List's route says the same line")
+    h.ok(str(context.doc.Name) != "panel-named.3dm", "nothing was saved")
+
+
 # ---- Menu actions -----------------------------------------------------------
 
 

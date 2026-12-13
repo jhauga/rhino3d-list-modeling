@@ -39,6 +39,7 @@ def plugin_loaded(context):
 def scripting_surface(context):
     for member in ("RunFile", "RunText", "GenerateFromSelection",
                    "GetEmbeddedList", "SetEmbeddedList", "LastSummary",
+                   "LastFileName", "SaveModelAs",
                    "SuppressPopups", "Version"):
         h.ok(hasattr(context.lm, member), "plugin object is missing %s" % member)
 
@@ -129,6 +130,90 @@ def scripted_command_imports(context):
     h.equal(len(added), 2, "the scripted route should build the same two objects")
 
 
+# A list that names the model it builds. The name is one no test saves under, so the open
+# model is always another file.
+NAMED_LIST = (
+    "# Document\n"
+    "\n"
+    "- FileName: smoke-named\n"
+    "\n"
+    "# Element: Boolean\n"
+    "\n"
+    "## Named Probe\n"
+    "\n"
+    "- LayerName: Test_Smoke_Named\n"
+    "- orientation: top\n"
+    "- height: 2\n"
+    "- width: 3\n"
+    "- depth: 1\n"
+    "- position: -300, 0\n"
+    "- actions: extrude\n")
+
+NOT_OFFERED = ("List Modeling: the list names the model 'smoke-named.3dm'. "
+               "Save As is offered when a person runs the list.")
+
+
+def _history():
+    return str(Rhino.RhinoApp.CommandHistoryWindowText)
+
+
+@SUITE.case("a list that names its model builds as before, and a script is told and not asked")
+def named_list_asks_a_script_nothing(context):
+    # A question here would wait forever with nobody to answer it, and the suite with it:
+    # that this case ends is the proof that none was asked.
+    start = len(_history())
+    before = context.object_ids()
+    ran = context.lm.RunText(NAMED_LIST)
+    named = context.added_since(before)
+
+    h.ok(ran, "the list with FileName reported errors: %s" % context.lm.LastSummary)
+    h.equal(str(context.lm.LastFileName), "smoke-named.3dm", "LastFileName is the list's name with .3dm")
+    h.ok("Warnings:" not in context.lm.LastSummary, "FileName in the block is no warning")
+    h.contains(_history()[start:], NOT_OFFERED, "one line says that Save As is offered to a person")
+    h.equal(_history()[start:].count("Save As is offered"), 1, "the line is written once")
+    h.ok(str(context.doc.Name) != "smoke-named.3dm", "the run itself saves nothing")
+
+    # The same list without the line builds the same object, and names nothing.
+    start = len(_history())
+    before = context.object_ids()
+    ran = context.lm.RunText(NAMED_LIST.replace("- FileName: smoke-named\n", ""))
+    plain = context.added_since(before)
+
+    h.ok(ran, "the list without FileName reported errors: %s" % context.lm.LastSummary)
+    h.equal(str(context.lm.LastFileName), "", "LastFileName is empty when the list names no model")
+    h.ok("Save As" not in _history()[start:], "a list without FileName says nothing about saving")
+    h.equal(len(named), 1, "the list builds one solid")
+    h.equal(named, plain, "FileName changes nothing that is built")
+
+
+@SUITE.case("the scripted command route does not offer Save As either")
+def scripted_command_offers_nothing(context):
+    path = context.artifact_path("smoke-named-list.md")
+    h.write_text(path, NAMED_LIST)
+
+    start = len(_history())
+    before = context.object_ids()
+    ran = Rhino.RhinoApp.RunScript('-_ListModeling _Import "%s"' % path, False)
+
+    h.ok(ran, "the scripted Import of a list with FileName failed")
+    h.equal(len(context.added_since(before)), 1, "the scripted route builds the list's one solid")
+    h.contains(_history()[start:], NOT_OFFERED, "the scripted route says the same line")
+
+
+@SUITE.case("a FileName that cannot be used warns, and the list still builds")
+def unusable_name_warns(context):
+    start = len(_history())
+    before = context.object_ids()
+    ran = context.lm.RunText(NAMED_LIST.replace("smoke-named", "CON"))
+
+    h.ok(ran, "a name that cannot be used is a warning, not an error: %s" % context.lm.LastSummary)
+    h.equal(str(context.lm.LastFileName), "", "a name that cannot be used names no model")
+    h.contains(context.lm.LastSummary, "Cannot use FileName 'CON': 'CON' is a device name of Windows",
+               "the warning names the value and the reason")
+    h.ok("Save As" not in _history()[start:], "nothing is said about saving")
+    h.equal(len(context.added_since(before)), 1, "the list builds its solid all the same")
+
+
 @SUITE.case("a missing file is reported rather than thrown")
 def missing_file_is_reported(context):
     before = context.object_ids()
@@ -184,3 +269,51 @@ def embedded_list_round_trips(context):
 # created while a script is still running, so both doc.Undo() and the _Undo
 # command are no-ops from inside this harness and a test would pass whatever the
 # plugin did. It stays on the manual checklist in tests/README.md instead.
+
+
+def _remove(path):
+    if os.path.exists(path):
+        os.remove(path)
+
+
+def _same_path(first, second):
+    return os.path.normcase(os.path.normpath(str(first))) == os.path.normcase(os.path.normpath(str(second)))
+
+
+# This case stays the last one of the suite: from here on the document has the name it is
+# saved under, and a document cannot be given its earlier name back without saving over
+# the file it was opened from.
+@SUITE.case("SaveModelAs saves the model under a new name, and the document takes that name")
+def save_model_as(context):
+    target = context.artifact_path("smoke-save-model-as.3dm")
+    # What an earlier run left: the model, and the lock file of a Rhino that was stopped.
+    _remove(target)
+    _remove(target + ".rhl")
+
+    opened_from = str(context.doc.Path)
+    h.ok(not _same_path(opened_from, target), "the document starts as another file")
+
+    # Without the extension: ".3dm" is added.
+    start = len(_history())
+    saved = context.lm.SaveModelAs(context.artifact_path("smoke-save-model-as"))
+
+    h.ok(saved, "SaveModelAs reported that the model was not saved")
+    h.ok(os.path.isfile(target), "the model file is there")
+    h.ok(os.path.getsize(target) > 0, "the model file is not empty")
+    h.ok(_same_path(context.doc.Path, target), "the document has the new path, got %s" % context.doc.Path)
+    h.equal(str(context.doc.Name), "smoke-save-model-as.3dm", "the document has the new name")
+    h.ok(not context.doc.Modified, "a saved document has no unsaved changes")
+    h.contains(_history()[start:], "List Modeling: the model was saved as ", "the command line says what was saved")
+    if opened_from:
+        h.ok(os.path.isfile(opened_from), "the file the document was opened from is still there")
+
+    # A file that is there is replaced without a question. A question would hang the suite.
+    h.ok(context.lm.SaveModelAs(target), "saving over the file again should work")
+    h.ok(os.path.getsize(target) > 0, "the model file is still a model")
+    h.ok(_same_path(context.doc.Path, target), "the document still has the path")
+
+    # No name is not a save.
+    h.ok(not context.lm.SaveModelAs(""), "an empty path saves nothing")
+    h.ok(_same_path(context.doc.Path, target), "and leaves the document where it was")
+
+    context.artifact("smoke-save-model-as.3dm", "The test document as SaveModelAs saved it")

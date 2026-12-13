@@ -1,0 +1,19 @@
+# The links of the site's top bar, in the order they are shown. A new page of the site
+# is one more entry here. A quickstart or a cheatsheet is not listed: it marks the link
+# of its full page.
+- title: Install
+  url: /install.html
+- title: Usage
+  url: /usage.html
+- title: Syntax
+  url: /syntax.html
+- title: Command Line
+  url: /command-line.html
+- title: List From Image
+  url: /list-from-image.html
+- title: Development
+  url: /development.html
+- title: Roadmap
+  url: /roadmap.html
+- title: Compatibility
+  url: /compatibility.html

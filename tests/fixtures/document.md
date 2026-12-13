@@ -2,12 +2,15 @@
      at a tolerance finer than the inch template's, and the layer tree is made
      before anything is built. 1300 inches is 33020 mm, 1310 inches 33274 mm.
      The pocket is 0.004 inches deep: thinner than the template's tolerance of
-     0.01, but four times the 0.001 inches (0.0254 mm) this list works at. -->
+     0.01, but four times the 0.001 inches (0.0254 mm) this list works at.
+     FileName names the model the list builds; it changes nothing that is
+     built, and a run by a script saves nothing. -->
 
 # Document
 
 - units: mm
 - tolerance: 0.0254
+- FileName: document-fixture
 - layers:
   - Test_Document: #808080
     - Plates: #0000bf

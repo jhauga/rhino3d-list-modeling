@@ -17,6 +17,12 @@ namespace ListModeling.Core.Runtime
     public string Source { get; }
 
     /// <summary>
+    /// The Rhino model the list names in its document block ("FileName"), ending in ".3dm";
+    /// null when it names none. The run itself saves nothing: see SaveAsOffer.
+    /// </summary>
+    public string FileName { get; set; }
+
+    /// <summary>
     /// Every object the run added to the document that is still there when it ends. An
     /// object the run made and then removed (a construction curve, a cutter used by a step,
     /// a curve that became a solid) is taken out again, so this is what a person sees.

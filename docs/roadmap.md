@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.2.1.0
+## Current state: 0.0.0-alpha.3.0.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -63,6 +63,17 @@ drafts: they parse, and a part with a few features usually builds as drawn,
 while a finished model still needs a person's eye. The guide it sends to the
 AI is where what was learned about robust lists is kept. See
 [list-from-image.md](list-from-image.md).
+
+The seventh alpha makes that tool the command line of the whole plugin. It is
+now the command `listModeling`, and List From Image is one of its three jobs.
+With `--run` it starts Rhino, has the plugin build a list in a new model and
+saves the model, so a list becomes a `.3dm` from a terminal or a script. With
+`--new` it makes a config folder with a prefilled `prompt.md`. A list names
+its model with `FileName` in the `# Document` block, and the plugin offers
+Save As under that name when a person runs the list in a model with another
+name. An image can be given as a pattern or as a folder. The documentation
+site has a top bar, a page for the command, and a quickstart and a cheatsheet
+for each feature page. See [command-line.md](command-line.md).
 
 ## Expanding the syntax
 
@@ -154,9 +165,10 @@ panel stays open. The contract is written down in
 4. Done: the module in `tests/progress.3dm` is rebuilt from
    `tests/progress.md` in a new document, graded object by object by the
    progress suite. What is left there is sculpted by hand.
-5. List From Image: try it on real sketches and drawings by eye, try the
-   `codex` and `gemini` adapters on live installs, then start it from inside
-   Rhino with a panel button or a command.
+5. The `listModeling` command: try List From Image on real sketches and
+   drawings by eye, try the `codex` and `gemini` adapters on live installs,
+   try `--run` and the Save As offer by hand, then start the command from
+   inside Rhino with a panel button or a command.
 6. Surface elements, starting with `Loft` via `offset`.
 7. Tooling: `blendEdge` on the `filletEdge` pattern (`chamferEdge` is done).
 8. Sibling integration with `rhino3d-markdown-notes`.

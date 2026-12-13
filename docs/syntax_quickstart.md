@@ -1,0 +1,86 @@
+<!-- explain-like-i-am-5 -->
+# Syntax - Quickstart
+
+Write a first list and see it become a part, without the reasons. The
+[full reference](syntax.md) has every line a list can hold, and the
+[cheatsheet](syntax_cheatsheet.md) is the reminder for later.
+
+## Options
+
+A list is a text file. A line that starts with `#` is a header, and a line
+that starts with `-` gives one value. These are the lines a first part needs:
+
+| Line | What it says |
+| --- | --- |
+| `# Element: BooleanDifference` | Starts a group of parts that are built together. In this kind, some parts cut holes into the others. |
+| `## Plate` | Starts a part. The name becomes the object's name in Rhino. |
+| `- width: 80` | How wide the part is. |
+| `- height: 40` | How tall its outline is, seen from above. |
+| `- depth: 5` | How thick it is: how far the outline is pushed out into a solid. |
+| `- position: 20, 0` | Where the middle of the outline is. Left out, it is `0, 0`. |
+| `- radius: 5` | Makes the outline a circle of that radius. |
+| `- actions: subtract` | Makes the part cut a hole. Left out, the part stays as a solid. |
+| `- LayerName: Plate` | The layer the part goes on. It is made when it is not there. |
+
+Two more lines say something about the whole list. They go in a block of
+their own at the top:
+
+| Line | What it says |
+| --- | --- |
+| `# Document` | Starts the block. |
+| `- units: mm` | Every number without a unit is in millimeters. |
+
+## Write your first list
+
+This is the whole list. It makes a plate and cuts one round hole through it:
+
+```markdown
+# Document
+
+- units: mm
+
+# Element: BooleanDifference
+
+## Plate
+
+- LayerName: Plate
+- width: 80
+- height: 40
+- depth: 5
+
+## Hole
+
+- radius: 5
+- depth: through
+- position: 20, 0
+- actions: subtract
+```
+
+1. Make a new text file and name it `plate.md`.
+2. Copy the list above into it.
+3. Save the file.
+4. In Rhino, type `ListModelingPanel`.
+5. Press Enter. The **List Modeling** panel opens.
+6. Select **Load List**.
+7. Pick `plate.md`.
+
+A popup says `Objects added: 1`. You should see a plate, 80 by 40 and 5
+thick, on the layer `Plate`, with a round hole through it to the right of its
+middle. The hole is not an object of its own: it cut the plate and is gone.
+
+## Change it
+
+1. Press `Ctrl+Z` once in Rhino. The plate is gone.
+2. In `plate.md`, change `radius: 5` to `radius: 8`.
+3. Save the file.
+4. Select **Load List** and pick `plate.md` again.
+
+You should see the same plate with a larger hole.
+
+## If something goes wrong
+
+The popup lists warnings and errors, each with the line of the list it
+belongs to. A part with an error is left out, and the rest of the list is
+still built. A warning means a value could not be read and a default was used
+in its place, so the part is built all the same. [Diagnostics](syntax.md#diagnostics)
+lists what counts as which.

@@ -1,0 +1,9 @@
+<nav class="top-bar" aria-label="Site">
+  <a class="top-bar-brand" href="{{ '/' | relative_url }}"{% if page.url == '/' %} aria-current="page"{% endif %}>{{ site.title }}</a>
+  {% assign section = page.url | split: '_' | first | replace: '.html', '' | append: '.html' %}
+  <div class="top-bar-links">
+    {% for item in site.data.navigation %}
+    <a href="{{ item.url | relative_url }}"{% if section == item.url %} aria-current="page"{% endif %}>{{ item.title }}</a>
+    {% endfor %}
+  </div>
+</nav>

@@ -4,12 +4,16 @@ A list is a Markdown file (`.md` or `.txt`) made of headers and bullet
 properties. Headers give the structure, bullets give the values, and the
 plugin turns each part into geometry.
 
+If you want the steps without the reasons, read the
+[quickstart](syntax_quickstart.md). If you know the feature and want one fact,
+read the [cheatsheet](syntax_cheatsheet.md).
+
 ## Structure
 
 Headers give the structure and bullets give the values:
 
 ```text
-# Document                 settings for the whole list: units, tolerance, layers
+# Document                 settings for the whole list: units, tolerance, file name, layers
 # Element: <Type>          one operation applied across the parts below it
 - key: value               a default for every part in the element
 ## <Name>                  a header: a part, or a container for deeper headers
@@ -26,8 +30,9 @@ Headers give the structure and bullets give the values:
 - A level 1 header starts an **element**. The word after `Element:` is the
   element type (see [Element types](#element-types)). `# BooleanDifference`
   without the `Element:` prefix also works.
-- `# Document` is not an element: its lines hold the units, the tolerance and
-  the layers of the whole list (see [Document block](#document-block)).
+- `# Document` is not an element: its lines hold the units, the tolerance, the
+  file name of the model and the layers of the whole list (see
+  [Document block](#document-block)).
 - Every other header names a **part**, and the name becomes the object name in
   Rhino. A header belongs under the nearest header above it with fewer `#`, at
   any depth, and a level may be skipped.
@@ -74,6 +79,7 @@ first:
 
 - units: mm
 - tolerance: 0.01
+- FileName: bracket
 - layers:
   - Shop: #808080
     - Plate: #0000bf
@@ -85,6 +91,7 @@ first:
 | --- | --- |
 | `units` | The unit of every number written without one: `in`, `inch`, `inches`, `mm`, `millimeters`, `cm`, `m`, `ft` or `feet`. Without it, plain numbers are in the units of the open document. The document's unit system is never changed. |
 | `tolerance` | The absolute tolerance the run works at, for booleans, joins, caps, fillets, pipes and loops, in place of the document's. It is a length: it takes a unit, and a plain number is in the list's units. The document's own setting is not changed; the command line says which tolerance the run used when it differs. |
+| `FileName` | The name of the Rhino model the list builds. `bracket` and `bracket.3dm` both name `bracket.3dm`. The line builds nothing and changes nothing that is built: it says under which name the model is to be saved (see [The model's file name](#the-models-file-name)). |
 | `layers` | A tree of nested bullets, one layer each, made before anything is built, parents first, in the order written. |
 
 - A layer line is a name, optionally followed by a colon and a color in any form
@@ -107,6 +114,35 @@ first:
 - A tolerance of zero or less, or one that cannot be read, warns and the
   document's tolerance is used. An unknown unit warns and leaves plain numbers
   in the document's units.
+
+### The model's file name
+
+`FileName` names the Rhino model the list builds. It does not build or change
+anything by itself; it is read by what saves the model.
+
+- The key is read like every key of the block: `FileName`, `filename`,
+  `file-name`, `file name` and `file_name` are one key.
+- A value that ends in `.3dm`, in any letter case, is kept as written. Any
+  other value gets `.3dm` added, so `bracket` and `bracket.3dm` both name
+  `bracket.3dm`. Only `.3dm` is recognized: `bracket.v2` names
+  `bracket.v2.3dm`.
+- One pair of quotes around the value is dropped: `"steel bracket"` names
+  `steel bracket.3dm`.
+- The value may have a folder in front, relative or full, with either slash,
+  as in `models/bracket`. The folder is kept as written.
+- A later line wins, and an empty value drops what an earlier line said.
+- A value that cannot be a file name warns, and the list runs as if the line
+  were not written. That is a value with nothing in front of `.3dm`, one with
+  a character a file name cannot hold (`<`, `>`, `"`, `|`, `?`, `*`, or `:`
+  anywhere but after a drive letter), and a name Windows keeps for a device,
+  such as `CON` or `NUL`.
+- The line belongs to the block. Under a header it warns and is not used.
+
+Two things read the name. In Rhino, a run that a person starts offers Save As
+under it when the open model is another file (see
+[Usage](usage.md#saving-under-the-lists-file-name)). From a terminal,
+`listModeling --run` saves the model under it (see
+[Command Line](command-line.md#the-name-of-the-model)).
 
 ## Shared values
 

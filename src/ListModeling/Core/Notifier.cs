@@ -18,10 +18,10 @@ namespace ListModeling.Core
     public static bool SuppressPopups { get; set; }
 
     /// <summary>
-    /// True when a modal dialog would have nobody to close it: no popup was asked for,
+    /// False when a modal dialog would have nobody to close it: no popup was asked for,
     /// popups are suppressed, or Rhino is driving itself with no interactive user.
     /// </summary>
-    static bool CanShowPopup(bool showPopup)
+    public static bool CanShowPopup(bool showPopup)
       => showPopup && !SuppressPopups && !RhinoApp.IsRunningAutomated && !RhinoApp.IsRunningHeadless;
 
     public static void Complete(RunReport report, bool showPopup)
