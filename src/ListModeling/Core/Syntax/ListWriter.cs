@@ -98,6 +98,12 @@ namespace ListModeling.Core.Syntax
         return;
       }
 
+      if (part.IsImport)
+      {
+        WriteImport(sb, part);
+        return;
+      }
+
       if (!string.IsNullOrEmpty(part.LayerName))
         Line(sb, 0, "LayerName: " + LayerText(part.LayerName));
 
@@ -173,6 +179,9 @@ namespace ListModeling.Core.Syntax
           Line(sb, 0, "position: " + part.PositionA + ", " + part.PositionB);
         if (part.Offset.Value != 0)
           Line(sb, 0, "offset: " + part.Offset);
+        // Only an import reads a rotation; on any other part the line is kept as written.
+        if (part.Rotation.HasValue && part.Rotation.Value != 0)
+          Line(sb, 0, "rotation: " + RotationText(part.Rotation.Value));
         if (!string.IsNullOrEmpty(part.CurveName))
           Line(sb, 0, "curve: " + part.CurveName);
       }
@@ -182,6 +191,34 @@ namespace ListModeling.Core.Syntax
       Line(sb, 0, "actions: " + ActionsText(part));
       WriteExtra(sb, part);
     }
+
+    /// <summary>
+    /// An import: its file, the layer of its instance, and where it is placed. It builds
+    /// no shape, so no shape, size or action is written. The orientation is written when
+    /// it is not top, and the rotation when it is not zero.
+    /// </summary>
+    static void WriteImport(StringBuilder sb, Part part)
+    {
+      Line(sb, 0, "Import: " + ImportFiles.Quoted(part.ImportPath));
+      if (!string.IsNullOrEmpty(part.LayerName))
+        Line(sb, 0, "LayerName: " + LayerText(part.LayerName));
+      if (!string.IsNullOrEmpty(part.LayerColor))
+        Line(sb, 0, "LayerColor: " + part.LayerColor);
+      if (part.Orientation != Orientation.Top)
+        Line(sb, 0, "orientation: " + part.Orientation.ToString().ToLowerInvariant());
+      if (part.Positions.Count > 0)
+        WritePositions(sb, part.Positions);
+      else
+        Line(sb, 0, "position: " + part.PositionA + ", " + part.PositionB);
+      if (part.Offset.Value != 0)
+        Line(sb, 0, "offset: " + part.Offset);
+      if (part.Rotation.HasValue && part.Rotation.Value != 0)
+        Line(sb, 0, "rotation: " + RotationText(part.Rotation.Value));
+      WriteExtra(sb, part);
+    }
+
+    static string RotationText(double degrees)
+      => degrees.ToString("0.######", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// A sequence: its layer, color and orientation when set, then its steps in order. A

@@ -1801,3 +1801,709 @@ def bracket_example(context):
     h.bbox_equal(label["bbox"], [-16, 0.75, 0.45, -14, 1.25, 0.5], "the label strip as written", 1e-6)
     h.equal(label["faces"], 6, "the label strip is uncut")
     h.equal(_layer_path(context, _id_named(context, ids, "Label Strip")), "Shop::Labels", "label layer")
+
+
+# ---- Import: a file placed as a block ---------------------------------------
+#
+# A model a case links is written by the case, with Rhino's own file writer, under
+# tests/artifacts/imports. Such a file holds no detail of the machine, and git ignores
+# the folder. The lists are written there too and run from their file, so a relative
+# path starts at that folder. The meshes and the STEP file are tracked fixtures.
+
+MM = 1.0 / 25.4
+
+
+def _imports_dir(context):
+    import os
+    folder = os.path.join(context.artifacts_dir, "imports")
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    return folder
+
+
+def _import_file(context, name):
+    import os
+    return os.path.join(_imports_dir(context), name)
+
+
+def _slashes(path):
+    return path.replace("\\", "/")
+
+
+def _write_model(path, boxes, units=None):
+    """
+    Writes a Rhino model with one box for each entry of boxes:
+    (x0, x1, y0, y1, z0, z1, layer name, layer is shown).
+    """
+    file3dm = Rhino.FileIO.File3dm()
+    file3dm.Settings.ModelUnitSystem = units if units is not None else Rhino.UnitSystem.Millimeters
+    layers = {}
+    for box in boxes:
+        name = box[6]
+        if name not in layers:
+            file3dm.AllLayers.AddLayer(name, System.Drawing.Color.Black)
+            layers[name] = file3dm.AllLayers.Count - 1
+            if not box[7]:
+                file3dm.AllLayers.FindIndex(layers[name]).IsVisible = False
+        attributes = Rhino.DocObjects.ObjectAttributes()
+        attributes.LayerIndex = layers[name]
+        attributes.Name = "box on %s" % name
+        brep = Rhino.Geometry.Box(Rhino.Geometry.Plane.WorldXY, Rhino.Geometry.Interval(box[0], box[1]),
+                                  Rhino.Geometry.Interval(box[2], box[3]), Rhino.Geometry.Interval(box[4], box[5])).ToBrep()
+        file3dm.Objects.AddBrep(brep, attributes)
+    h.ok(file3dm.Write(path, 8), "the test model could not be written: %s" % path)
+    return path
+
+
+def _copy_file(source, target):
+    import shutil
+    shutil.copyfile(source, target)
+    return target
+
+
+def _runner_call(context, name, arguments):
+    """Calls a static method of the plugin's ListRunner, which gives the whole report."""
+    runner = context.lm.GetType().Assembly.GetType("ListModeling.Core.Runtime.ListRunner")
+    h.not_none(runner, "the plugin has no ListRunner")
+    for method in runner.GetMethods():
+        if method.Name == name and method.IsStatic and len(method.GetParameters()) == len(arguments):
+            return method.Invoke(None, System.Array[System.Object](arguments))
+    raise h.Failure("ListRunner has no static %s that takes %d arguments" % (name, len(arguments)))
+
+
+def _report_of(context, report, before):
+    return {
+        "errors": [str(line) for line in report.Errors],
+        "warnings": [str(line) for line in report.Warnings],
+        "messages": [str(line) for line in report.Messages],
+        "added": context.added_since(before),
+        "ids": context.added_ids_since(before),
+        "modified": int(report.ObjectsModified),
+    }
+
+
+def _run_import_list(context, name, text):
+    """Writes a list into the imports folder and runs it from that file."""
+    path = _import_file(context, name)
+    h.write_text(path, text)
+    before = context.object_ids()
+    report = _runner_call(context, "RunFile", [context.doc, path])
+    return _report_of(context, report, before)
+
+
+def _blocks(context):
+    """The block definitions of the model that are not deleted, by name."""
+    found = {}
+    for definition in context.doc.InstanceDefinitions.GetList(True):
+        found[str(definition.Name)] = definition
+    return found
+
+
+def _instance_xform(context, object_id):
+    return context.doc.Objects.FindId(object_id).Geometry.Xform
+
+
+def _apply(xform, x, y, z, w=1.0):
+    """A point (w = 1) or a direction (w = 0) through a transform."""
+    return (xform.M00 * x + xform.M01 * y + xform.M02 * z + xform.M03 * w,
+            xform.M10 * x + xform.M11 * y + xform.M12 * z + xform.M13 * w,
+            xform.M20 * x + xform.M21 * y + xform.M22 * z + xform.M23 * w)
+
+
+def _tuple_close(actual, expected, message, tolerance=1e-6):
+    """Compares two plain sequences of numbers, value by value."""
+    h.equal(len(actual), len(expected), message + ": how many values")
+    for index in range(len(expected)):
+        if abs(float(actual[index]) - float(expected[index])) > tolerance:
+            raise h.Failure("%s: expected %s, got %s (tolerance %s)" % (message, list(expected), list(actual), tolerance))
+
+
+def _box_around(cx, cy, cz, sx, sy, sz):
+    return [cx - sx / 2.0, cy - sy / 2.0, cz - sz / 2.0, cx + sx / 2.0, cy + sy / 2.0, cz + sz / 2.0]
+
+
+@SUITE.case("Import links a Rhino model as a block and places its center, converting its units")
+def import_links_a_model(context):
+    h.equal(str(context.doc.ModelUnitSystem), "Inches", "the import cases assume an inch document")
+    # A box of 10 by 20 by 30 mm, away from the origin of its file: center 10, 15, 20.
+    _write_model(_import_file(context, "box-mm.3dm"), [(5, 15, 5, 25, 5, 35, "Parts", True)])
+
+    result = _run_import_list(context, "linked.md", (
+        "# Document\n\n- units: mm\n\n# Element: Boolean\n\n## Linked Box\n\n"
+        "- Import: box-mm.3dm\n- LayerName: Test_Imports::Linked\n- position: 2540, 0\n- z-position: 254\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(result["warnings"], [], "and without a warning")
+
+    h.equal(len(result["added"]), 1, "one instance is added, and nothing loose")
+    item = result["added"][0]
+    h.equal(item["type"], "InstanceReference", "what is added is a block instance")
+    h.equal(item["name"], "Linked Box", "the instance is named after its header")
+    h.equal(_layer_path(context, result["ids"][0]), "Test_Imports::Linked", "the instance is on the part's layer")
+    # 2540 mm is 100 in, 254 mm is 10 in; the box measures 10, 20 and 30 mm.
+    h.bbox_equal(item["bbox"], _box_around(100, 0, 10, 10 * MM, 20 * MM, 30 * MM), "the linked box", 1e-4)
+
+    definition = h.not_none(_blocks(context).get("box-mm.3dm"), "a block named after the file")
+    h.equal(str(definition.UpdateType), "Linked", "a Rhino model is linked")
+    h.ok(str(definition.Description).startswith("List Modeling import: "), "the description marks the block: %s" % definition.Description)
+    h.ok(str(definition.Description).lower().endswith("box-mm.3dm"), "and names the file: %s" % definition.Description)
+    h.contains(result["messages"], "Imported box-mm.3dm: 0.3937 x 0.7874 x 1.1811, center at 100, 0, 10.", "the report says what was placed")
+
+
+@SUITE.case("an import is centered on what its file shows: an object on a hidden layer does not move it")
+def import_center_ignores_hidden_layers(context):
+    _write_model(_import_file(context, "box-hidden-layer.3dm"), [
+        (5, 15, 5, 25, 5, 35, "Parts", True),
+        (1000, 1010, 0, 10, 0, 10, "Spare", False),
+    ])
+    result = _run_import_list(context, "hidden-layer.md", (
+        "# Document\n\n- units: mm\n\n# Element: Boolean\n\n## Shown Box\n\n"
+        "- Import: box-hidden-layer.3dm\n- position: 2540, 2540\n- z-position: 254\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["ids"]), 1, "one instance")
+
+    # The center of the box on the shown layer, in the model's units, lands on the place.
+    xform = _instance_xform(context, result["ids"][0])
+    _tuple_close(_apply(xform, 10 * MM, 15 * MM, 20 * MM), (100, 100, 10), "the shown box is centered on the place", 1e-6)
+    h.contains(result["messages"], "Imported box-hidden-layer.3dm: 0.3937 x 0.7874 x 1.1811, center at 100, 100, 10.",
+               "the size in the report is that of the shown box")
+
+
+@SUITE.case("Import reads a mesh file in the list's units, as an embedded block centered on its place")
+def import_reads_meshes(context):
+    import os
+    images = os.path.join(context.tests_dir, "listModeling", "images")
+    _copy_file(os.path.join(images, "plate.stl"), _import_file(context, "mm-plate.stl"))
+    _copy_file(os.path.join(images, "plate.obj"), _import_file(context, "mm-plate.obj"))
+
+    result = _run_import_list(context, "meshes-mm.md", (
+        "# Document\n\n- units: mm\n\n# Element: Boolean\n\n"
+        "## Stl Plate\n\n- Import: mm-plate.stl\n- LayerName: Test_Imports::Meshes\n- position: 5080, 0\n- z-position: 2.5\n\n"
+        "## Obj Plate\n\n- Import: mm-plate.obj\n- LayerName: Test_Imports::Meshes\n- position: 5080, 254\n- z-position: 2.5\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["added"]), 2, "two instances")
+
+    # Each plate is 120 by 80 by 5 mm; 5080 mm is 200 in.
+    stl = h.by_name(result["added"], "Stl Plate")
+    obj = h.by_name(result["added"], "Obj Plate")
+    h.equal(stl["type"], "InstanceReference", "the STL is placed as a block instance")
+    h.bbox_equal(stl["bbox"], _box_around(200, 0, 2.5 * MM, 120 * MM, 80 * MM, 5 * MM), "the STL plate", 1e-4)
+    h.bbox_equal(obj["bbox"], _box_around(200, 10, 2.5 * MM, 120 * MM, 80 * MM, 5 * MM), "the OBJ plate", 1e-4)
+
+    blocks = _blocks(context)
+    for name in ("mm-plate.stl", "mm-plate.obj"):
+        definition = h.not_none(blocks.get(name), "a block named %s" % name)
+        h.equal(str(definition.UpdateType), "Static", "%s is an embedded block" % name)
+        h.ok(str(definition.Description).endswith(" (mm)"), "the description says the unit the mesh was read in: %s" % definition.Description)
+        members = definition.GetObjects()
+        h.equal(len(members), 1, "%s holds one mesh" % name)
+        h.equal(str(members[0].ObjectType), "Mesh", "%s holds a mesh" % name)
+        h.ok(members[0].Geometry.IsClosed, "the mesh of %s is one closed skin" % name)
+
+
+@SUITE.case("a mesh file in a list without units is read in the model's units, as a block of its own")
+def import_mesh_without_units(context):
+    import os
+    images = os.path.join(context.tests_dir, "listModeling", "images")
+    _copy_file(os.path.join(images, "plate.stl"), _import_file(context, "unit-plate.stl"))
+
+    in_mm = _run_import_list(context, "unit-mm.md", (
+        "# Document\n\n- units: mm\n\n# Element: Boolean\n\n## Plate In Millimeters\n\n- Import: unit-plate.stl\n- position: 7620, 0\n"))
+    h.equal(in_mm["errors"], [], "the list in millimeters should run")
+    in_model = _run_import_list(context, "unit-model.md", (
+        "# Element: Boolean\n\n## Plate In Model Units\n\n- Import: unit-plate.stl\n- position: 600, 0\n"))
+    h.equal(in_model["errors"], [], "the list without units should run")
+
+    h.bbox_equal(in_mm["added"][0]["bbox"], _box_around(300, 0, 0, 120 * MM, 80 * MM, 5 * MM), "read in millimeters", 1e-4)
+    h.bbox_equal(in_model["added"][0]["bbox"], _box_around(600, 0, 0, 120, 80, 5), "read in inches", 1e-4)
+
+    # One file, two units: two blocks. The second takes the next free name, and says so.
+    blocks = _blocks(context)
+    h.ok(str(blocks["unit-plate.stl"].Description).endswith(" (mm)"), "the first block is the one in millimeters")
+    second = h.not_none(blocks.get("unit-plate.stl (2)"), "a second block for the other unit")
+    h.ok(str(second.Description).endswith(" (in)"), "the second block is the one in inches: %s" % second.Description)
+    h.contains(in_model["messages"],
+               'Import: a block named "unit-plate.stl" is in the model already, so this one is named "unit-plate.stl (2)".',
+               "the report says why the name has a number")
+
+
+@SUITE.case("Import reads a STEP file at its true size, as an embedded block")
+def import_reads_step(context):
+    step = _slashes(context.fixture("imports/box.step"))
+    result = _run_import_list(context, "step.md", (
+        "# Document\n\n- units: mm\n\n# Element: Boolean\n\n## Step Box\n\n"
+        "- Import: \"%s\"\n- LayerName: Test_Imports::Step\n- position: 10160, 0\n- z-position: 5\n" % step))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["added"]), 1, "one instance is added, and the objects the reader added are gone again")
+
+    # The file holds a box of 30 by 20 by 10 mm; 10160 mm is 400 in.
+    h.bbox_equal(result["added"][0]["bbox"], _box_around(400, 0, 5 * MM, 30 * MM, 20 * MM, 10 * MM), "the STEP box", 1e-4)
+    definition = h.not_none(_blocks(context).get("box.step"), "a block named box.step")
+    h.equal(str(definition.UpdateType), "Static", "a STEP file is an embedded block")
+    h.equal([str(member.ObjectType) for member in definition.GetObjects()], ["Brep"], "the block holds the solid of the file")
+
+
+@SUITE.case("positions place one block several times, and the header owns the instances in order")
+def import_positions_and_ownership(context):
+    _write_model(_import_file(context, "peg.3dm"), [(0, 1, 0, 1, 0, 4, "Parts", True)], Rhino.UnitSystem.Inches)
+    result = _run_import_list(context, "pegs.md", (
+        "# Element: Boolean\n\n## Pegs\n\n### group:pegs\n\n- Import: peg.3dm\n- LayerName: Test_Imports::Pegs\n"
+        "- positions:\n  - 700, 0\n  - 710, 0\n  - 720, 0\n- z-position: 2\n\n"
+        "## Pick Second Peg\n\n- select: Pegs[1]\n- actions: changeLayer\n- value: Test_Imports::Picked Peg\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["added"]), 3, "one instance for each place")
+    h.equal(len(_blocks(context)["peg.3dm"].GetObjects()), 1, "all of one block")
+    h.contains(result["messages"], "Imported peg.3dm: 1 x 1 x 4, at 3 places.", "the report counts the places")
+
+    centers = sorted([_center(item)[0] for item in result["added"]])
+    _tuple_close(centers, [700, 710, 720], "the pegs stand at their places", 1e-6)
+    for item in result["added"]:
+        h.equal(item["name"], "Pegs", "every instance is named after the header")
+        h.equal(item["groups"], 1, "and joins the header's group")
+
+    # Pegs[1] is the second instance: the sequence moved that one and no other.
+    picked = _objects_on(context, "Test_Imports::Picked Peg")
+    h.equal(len(picked), 1, "the sequence picked one peg")
+    h.close(h.fingerprint(context.doc, picked[0])["bbox"][0], 709.5, "and it is the second one", 1e-6)
+
+
+def _axis_images(context, object_id):
+    xform = _instance_xform(context, object_id)
+    return [tuple(round(v, 6) + 0.0 for v in _apply(xform, *axis)) for axis in ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0))]
+
+
+@SUITE.case("orientation turns an import without mirroring it, and rotation spins it about the depth axis")
+def import_orientation_and_rotation(context):
+    # A box of 1 by 2 by 3 in, so every axis can be told from the others.
+    _write_model(_import_file(context, "brick.3dm"), [(0, 1, 0, 2, 0, 3, "Parts", True)], Rhino.UnitSystem.Inches)
+
+    # Where the file's own X, Y and Z end up, and the size of the box that gives.
+    expected = [
+        ("top", 0, [(1, 0, 0), (0, 1, 0), (0, 0, 1)], (1, 2, 3)),
+        ("bottom", 0, [(1, 0, 0), (0, -1, 0), (0, 0, -1)], (1, 2, 3)),
+        ("front", 0, [(1, 0, 0), (0, 0, -1), (0, 1, 0)], (1, 3, 2)),
+        ("back", 0, [(1, 0, 0), (0, 0, 1), (0, -1, 0)], (1, 3, 2)),
+        ("right", 0, [(0, 1, 0), (0, 0, 1), (1, 0, 0)], (3, 1, 2)),
+        ("left", 0, [(0, 1, 0), (0, 0, -1), (-1, 0, 0)], (3, 1, 2)),
+        ("side", 0, [(0, 1, 0), (0, 0, -1), (-1, 0, 0)], (3, 1, 2)),
+        # Counter to the clock as seen from the tip of the depth axis.
+        ("top", 90, [(0, 1, 0), (-1, 0, 0), (0, 0, 1)], (2, 1, 3)),
+        ("top", -90, [(0, -1, 0), (1, 0, 0), (0, 0, 1)], (2, 1, 3)),
+        ("top", 180, [(-1, 0, 0), (0, -1, 0), (0, 0, 1)], (1, 2, 3)),
+        ("front", 90, [(0, 0, -1), (-1, 0, 0), (0, 1, 0)], (2, 3, 1)),
+        ("right", 90, [(0, 0, 1), (0, -1, 0), (1, 0, 0)], (3, 2, 1)),
+    ]
+    lines = ["# Element: Boolean", ""]
+    for index, (orientation, rotation, _, _) in enumerate(expected):
+        lines += ["## Brick %d" % index, "", "- Import: brick.3dm", "- orientation: %s" % orientation,
+                  "- position: %d, 40" % (800 + 10 * index), "- offset: 5"]
+        if rotation != 0:
+            lines.append("- rotation: %d" % rotation)
+        lines.append("")
+    result = _run_import_list(context, "bricks.md", "\n".join(lines))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["added"]), len(expected), "one instance for each brick")
+
+    for index, (orientation, rotation, images, size) in enumerate(expected):
+        what = "%s, rotation %d" % (orientation, rotation)
+        object_id = _id_named(context, result["ids"], "Brick %d" % index)
+        h.equal(_axis_images(context, object_id), [tuple(float(v) for v in image) for image in images], "where the axes of the file go for %s" % what)
+        item = h.by_name(result["added"], "Brick %d" % index)
+        h.equal(_size(item), tuple(float(v) for v in size), "the size of the box for %s" % what)
+
+        # The place is where a profile with the same lines would be centered.
+        a, b, offset = 800 + 10 * index, 40, 5
+        place = {"top": (a, b, offset), "bottom": (a, b, -offset), "front": (a, offset, b), "back": (a, -offset, b),
+                 "right": (offset, a, b), "left": (-offset, a, b), "side": (-offset, a, b)}[orientation]
+        _tuple_close(_center(item), place, "the center of the box for %s" % what, 1e-6)
+
+
+@SUITE.case("a file imported by two headers is one block, and running the list again makes no second one")
+def import_reuses_blocks(context):
+    import os
+    images = os.path.join(context.tests_dir, "listModeling", "images")
+    _copy_file(os.path.join(images, "plate.stl"), _import_file(context, "twice-plate.stl"))
+    _write_model(_import_file(context, "twice-box.3dm"), [(0, 1, 0, 1, 0, 1, "Parts", True)], Rhino.UnitSystem.Inches)
+    text = (
+        "# Element: Boolean\n\n"
+        "## First Plate\n\n- Import: twice-plate.stl\n- position: 1000, 0\n\n"
+        "## Second Plate\n\n- Import: ./twice-plate.stl\n- position: 1000, 200\n\n"
+        "## First Box\n\n- Import: twice-box.3dm\n- position: 1000, 400\n\n"
+        "## Second Box\n\n- Import: TWICE-BOX.3dm\n- position: 1000, 410\n")
+
+    count_before = len(_blocks(context))
+    first = _run_import_list(context, "twice.md", text)
+    h.equal(first["errors"], [], "the first run should have no error")
+    h.equal(len(first["added"]), 4, "four instances")
+    h.equal(len(_blocks(context)), count_before + 2, "two files, two blocks")
+
+    second = _run_import_list(context, "twice.md", text)
+    h.equal(second["errors"], [], "the second run should have no error")
+    h.equal(len(second["added"]), 4, "four more instances")
+    blocks = _blocks(context)
+    h.equal(len(blocks), count_before + 2, "the second run makes no new block")
+    h.ok("twice-plate.stl (2)" not in blocks and "twice-box.3dm (2)" not in blocks, "and no block under another name")
+    h.equal(len(blocks["twice-plate.stl"].GetObjects()), 1, "the mesh block holds what was just read, once")
+    for line in first["messages"] + second["messages"]:
+        h.ok("is in the model already" not in line, "no name was taken: %s" % line)
+
+
+@SUITE.case("a block of the same name that Import did not make is left alone")
+def import_leaves_other_blocks_alone(context):
+    import os
+    images = os.path.join(context.tests_dir, "listModeling", "images")
+    _copy_file(os.path.join(images, "plate.obj"), _import_file(context, "hand-plate.obj"))
+
+    # A block somebody made by hand, under the name the import would take.
+    geometry = System.Collections.Generic.List[Rhino.Geometry.GeometryBase]()
+    geometry.Add(Rhino.Geometry.Sphere(Rhino.Geometry.Point3d(0, 0, 0), 1).ToBrep())
+    attributes = System.Collections.Generic.List[Rhino.DocObjects.ObjectAttributes]()
+    attributes.Add(Rhino.DocObjects.ObjectAttributes())
+    index = context.doc.InstanceDefinitions.Add("hand-plate.obj", "made by hand", Rhino.Geometry.Point3d.Origin, geometry, attributes)
+    h.ok(index >= 0, "the hand made block could not be added")
+
+    result = _run_import_list(context, "hand.md", "# Element: Boolean\n\n## Plate\n\n- Import: hand-plate.obj\n- position: 1200, 0\n")
+    h.equal(result["errors"], [], "the list should run without an error")
+    blocks = _blocks(context)
+    by_hand = blocks["hand-plate.obj"]
+    h.equal(str(by_hand.Description), "made by hand", "the hand made block keeps its description")
+    h.equal([str(member.ObjectType) for member in by_hand.GetObjects()], ["Brep"], "and what it held")
+    made = h.not_none(blocks.get("hand-plate.obj (2)"), "the import takes the next free name")
+    h.equal([str(member.ObjectType) for member in made.GetObjects()], ["Mesh"], "and holds the mesh")
+    h.contains(result["messages"],
+               'Import: a block named "hand-plate.obj" is in the model already, so this one is named "hand-plate.obj (2)".',
+               "the report says so")
+    h.bbox_equal(result["added"][0]["bbox"], _box_around(1200, 0, 0, 120, 80, 5), "the instance shows the mesh", 1e-4)
+
+
+@SUITE.case("a file that cannot be imported is an error line of the report, never a window")
+def import_errors_come_back_as_lines(context):
+    import os
+    newer = _slashes(os.path.join(context.root, "tools", "listModeling", "test", "fixtures", "shapes.3dm"))
+    h.write_text(_import_file(context, "text.3dm"), "this is not a model\n")
+    h.write_text(_import_file(context, "text.step"), "this is not a STEP file\n")
+    h.write_text(_import_file(context, "text.stl"), "this is not a mesh\n")
+    h.write_text(_import_file(context, "open.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9\n")
+    os.path.isdir(_import_file(context, "folder.3dm")) or os.makedirs(_import_file(context, "folder.3dm"))
+
+    count_before = len(_blocks(context))
+    result = _run_import_list(context, "errors.md", (
+        "# Element: Boolean\n\n"
+        "## Newer Model\n\n- Import: \"%s\"\n- position: 1400, 0\n\n"
+        "## Text As Model\n\n- Import: text.3dm\n\n"
+        "## Missing\n\n- Import: parts/not-here.stl\n\n"
+        "## Folder\n\n- Import: folder.3dm\n\n"
+        "## Text As Step\n\n- Import: text.step\n\n"
+        "## Text As Mesh\n\n- Import: text.stl\n\n"
+        "## Broken Mesh\n\n- Import: open.obj\n\n"
+        "## Good Solid\n\n- height: 1\n- width: 1\n- depth: 1\n- position: 1400, 50\n" % newer))
+
+    folder = _imports_dir(context)
+    errors = result["errors"]
+    h.equal(len(errors), 7, "one error for each file that cannot be imported: %s" % errors)
+    h.contains(errors[0], "Part 'Newer Model' (line 3): Import: \"shapes.3dm\" was saved by Rhino 9. This is Rhino 8, which cannot read it.", "a model of a newer Rhino")
+    h.contains(errors[1], "Part 'Text As Model' (line 8): Import: \"text.3dm\" is not a Rhino model that can be read.", "text under the ending of a model")
+    h.contains(errors[2], "Part 'Missing' (line 12): Import: \"%s\" was not found." % os.path.join(folder, "parts", "not-here.stl"), "a file that is not there")
+    h.contains(errors[3], "Part 'Folder' (line 16): Import: \"%s\" is a folder, not a file." % os.path.join(folder, "folder.3dm"), "a folder")
+    h.contains(errors[4], "Part 'Text As Step' (line 20): Import: \"text.step\" is not a STEP file that can be read.", "text under the ending of a STEP file")
+    h.contains(errors[5], "Part 'Text As Mesh' (line 24): Import: \"text.stl\" could not be read: it holds no \"vertex\" line.", "text under the ending of a mesh")
+    h.contains(errors[6], "Part 'Broken Mesh' (line 28): Import: \"open.obj\" could not be read: line 4 names a vertex that is not there: 9.", "a mesh with a face that names no vertex")
+
+    # The rest of the list still runs, and nothing is left half made.
+    h.equal([item["name"] for item in result["added"]], ["Good Solid"], "only the solid is added")
+    h.equal(len(_blocks(context)), count_before, "no block is left behind by a file that failed")
+
+
+@SUITE.case("an import under subtract warns and is placed as it is")
+def import_cannot_cut(context):
+    _write_model(_import_file(context, "cutter.3dm"), [(0, 1, 0, 1, 0, 1, "Parts", True)], Rhino.UnitSystem.Inches)
+    result = _run_import_list(context, "cutter.md", (
+        "# Element: BooleanDifference\n\n"
+        "## Plate\n\n- height: 4\n- width: 4\n- depth: 1\n- position: 1500, 0\n\n"
+        "## Cutter\n\n- Import: cutter.3dm\n- position: 1500, 0\n- z-position: 0.5\n- actions: subtract\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["warnings"]), 1, "one warning: %s" % result["warnings"])
+    h.contains(result["warnings"][0], "Part 'Cutter' imports a file. An import cannot cut or merge, so subtract is ignored", "the warning says why")
+
+    plate = h.by_name(result["added"], "Plate")
+    h.equal(plate["faces"], 6, "the plate is not cut")
+    cutter = h.by_name(result["added"], "Cutter")
+    h.equal(cutter["type"], "InstanceReference", "the import is placed as it is")
+    h.bbox_equal(cutter["bbox"], _box_around(1500, 0, 0.5, 1, 1, 1), "at its place", 1e-6)
+
+
+@SUITE.case("an element that holds only imports gives no warning, whatever its type")
+def import_only_elements_are_complete(context):
+    _write_model(_import_file(context, "lone.3dm"), [(0, 1, 0, 1, 0, 1, "Parts", True)], Rhino.UnitSystem.Inches)
+    for index, kind in enumerate(("Boolean", "BooleanDifference", "BooleanUnion", "Loft")):
+        result = _run_import_list(context, "lone-%s.md" % kind.lower(), (
+            "# Element: %s\n\n## Lone %s\n\n- Import: lone.3dm\n- position: %d, 0\n" % (kind, kind, 1600 + 10 * index)))
+        h.equal(result["errors"], [], "%s: no error" % kind)
+        h.equal(result["warnings"], [], "%s: no warning" % kind)
+        h.equal(len(result["added"]), 1, "%s: the import is placed" % kind)
+
+
+@SUITE.case("a relative Import path in list text starts at the folder of the saved model, and is an error without one")
+def import_relative_path_in_text(context):
+    import os
+    images = os.path.join(context.tests_dir, "listModeling", "images")
+    text = "# Element: Boolean\n\n## Text Plate\n\n- Import: text-run-plate.stl\n- position: 1700, 0\n"
+
+    # A model that was never saved, and a list that is text: there is no folder to start from.
+    unsaved = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        h.equal(str(unsaved.Path or ""), "", "a new model has no path")
+        report = _runner_call(context, "RunText", [unsaved, text, "text", None])
+        errors = [str(line) for line in report.Errors]
+        h.equal(len(errors), 1, "one error: %s" % errors)
+        h.contains(errors[0], "Import: \"text-run-plate.stl\" is a relative path, and this list has no file to start from. "
+                              "Write the full path, run the list from a file, or save the model first.", "the error says what to do")
+        h.equal(len([item for item in unsaved.Objects]), 0, "nothing is placed")
+
+        # The same text with a folder given by the caller is found there.
+        _copy_file(os.path.join(images, "plate.stl"), _import_file(context, "text-run-plate.stl"))
+        report = _runner_call(context, "RunText", [unsaved, text, "text", _imports_dir(context)])
+        h.equal([str(line) for line in report.Errors], [], "with a folder the file is found")
+        h.equal(len([item for item in unsaved.Objects]), 1, "and placed, as one instance")
+    finally:
+        unsaved.Dispose()
+
+    # In the test model: saved (the smoke suite saves it) or not, the text has no folder of its own.
+    model = str(context.doc.Path or "")
+    before = context.object_ids()
+    report = _runner_call(context, "RunText", [context.doc, text, "text", None])
+    errors = [str(line) for line in report.Errors]
+    h.equal(len(errors), 1, "one error in the test model: %s" % errors)
+    if model == "":
+        h.contains(errors[0], "is a relative path, and this list has no file to start from", "a model without a path")
+    else:
+        h.contains(errors[0], "Import: \"%s\" was not found." % os.path.join(os.path.dirname(model), "text-run-plate.stl"),
+                   "a saved model: the path starts at its folder")
+    h.equal(len(context.added_since(before)), 0, "nothing is placed")
+
+
+# ---- Import: another list, run and placed as a block ---------------------------
+
+
+def _mm_box(values):
+    """A box given in millimeters, in the inches of the test model."""
+    return [value * MM for value in values]
+
+
+@SUITE.case("the imports fixture places a mesh, a STEP file and another list, each as a block")
+def import_fixture(context):
+    before = context.object_ids()
+    report = _runner_call(context, "RunFile", [context.doc, context.fixture("imports.md")])
+    result = _report_of(context, report, before)
+    h.equal(result["errors"], [], "imports.md should run without an error")
+    h.equal(len(result["warnings"]), 1, "one warning, for the role on the back wall: %s" % result["warnings"])
+    h.contains(result["warnings"][0], "Part 'Back Wall' imports a file. An import cannot cut or merge, so union is ignored", "the warning")
+
+    added = result["added"]
+    h.equal(sorted([item["name"] for item in added]), ["Back Wall", "Boxes", "Boxes", "Feet", "Pad", "Plate"],
+            "five instances and the pad, and nothing loose from the list that was imported")
+    for item in added:
+        h.equal(item["type"], "Brep" if item["name"] == "Pad" else "InstanceReference", "what %s is" % item["name"])
+
+    # The list is in millimeters; the model is in inches.
+    h.bbox_equal(h.by_name(added, "Plate")["bbox"], _mm_box([-60, -40, 0, 60, 40, 5]), "the plate, centered on the origin", 1e-4)
+    # feet.md builds four feet whose box runs from -54, -34, 0 to 54, 34, 6; its center goes to z = -3.
+    h.bbox_equal(h.by_name(added, "Feet")["bbox"], _mm_box([-54, -34, -6, 54, 34, 0]), "the feet, under the plate", 1e-4)
+    # The plate again, stood on its edge: 120 along X, 80 along Z, 5 along Y.
+    h.bbox_equal(h.by_name(added, "Back Wall")["bbox"], _mm_box([-60, 35, 5, 60, 40, 85]), "the back wall", 1e-4)
+    h.bbox_equal(h.by_name(added, "Pad")["bbox"], _mm_box([-10, -35, 5, 10, -25, 6]), "the pad, which a rotation does not turn", 1e-4)
+    # A box of 30 by 20 by 10, turned a quarter: 20 along X and 30 along Y.
+    boxes = sorted([item["bbox"] for item in added if item["name"] == "Boxes"])
+    h.bbox_equal(boxes[0], _mm_box([-50, -15, 5, -30, 15, 15]), "the first box", 1e-4)
+    h.bbox_equal(boxes[1], _mm_box([30, -15, 5, 50, 15, 15]), "the second box", 1e-4)
+
+    # The sequence picked the second box by its header.
+    picked = _objects_on(context, "Test_Imports::Picked")
+    h.equal(len(picked), 1, "one box was moved to the picked layer")
+    h.close(h.fingerprint(context.doc, picked[0])["bbox"][0], 30 * MM, "and it is the second one", 1e-4)
+
+    blocks = _blocks(context)
+    feet = h.not_none(blocks.get("feet.md"), "a block named feet.md")
+    h.equal(str(feet.UpdateType), "Static", "a list is an embedded block")
+    h.equal(len(feet.GetObjects()), 4, "the block holds the four feet")
+    for name in ("plate.stl", "plate.obj", "box.step"):
+        h.not_none(blocks.get(name), "a block named %s" % name)
+    h.contains(result["messages"], "Imported feet.md: 4.252 x 2.6772 x 0.2362, center at 0, 0, -0.1181.", "the report says what was placed")
+
+
+@SUITE.case("an imported list runs in its own units, and a second run brings its block up to date")
+def import_list_keeps_its_units(context):
+    h.write_text(_import_file(context, "inch-block.md"), (
+        "# Document\n\n- units: in\n\n# Element: Boolean\n\n## Inch Block\n\n"
+        "- LayerName: Test_Imports::Inner\n- width: 1\n- height: 2\n- depth: 3\n- position: 50, 50\n"))
+    outer = (
+        "# Document\n\n- units: mm\n\n# Element: Boolean\n\n## Placed Block\n\n"
+        "- Import: inch-block.md\n- LayerName: Test_Imports::Lists\n- position: 50800, 0\n")
+
+    count_before = len(_blocks(context))
+    first = _run_import_list(context, "outer-mm.md", outer)
+    h.equal(first["errors"], [], "the list should run without an error")
+    h.equal(len(first["added"]), 1, "one instance, and the solid of the inner list is not left loose")
+    item = first["added"][0]
+    h.equal(item["type"], "InstanceReference", "a block instance")
+    # 50800 mm is 2000 in. The inner list is in inches, so its block is 1 by 2 by 3 in.
+    h.bbox_equal(item["bbox"], _box_around(2000, 0, 0, 1, 2, 3), "the block at its true size", 1e-6)
+    h.equal(_layer_path(context, first["ids"][0]), "Test_Imports::Lists", "the instance is on the outer part's layer")
+    h.ok(context.doc.Layers.FindByFullPath("Test_Imports::Inner", -1) >= 0, "the inner list made its layer")
+
+    second = _run_import_list(context, "outer-mm.md", outer)
+    h.equal(second["errors"], [], "the second run should have no error")
+    blocks = _blocks(context)
+    h.equal(len(blocks), count_before + 1, "one block after two runs")
+    h.equal(len(blocks["inch-block.md"].GetObjects()), 1, "which holds the solid once")
+
+
+@SUITE.case("a list that imports a list that imports a mesh gives blocks inside blocks")
+def import_nested_lists(context):
+    import os
+    images = os.path.join(context.tests_dir, "listModeling", "images")
+    _copy_file(os.path.join(images, "plate.stl"), _import_file(context, "deep-plate.stl"))
+    # A plate of 120 by 80 by 5 from the mesh, and a post of this list's own on its middle.
+    h.write_text(_import_file(context, "middle.md"), (
+        "# Element: Boolean\n\n## Deep Plate\n\n- Import: deep-plate.stl\n- position: 0, 0\n- z-position: 2.5\n\n"
+        "## Post\n\n- shape: circle\n- radius: 10\n- depth: 45\n- position: 0, 0\n- z-position: 5\n"))
+    result = _run_import_list(context, "nested.md", (
+        "# Element: Boolean\n\n## Nested\n\n- Import: middle.md\n- position: 2200, 0\n- z-position: 25\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(len(result["added"]), 1, "one instance for the whole of the inner list")
+
+    # The mesh has no unit and neither list names one, so the numbers are inches here:
+    # the plate from z = 0 to 5 and the post from 5 to 50; the center of the box is z = 25.
+    h.bbox_equal(result["added"][0]["bbox"], [2140, -40, 0, 2260, 40, 50], "the plate and the post, as one block", 1e-4)
+    blocks = _blocks(context)
+    middle = h.not_none(blocks.get("middle.md"), "a block named middle.md")
+    kinds = [str(member.ObjectType) for member in middle.GetObjects()]
+    h.equal(len(kinds), 2, "the block holds two things: %s" % kinds)
+    h.equal(kinds.count("InstanceReference"), 1, "one of them is an instance of the mesh block: %s" % kinds)
+    h.not_none(blocks.get("deep-plate.stl"), "the mesh has a block of its own")
+    h.contains(result["messages"], "Imported middle.md: 120 x 80 x 50, center at 2200, 0, 25.", "the box takes in what the inner block holds")
+
+
+
+@SUITE.case("a list that would import itself is one error with the chain, and nothing is left half built")
+def import_circles(context):
+    count_before = len(_blocks(context))
+
+    # A list that names itself. The rest of it still builds.
+    result = _run_import_list(context, "self.md", (
+        "# Element: Boolean\n\n## Again\n\n- Import: self.md\n- position: 2300, 0\n\n"
+        "## Beside\n\n- width: 1\n- height: 1\n- depth: 1\n- position: 2300, 20\n"))
+    h.equal(len(result["errors"]), 1, "one error: %s" % result["errors"])
+    h.contains(result["errors"][0], "Part 'Again' (line 3): Import: \"self.md\" would import itself: self.md, self.md.", "the chain of a list that names itself")
+    h.equal([item["name"] for item in result["added"]], ["Beside"], "the solid beside it is built")
+
+    # Two lists that import each other.
+    h.write_text(_import_file(context, "pair-b.md"), "# Element: Boolean\n\n## Back To A\n\n- Import: pair-a.md\n")
+    result = _run_import_list(context, "pair-a.md", "# Element: Boolean\n\n## On To B\n\n- Import: pair-b.md\n- position: 2300, 40\n")
+    h.equal(len(result["errors"]), 1, "one error: %s" % result["errors"])
+    h.contains(result["errors"][0], "pair-b.md: Part 'Back To A' (line 3): Import: \"pair-a.md\" would import itself: pair-a.md, pair-b.md, pair-a.md.",
+               "the chain of two lists, with the name of the list the error is in")
+    h.equal(result["added"], [], "nothing is placed")
+    h.equal(len(_blocks(context)), count_before, "and no block is left behind")
+
+
+@SUITE.case("more than eight lists inside each other is an error that names the ninth")
+def import_depth(context):
+    for level in range(2, 9):
+        h.write_text(_import_file(context, "deep-%d.md" % level),
+                     "# Element: Boolean\n\n## Level %d\n\n- Import: deep-%d.md\n" % (level, level + 1))
+    h.write_text(_import_file(context, "deep-9.md"), "# Element: Boolean\n\n## Bottom\n\n- width: 1\n- height: 1\n- depth: 1\n")
+
+    result = _run_import_list(context, "deep-1.md", "# Element: Boolean\n\n## Level 1\n\n- Import: deep-2.md\n- position: 2400, 0\n")
+    h.equal(len(result["errors"]), 1, "one error: %s" % result["errors"])
+    h.ok(result["errors"][0].endswith("Part 'Level 8' (line 3): Import: more than 8 lists inside each other, at \"deep-9.md\"."),
+         "the error names the list that is one too deep: %s" % result["errors"][0])
+    h.equal(result["added"], [], "nothing is placed")
+
+    # Eight are allowed: the same chain, started one list further down.
+    result = _run_import_list(context, "deep-2.md", h.read_text(_import_file(context, "deep-2.md")).replace(
+        "- Import: deep-3.md\n", "- Import: deep-3.md\n- position: 2400, 20\n"))
+    h.equal(result["errors"], [], "eight lists inside each other run")
+    h.equal(len(result["added"]), 1, "and the outermost places one instance")
+    h.bbox_equal(result["added"][0]["bbox"], _box_around(2400, 20, 0, 1, 1, 1), "the cube of the innermost list", 1e-6)
+
+
+@SUITE.case("the errors and warnings of an imported list come with its name in front, and what it built is still placed")
+def import_list_with_errors(context):
+    h.write_text(_import_file(context, "half-good.md"), (
+        "# Element: Boolean\n\n## Good\n\n- width: 2\n- height: 2\n- depth: 2\n\n"
+        "## Bad\n\n- width: 2\n- height: tall\n- depth: 2\n- position: 5, 0\n\n"
+        "## Odd\n\n- orientation: sideways\n- width: 1\n- height: 1\n- depth: 1\n- position: 0, 5\n"))
+    result = _run_import_list(context, "imports-half-good.md", "# Element: Boolean\n\n## Half\n\n- Import: half-good.md\n- position: 2500, 0\n")
+
+    h.equal(sorted(result["errors"]), sorted([
+        "half-good.md: Error (line 9): Part 'Bad' is missing: height.",
+        "half-good.md: Error (line 12): Cannot read height 'tall'.",
+    ]), "the errors of the inner list, each with its name")
+    h.equal(result["warnings"], ["half-good.md: Warning (line 18): Unknown orientation 'sideways'; using top."], "its warning too")
+    for line in result["messages"]:
+        h.ok(not line.startswith("half-good.md:"), "its info lines are dropped: %s" % line)
+    # The two parts that could be built are the block: a cube of 2 and a cube of 1 beside it.
+    h.equal(len(result["added"]), 1, "what the inner list built is placed")
+    h.equal(_size(result["added"][0]), (2.0, 6.5, 2.0), "the box around the two cubes")
+
+    # A list that builds nothing at all, with no error of its own, is an error of the part that imports it.
+    h.write_text(_import_file(context, "only-layers.md"), "# Document\n\n- layers:\n  - Test_Imports\n")
+    result = _run_import_list(context, "imports-nothing.md", "# Element: Boolean\n\n## Nothing\n\n- Import: only-layers.md\n")
+    h.equal(result["errors"], ["Part 'Nothing' (line 3): Import: \"only-layers.md\" built nothing."], "a list that builds nothing")
+    h.equal(result["added"], [], "nothing is placed")
+
+
+@SUITE.case("an imported list makes no Rhino group, and what it changes in the model stays changed with a warning")
+def import_list_groups_and_edits(context):
+    h.write_text(_import_file(context, "grouped.md"), (
+        "# Element: Boolean\n\n## Pins\n\n### group:lm-inner-pins\n\n- width: 1\n- height: 1\n- depth: 1\n- position: 0, 0\n\n"
+        "### group:lm-inner-pins\n\n- width: 1\n- height: 1\n- depth: 1\n- position: 3, 0\n\n"
+        "# Element: Boolean\n\n## Move What Was There\n\n- select: Test_Imports::Marker\n- actions: changeLayer\n- value: Test_Imports::Moved\n"))
+
+    # A solid of an earlier run lies on the layer the inner list reaches for.
+    marker = _run_import_list(context, "marker.md", (
+        "# Element: Boolean\n\n## Marker\n\n- LayerName: Test_Imports::Marker\n- width: 1\n- height: 1\n- depth: 1\n- position: 2600, 30\n"))
+    h.equal(marker["errors"], [], "the marker should be built")
+
+    result = _run_import_list(context, "outer-grouped.md", (
+        "# Element: Boolean\n\n## Outer Pins\n\n### group:lm-outer-pins\n\n- Import: grouped.md\n- position: 2600, 0\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(result["warnings"], ['Import: "grouped.md" changed 1 object that was in the model before. It is not part of the block.'],
+            "one warning for what the inner list changed")
+    h.equal(result["modified"], 1, "the changed object is counted once, as changed")
+
+    h.equal(len(result["added"]), 1, "one instance")
+    h.equal(_size(result["added"][0]), (4.0, 1.0, 1.0), "the two pins as one block")
+    groups = context.group_names()
+    h.ok("lm-inner-pins" not in groups, "the group of the inner list is not a Rhino group: %s" % groups)
+    h.ok("lm-outer-pins" in groups, "the group of the outer list is one: %s" % groups)
+    h.equal(len(_objects_on(context, "Test_Imports::Moved")), 1, "the marker was moved, and stays moved")
+    h.equal(len(_objects_on(context, "Test_Imports::Marker")), 0, "and is no longer where it was")
+
+
+@SUITE.case("the assembly example imports two other examples and builds without a warning")
+def assembly_example(context):
+    before = context.object_ids()
+    report = _runner_call(context, "RunFile", [context.doc, context.example("assembly.md")])
+    result = _report_of(context, report, before)
+    h.equal(result["errors"], [], "assembly.md should run without an error")
+    h.equal(result["warnings"], [], "and without a warning")
+
+    added = result["added"]
+    h.equal(sorted([item["name"] for item in added]), ["Back Bracket", "Front Bracket", "Plate", "Spacer"], "three instances and the spacer")
+    # The plate with feet is 10 by 6 by 1; a bracket is 7 by 2 by .5. They touch and do not overlap.
+    h.bbox_equal(h.by_name(added, "Plate")["bbox"], [-5, -3, 0, 5, 3, 1], "the plate stands on z = 0", 1e-6)
+    h.bbox_equal(h.by_name(added, "Front Bracket")["bbox"], [-3.5, -3, 1, 3.5, -1, 1.5], "the front bracket lies on the plate", 1e-6)
+    h.bbox_equal(h.by_name(added, "Back Bracket")["bbox"], [-3.5, 1, 1, 3.5, 3, 1.5], "the back bracket lies on the plate", 1e-6)
+    h.bbox_equal(h.by_name(added, "Spacer")["bbox"], [-3.5, -1, 1, 3.5, 1, 1.5], "the spacer lies between them", 1e-6)
+
+    # The back bracket is turned half way round: its round end points the other way.
+    front = _axis_images(context, _id_named(context, result["ids"], "Front Bracket"))
+    back = _axis_images(context, _id_named(context, result["ids"], "Back Bracket"))
+    h.equal(front[0], (1.0, 0.0, 0.0), "the front bracket lies as in its file")
+    h.equal(back[0], (-1.0, 0.0, 0.0), "the back bracket is turned")
+
+    blocks = _blocks(context)
+    h.equal(len(blocks["bracket.md"].GetObjects()), 2, "the bracket block holds the bracket and its label strip")
+    h.equal(len(blocks["plate-with-feet.md"].GetObjects()), 5, "the plate block holds the plate and its four feet")
+    h.equal(_layer_path(context, _id_named(context, result["ids"], "Plate")), "Assembly::Plate", "the plate's layer")

@@ -3,6 +3,7 @@
 
 import path from 'node:path';
 
+import { LIST_EXTENSIONS, LIST_PART_BYTES } from './assemble.mjs';
 import { ToolError, usageError } from './errors.mjs';
 import { digestGcode, digestStep } from './prepare/digest.mjs';
 import { readMeshFile } from './prepare/mesh.mjs';
@@ -125,6 +126,16 @@ const FORMATS = [
   },
 ];
 
+// A list of List Modeling: plain text. It is taken as a part of an assembly and nowhere
+// else, so it stands beside the formats above and is not one of them.
+const LIST_FORMAT = {
+  kind: 'list',
+  label: 'list',
+  article: 'a',
+  extensions: LIST_EXTENSIONS,
+  matches: (head) => asText(head) !== null,
+};
+
 /** Every extension that can be given, in the order the help and the messages list them. */
 export const SUPPORTED_EXTENSIONS = Object.freeze(
   ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.pdf', '.3dm', '.obj', '.stl', '.step', '.stp', '.gcode'].filter((extension) =>
@@ -149,17 +160,21 @@ export const SUPPORTED_EXTENSIONS = Object.freeze(
  *   folder gave, the line that says so (see `expandImages`)
  * @param {string[]} [machine.counts] how many files each pattern or folder gave, for the
  *   message about too many files
+ * @param {string[]} [machine.roles] in an assembly run, what each file is: "part" or
+ *   "sketch". Each input then carries its `role`, a part may be a list (.md, .txt), and
+ *   the limit of files counts the parts and the sketches together. Any other run gives no
+ *   roles, and its inputs carry none
  * @returns {Array<{ number: number, path: string, name: string, extension: string, kind: string,
- *   label: string, article: string, bytes: number, pages?: number | null }>}
+ *   label: string, article: string, bytes: number, pages?: number | null, role?: string }>}
  */
-export function classifyInputs(files, { fs, origins = [], counts = [] }) {
+export function classifyInputs(files, { fs, origins = [], counts = [], roles }) {
   if (files.length > LIMITS.files) {
     const gave = counts.length > 0 ? `\n${counts.join('; ')}.` : '';
     throw usageError(`Too many files: ${files.length} were given, and one run takes ${LIMITS.files} at most.${gave}`);
   }
   return files.map((file, index) => {
     try {
-      return classifyInput(file, index + 1, fs);
+      return classifyInput(file, index + 1, fs, roles?.[index]);
     } catch (error) {
       if (error instanceof ToolError && origins[index] !== undefined) {
         throw new ToolError(error.exitCode, `${error.message}\n${origins[index]}`);
@@ -186,11 +201,13 @@ export function classifyInputs(files, { fs, origins = [], counts = [] }) {
  * @param {string} machine.aiTool the AI tool of this run, for messages
  * @param {boolean} machine.canReadPdf whether that AI tool reads a PDF as it is
  * @param {object} [machine.rhino] the loaded rhino3dm module; needed only when an input is a Rhino model
+ * @param {boolean} [machine.whole] in an assembly run: the inventory of a model or a mesh
+ *   starts with the box around the whole of it, which is what an Import line places it by
  * @returns {{ folder: string, notes: string[], cleanup: () => void,
  *   inputs: Array<object> }} each input with `files` (`{ name, what }`, the files the AI is
  *   to open), `text` (text made from the input, if any) and `converter` (if one ran)
  */
-export function stageInputs(inputs, { fs, tmpdir, findProgram, runProgram, aiTool, canReadPdf, rhino }) {
+export function stageInputs(inputs, { fs, tmpdir, findProgram, runProgram, aiTool, canReadPdf, rhino, whole = false }) {
   const folder = fs.mkdtempSync(path.join(tmpdir, 'list-modeling-'));
   const staging = {
     folder,
@@ -198,7 +215,7 @@ export function stageInputs(inputs, { fs, tmpdir, findProgram, runProgram, aiToo
     inputs: [],
     cleanup: () => fs.rmSync(folder, { recursive: true, force: true }),
   };
-  const machine = { fs, folder, findProgram, runProgram, aiTool, canReadPdf, rhino, notes: staging.notes };
+  const machine = { fs, folder, findProgram, runProgram, aiTool, canReadPdf, rhino, whole, notes: staging.notes };
 
   try {
     for (const input of inputs) staging.inputs.push({ ...input, ...STAGERS[input.kind](input, machine) });
@@ -250,7 +267,8 @@ export function formatBytes(bytes) {
   return `${trimZero((bytes / (1024 * 1024)).toFixed(1))} MB`;
 }
 
-function classifyInput(file, number, fs) {
+// `role` is "part" or "sketch" in an assembly run, and undefined in any other.
+function classifyInput(file, number, fs, role) {
   let stat;
   try {
     stat = fs.statSync(file);
@@ -262,10 +280,18 @@ function classifyInput(file, number, fs) {
   if (!stat.isFile()) throw usageError(`This is not a file: ${file}`);
 
   const extension = path.extname(file).toLowerCase();
-  const format = FORMATS.find((candidate) => candidate.extensions.includes(extension));
+  const isList = LIST_EXTENSIONS.includes(extension);
+  // A list is a part of an assembly. A sketch shows the idea, and a list is no picture.
+  if (isList && role === 'sketch') {
+    throw usageError(`sketch names a list, ${path.basename(file)}. A list is a part: name it under image.`);
+  }
+  const format = FORMATS.find((candidate) => candidate.extensions.includes(extension)) ?? (isList && role === 'part' ? LIST_FORMAT : undefined);
   if (!format) {
     const what = extension === '' ? 'has no extension' : `is a ${extension} file`;
-    throw usageError(`${file} ${what}, which is not supported.\nSupported: ${listOf(SUPPORTED_EXTENSIONS)}.`);
+    const supported = role === undefined ? SUPPORTED_EXTENSIONS : [...SUPPORTED_EXTENSIONS, ...LIST_EXTENSIONS];
+    // Outside an assembly a list file is turned down as any other file is, with where it belongs.
+    const hint = role === undefined && extension === '.md' ? '\nA list is a part of an assembly. Set assemble: true, or use --assemble.' : '';
+    throw usageError(`${file} ${what}, which is not supported.\nSupported: ${listOf(supported)}.${hint}`);
   }
   if (stat.size === 0) throw usageError(`The file is empty: ${file}`);
 
@@ -288,8 +314,12 @@ function classifyInput(file, number, fs) {
     label: format.label,
     article: format.article,
     bytes: stat.size,
+    ...(role === undefined ? {} : { role }),
   };
 
+  if (format.kind === 'list' && stat.size > LIST_PART_BYTES) {
+    throw usageError(`${file} is ${formatBytes(stat.size)}. A list that is a part may be ${formatBytes(LIST_PART_BYTES)} at most.`);
+  }
   if ((format.kind === 'picture' || format.kind === 'pdf') && stat.size > LIMITS.pictureBytes) {
     throw usageError(
       `${file} is ${formatBytes(stat.size)}. A picture or a PDF may be ${formatBytes(LIMITS.pictureBytes)} at most.`,
@@ -403,11 +433,16 @@ const STAGERS = {
     const content = withoutMark(fs.readFileSync(input.path, 'utf8'));
     return { text: input.extension === '.gcode' ? digestGcode(content, input.name) : digestStep(content, input.name), files: [] };
   },
+
+  // A list that is a part of an assembly goes as its own text.
+  list(input, { fs }) {
+    return { text: withoutMark(fs.readFileSync(input.path, 'utf8')), files: [] };
+  },
 };
 
 // Stages a model that has been read: its inventory as text, and its four views as files.
-function stageModel(model, input, { fs, folder, notes }) {
-  const text = describeModel(model, input.name);
+function stageModel(model, input, { fs, folder, notes, whole }) {
+  const text = describeModel(model, input.name, { whole });
   const meshes = model.shapes.filter((shape) => shape.mesh).map((shape) => ({ ...shape.mesh, color: shape.color }));
   const views = renderViews(meshes);
   if (views.length === 0) {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { usageError } from './errors.mjs';
-import { DEFAULTS, GETTING_STARTED } from './resolve.mjs';
+import { DEFAULTS, GETTING_STARTED, TIME_LIMIT_WORDS, readTimeLimit } from './resolve.mjs';
 
 const OPTIONS = {
   image: { type: 'string', short: 'i', multiple: true },
@@ -12,6 +12,8 @@ const OPTIONS = {
   output: { type: 'string', short: 'o' },
   prompt: { type: 'string', short: 'p' },
   config: { type: 'string', short: 'c' },
+  // Names the config folder, or stands alone: see `withBareAssemble`.
+  assemble: { type: 'string' },
   'ai-tool': { type: 'string', short: 'a' },
   model: { type: 'string', short: 'm' },
   effort: { type: 'string', short: 'e' },
@@ -36,6 +38,7 @@ export const OPTION_NAMES = Object.freeze(
 export const USAGE = Object.freeze({
   new: 'listModeling --new <folder-name> [options]',
   run: 'listModeling --run <list-file> [--close]',
+  assemble: 'listModeling --assemble <folder>',
 });
 
 /**
@@ -43,6 +46,9 @@ export const USAGE = Object.freeze({
  *
  * A value that was not given is `undefined`, so "not given" and "given but empty" stay
  * apart: `--model=` (or `-m ""`) means no model, which is how a saved model is removed.
+ *
+ * `--assemble` names the config folder or stands alone, so `assemble` is the folder as
+ * written, an empty string for a bare one, and is left out when the option is not given.
  *
  * An option the command does not know, and an option without its value, are thrown as a
  * wrong call. A value that an option cannot take is not: it is kept in `problems`, and the
@@ -54,15 +60,15 @@ export const USAGE = Object.freeze({
  *   help: boolean, version: boolean, dryRun: boolean, check: boolean,
  *   images: string[], listFile?: string, prompt?: string, config?: string,
  *   aiTool?: string, model?: string, effort?: string,
- *   timeoutSeconds?: number, repairRounds?: number,
- *   run?: string, close: boolean, newFolders: string[],
+ *   timeoutSeconds?: number (NO_TIME_LIMIT for none), repairRounds?: number,
+ *   run?: string, close: boolean, newFolders: string[], assemble?: string,
  *   problems: Array<{ option: string, message: string }>,
  * }}
  */
 export function parseCommandLine(argv) {
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+    parsed = parseArgs({ args: withBareAssemble(argv), options: OPTIONS, allowPositionals: true, strict: true });
   } catch (error) {
     if (typeof error.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS')) {
       const missing = missingValue(error);
@@ -89,7 +95,7 @@ export function parseCommandLine(argv) {
   const config = trimmed(values.config);
   if (config === '') problems.push({ option: 'config', message: 'The --config folder is empty.' });
 
-  const timeout = positiveNumber(values.timeout, '--timeout', 'a number of seconds above 0');
+  const timeout = timeLimit(values.timeout);
   if (timeout.problem) problems.push({ option: 'timeout', message: timeout.problem });
   const repairRounds = wholeNumber(values['repair-rounds'], '--repair-rounds');
   if (repairRounds.problem) problems.push({ option: 'repair-rounds', message: repairRounds.problem });
@@ -111,8 +117,22 @@ export function parseCommandLine(argv) {
     run: trimmed(values.run),
     close: values.close === true,
     newFolders: (values.new ?? []).map((written) => written.trim()),
+    // Only there when the option is: a call without it reads as it always did.
+    ...(values.assemble === undefined ? {} : { assemble: values.assemble.trim() }),
     problems,
   };
+}
+
+// parseArgs has no option that takes a value only sometimes. A bare --assemble, the last
+// word or one whose next word starts with a dash, is given an empty value before the
+// arguments are parsed. What follows a lone "--" is left as it is.
+function withBareAssemble(argv) {
+  const end = argv.indexOf('--');
+  return argv.map((word, index) => {
+    if (word !== '--assemble' || (end !== -1 && index > end)) return word;
+    const next = argv[index + 1];
+    return next === undefined || next.startsWith('-') ? '--assemble=' : word;
+  });
 }
 
 /**
@@ -138,27 +158,32 @@ export function helpText(version) {
 The command line of List Modeling. It does three jobs:
   a list from a picture   gives pictures, drawings or model files to an AI command line
                           tool you already have and gets back a List Modeling list: the
-                          Markdown the plugin turns into geometry
+                          Markdown the plugin turns into geometry. With --assemble the
+                          files are the parts of an assembly, and the list is a new part
+                          that fits them, the parts put together, or both
   a model from a list     --run has Rhino build a list and save the model
   a new config folder     --new makes a folder with a prompt.md to fill in
 
 Usage: listModeling [options] [image ...]
        ${USAGE.new}
        ${USAGE.run}
+       ${USAGE.assemble}
 
   -i, --image <path>       a picture, drawing or model file, a pattern such as img/*.png,
                            or a folder of such files; may be repeated
   -l, --list-file <path>   write the list to this file (-o, --output mean the same)
   -p, --prompt <text>      what the picture shows, sizes, anything that helps
   -c, --config <folder>    read everything from the folder's prompt.md
+      --assemble [folder]  the files of image are the parts of an assembly; names the
+                           config folder as --config does, or stands alone beside it
   -a, --ai-tool <name>     claude, copilot, codex or gemini
   -m, --model <name>       for example opus5.5 or sonnet; the tool's own default when left out
   -e, --effort <level>     low, medium, high, extra or max
   -n, --new <folder-name>  make a config folder: an empty img folder and a prefilled prompt.md
   -r, --run <list-file>    build the list in Rhino and save the model beside the list
       --close              with --run: close Rhino when the model is saved
-      --timeout <seconds>  how long one AI call may take (default ${DEFAULTS.timeoutSeconds});
-                           with --run, how long Rhino may take (default ${DEFAULTS.runTimeoutSeconds})
+      --timeout <seconds>  how long one AI call may take (default ${DEFAULTS.timeoutSeconds}), or none for
+                           no limit; with --run, how long Rhino may take (default ${DEFAULTS.runTimeoutSeconds})
       --no-check           do not check the list with the parser
       --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds})
       --dry-run            print what would be sent and the command that would run; call nothing
@@ -174,6 +199,7 @@ Examples:
   listModeling -i "img/*.png" -l bracket.md        every PNG of a folder, as views of one model
   listModeling sketch.png -p "A steel bracket, 3 mm thick, with two 6 mm holes."
   listModeling --config "folder with prompt.md"    everything comes from a config folder
+  listModeling --assemble shelf                    the files of shelf's prompt.md are parts
   listModeling -a claude -m opus5.5 -e extra       saves which AI tool, model and effort to use
   listModeling --new bracket                       makes the folder bracket, ready for --config
   listModeling --run bracket.md                    Rhino builds the list and saves bracket.3dm
@@ -181,6 +207,14 @@ Examples:
 Given without an image, -a, -m and -e are saved for later runs; an empty value, as in
 --model=, removes one (PowerShell drops the empty value of -m ""). Given with an image
 they apply to that run only.
+
+--assemble makes the files of image the parts of an assembly: each file is another
+object, and no longer another view of one. It needs a config folder, which it names
+itself or --config names; alone, it uses the current folder when that holds a
+prompt.md. The line "assemble: true" of a prompt.md says the same. At least one part
+is a 3D model: a Rhino model, a mesh, a STEP file or a list. In the prompt.md, "type"
+says what the list is (model: a new part that fits the parts; assembly: the parts put
+together; both), and "sketch" names pictures of the idea.
 
 --new makes the folder, an empty folder img in it for the pictures, and a prompt.md.
 The prompt.md is filled in from the saved settings and from -i, -a, -m, -e, -p and -l
@@ -237,15 +271,12 @@ function lowered(value) {
   return value === undefined ? undefined : value.trim().toLowerCase();
 }
 
-// A number an option takes: `{ value }`, with nothing in it when the option was not given,
-// or `{ problem }` with the sentence that says what the option takes.
-function positiveNumber(value, option, wanted) {
+// The time limit of --timeout: `{ value }`, with nothing in it when the option was not
+// given, or `{ problem }` with the sentence that says what the option takes.
+function timeLimit(value) {
   if (value === undefined) return {};
-  const number = Number(value.trim());
-  if (value.trim() === '' || !Number.isFinite(number) || number <= 0) {
-    return { problem: `${option} takes ${wanted}, not "${value}".` };
-  }
-  return { value: number };
+  const seconds = readTimeLimit(value);
+  return seconds === null ? { problem: `--timeout takes ${TIME_LIMIT_WORDS}, not "${value}".` } : { value: seconds };
 }
 
 function wholeNumber(value, option) {

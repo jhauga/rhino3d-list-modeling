@@ -396,6 +396,14 @@ namespace ListModeling.Core.Syntax
     public string Name { get; set; }
     public int Line { get; }
 
+    /// <summary>
+    /// The line of the header this part was first written under. A part that a repeated
+    /// header or a group reference builds again has the line of that repeat as its Line
+    /// and keeps this one, so two builds of one written part can be told as one. 0 for a
+    /// part the parser did not make.
+    /// </summary>
+    internal int DefinitionLine { get; set; }
+
     /// <summary>Group identifier from a "### group:id" header; null when not grouped.</summary>
     public string Group { get; set; }
 
@@ -482,6 +490,27 @@ namespace ListModeling.Core.Syntax
     /// <summary>A helix's rise per turn; null when not written, and then depth gives the whole rise.</summary>
     public Measure? Pitch { get; set; }
 
+    /// <summary>
+    /// The file an "Import" line names, as written and without the quotes around it; null
+    /// when the part imports nothing. A sequence and a select part never have one.
+    /// </summary>
+    public string ImportPath { get; set; }
+
+    /// <summary>The line of the "Import" line that gave ImportPath; 0 when the part imports nothing.</summary>
+    public int ImportLine { get; set; }
+
+    /// <summary>
+    /// True for a part that brings a file into the model as a block and places it. It
+    /// builds no shape of its own: its position lines say where the block goes.
+    /// </summary>
+    public bool IsImport => !string.IsNullOrEmpty(ImportPath);
+
+    /// <summary>
+    /// Degrees an import is turned about its depth axis, counter to the clock as seen from
+    /// the tip of that axis; null when not written.
+    /// </summary>
+    public double? Rotation { get; set; }
+
     /// <summary>Action words as written, unknown words left out.</summary>
     public List<PartAction> Actions { get; } = new List<PartAction>();
 
@@ -517,6 +546,18 @@ namespace ListModeling.Core.Syntax
 
     /// <summary>Words that build a part, written among a sequence's action words, with their lines.</summary>
     internal List<KeyValuePair<int, string>> StepPartWords { get; } = new List<KeyValuePair<int, string>>();
+
+    /// <summary>
+    /// The line of an "Import" among the own lines of a header that runs steps or selects,
+    /// which cannot do both; 0 for none.
+    /// </summary>
+    internal int ImportConflictLine { get; set; }
+
+    /// <summary>
+    /// What an import's own lines give that an import does not use (a shape, a size, an
+    /// edge block, a word that builds a part), as written and in the order written.
+    /// </summary>
+    internal List<string> ImportUnused { get; } = new List<string>();
 
     /// <summary>True once any property line has been applied to this part, including lines from the headers above it.</summary>
     public bool HasProperties { get; set; }
@@ -608,6 +649,7 @@ namespace ListModeling.Core.Syntax
     {
       var copy = new Part(Name, Line)
       {
+        DefinitionLine = DefinitionLine,
         Group = Group,
         GroupIndex = GroupIndex,
         LayerName = LayerName,
@@ -628,6 +670,10 @@ namespace ListModeling.Core.Syntax
         Outline = Outline == null ? null : new List<OutlineSegment>(Outline),
         Turns = Turns,
         Pitch = Pitch,
+        ImportPath = ImportPath,
+        ImportLine = ImportLine,
+        Rotation = Rotation,
+        ImportConflictLine = ImportConflictLine,
         HasProperties = HasProperties,
         HasError = HasError,
         IsSequence = IsSequence,
@@ -645,6 +691,7 @@ namespace ListModeling.Core.Syntax
       copy.Steps.AddRange(Steps);
       copy.Path.AddRange(Path);
       copy.StepPartWords.AddRange(StepPartWords);
+      copy.ImportUnused.AddRange(ImportUnused);
       foreach (var pair in Extra)
         copy.Extra[pair.Key] = pair.Value;
       return copy;

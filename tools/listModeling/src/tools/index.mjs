@@ -112,7 +112,7 @@ export function extraArguments(env, platform) {
  * @param {string} call.program the full path of the program
  * @param {{ args: string[], input: string, cwd: string, answerFile?: string }} call.command
  * @param {{ sent: string, written: string }} [call.model] the model name, for the message of a failure
- * @param {number} call.timeoutSeconds
+ * @param {number} call.timeoutSeconds 0 (NO_TIME_LIMIT) for no limit
  * @param {object} machine
  * @param {Record<string, string | undefined>} machine.env
  * @param {string} machine.platform
@@ -140,7 +140,7 @@ export async function askAiTool({ adapter, program, command, model, timeoutSecon
   if (result.interrupted) throw runError(`The run was stopped while ${adapter.name} was working.`);
   if (result.timedOut) {
     const time = `${timeoutSeconds} ${timeoutSeconds === 1 ? 'second' : 'seconds'}`;
-    throw fail(`it did not answer within ${time} and was stopped. --timeout sets a longer time.`);
+    throw fail(`it did not answer within ${time} and was stopped. --timeout, or timeout in the prompt.md, sets a longer time; none sets no limit.`);
   }
 
   let answerFileText;

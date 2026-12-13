@@ -1,8 +1,10 @@
 // Decides what one run uses. Value by value, the first of these wins: a flag on the command
-// line, the config folder's prompt.md, the saved settings, the default.
+// line, the config folder's prompt.md, the saved settings, the default. The time limit is
+// never saved, so it comes from the first two or the default.
 
 import path from 'node:path';
 
+import { NEEDS_A_MODEL, readAssemble, readType } from './assemble.mjs';
 import { usageError } from './errors.mjs';
 
 /** The AI tools the command knows, in the order they are looked for when none is chosen. */
@@ -20,6 +22,36 @@ export const DEFAULTS = Object.freeze({
   // How often a list with errors goes back to the AI.
   repairRounds: 1,
 });
+
+/** The time limit "none": the run waits for as long as it takes. */
+export const NO_TIME_LIMIT = 0;
+
+/** What a time limit may be, for the messages that turn one down. */
+export const TIME_LIMIT_WORDS = 'a number of seconds above 0, or none';
+
+/**
+ * Reads a time limit as written with --timeout or on the timeout line of a prompt.md: a
+ * number of seconds above 0, or the word "none" in any case for no limit.
+ *
+ * @param {string} written
+ * @returns {number | null} the seconds, NO_TIME_LIMIT for none, or null when it is neither
+ */
+export function readTimeLimit(written) {
+  const text = written.trim();
+  if (text.toLowerCase() === 'none') return NO_TIME_LIMIT;
+  const number = Number(text);
+  return text !== '' && Number.isFinite(number) && number > 0 ? number : null;
+}
+
+/**
+ * A time limit in words: "900 seconds", "1 second", or "none, no limit".
+ *
+ * @param {number} seconds
+ */
+export function timeLimitText(seconds) {
+  if (seconds === NO_TIME_LIMIT) return 'none, no limit';
+  return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+}
 
 /** One line that shows how to choose the AI tool, the model and the effort. */
 export const GETTING_STARTED =
@@ -100,10 +132,13 @@ export function resolvePath(text, base, { homedir, platform }) {
  * @param {string} sources.platform
  * @param {(name: string) => string | null} sources.findProgram finds a program on PATH
  * @returns {object} the request: aiTool, model, effort (each `{ value, source }`), images,
- *   imageSources, listFile (null for standard output), prompt, timeoutSeconds, repairRounds,
- *   check, dryRun, notes. `images` are the paths as written, made complete; `imageSources`
+ *   imageSources, listFile (null for standard output), prompt, timeoutSeconds
+ *   (NO_TIME_LIMIT for none), timeoutSource, repairRounds, check, dryRun, notes. `images` are the paths as written, made complete; `imageSources`
  *   holds each as written with the folder it starts at, which is what `expandImages` reads
- *   to turn a pattern or a folder into files
+ *   to turn a pattern or a folder into files. An assembly run (--assemble, or
+ *   `assemble: true` in the prompt.md) also has `assemble: true`, `type` (model, assembly
+ *   or both) and `sketchSources`, in the form of `imageSources`; any other run has none
+ *   of the three
  */
 export function resolveRequest({
   flags,
@@ -146,6 +181,20 @@ export function resolveRequest({
   const effort = firstOf('effort', flags, config, saved);
   if (effort.value !== undefined) effort.value = parseEffort(effort.value, places[effort.source]);
 
+  // An assembly run: --assemble on the command line, or `assemble: true` in the prompt.md.
+  // The option wins over a prompt.md that says false. Without either, the run is the one it
+  // always was, and the lines that belong to an assembly are skipped with a note each.
+  const assemble = readAssemble(config.assemble, places.config) || flags.assemble !== undefined;
+  const assembly = {};
+  if (assemble) {
+    assembly.assemble = true;
+    assembly.type = readType(config.type, places.config);
+    assembly.sketchSources = (config.sketchesWritten ?? []).map((written) => ({ written, base: configFolder ?? cwd }));
+  } else {
+    if (config.sketchesWritten?.length > 0) notes.push('sketch is used with assemble: true or --assemble only. It was skipped.');
+    if (config.type) notes.push('type is used with assemble: true or --assemble only. It was skipped.');
+  }
+
   let images;
   let imageSources;
   if (flags.images.length > 0) {
@@ -158,11 +207,27 @@ export function resolveRequest({
     imageSources = (config.imagesWritten ?? images).map((written) => ({ written, base: configFolder ?? cwd }));
   }
   if (images.length === 0) {
+    if (assemble) {
+      throw usageError(`${NEEDS_A_MODEL} ${configFile ? `The prompt.md names no file under image (${configFile}).` : 'No file is named under image.'}`);
+    }
     throw usageError(
       configFile
         ? `No image was given: the prompt.md names none (${configFile}), and none is on the command line.`
         : 'No image was given. Write its path after the command, or use --image.',
     );
+  }
+
+  // How long one AI call may take: --timeout, then the prompt.md, then the default. The
+  // value of the prompt.md is read only when it is the one used, as the effort is.
+  let timeout = { value: DEFAULTS.timeoutSeconds, source: 'default' };
+  if (flags.timeoutSeconds !== undefined) {
+    timeout = { value: flags.timeoutSeconds, source: 'flag' };
+  } else if (config.timeout) {
+    const seconds = readTimeLimit(config.timeout);
+    if (seconds === null) {
+      throw usageError(`The timeout "${config.timeout}" ${places.config} cannot be used. Write ${TIME_LIMIT_WORDS}.`);
+    }
+    timeout = { value: seconds, source: 'config' };
   }
 
   let listFile = null;
@@ -180,10 +245,12 @@ export function resolveRequest({
     imageSources,
     listFile,
     prompt: flags.prompt ?? config.prompt ?? '',
-    timeoutSeconds: flags.timeoutSeconds ?? DEFAULTS.timeoutSeconds,
+    timeoutSeconds: timeout.value,
+    timeoutSource: timeout.source,
     repairRounds: flags.repairRounds ?? DEFAULTS.repairRounds,
     check: flags.check,
     dryRun: flags.dryRun,
+    ...assembly,
     notes,
   };
 }

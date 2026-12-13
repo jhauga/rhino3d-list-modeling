@@ -10,7 +10,9 @@ or run as a pipe along a curve or a helix. Elements combine parts with boolean
 operations, and can cut into solids already in the model. Values written once
 on a header reach every part below it. Write the list in a file or in the
 plugin's dockable panel, run it, and the parts appear on their layers. Select
-existing objects and the plugin writes the list for you.
+existing objects and the plugin writes the list for you. A part can also be a
+file you already have: an `Import` line brings a Rhino model, a mesh, a STEP
+file or another list into the model as a block and places it.
 
 ## Getting Started
 
@@ -51,18 +53,23 @@ existing objects and the plugin writes the list for you.
   panel, scripting, undo and layers, and the known limitations. Also as a
   [quickstart](usage_quickstart.md) and a [cheatsheet](usage_cheatsheet.md).
 - [Syntax](syntax.md): the full reference of the list, from its structure and
-  properties to steps, targets, fillets, pipes and diagnostics. Also as a
-  [quickstart](syntax_quickstart.md) and a [cheatsheet](syntax_cheatsheet.md).
+  properties to steps, targets, fillets, pipes, imports and diagnostics. Also
+  as a [quickstart](syntax_quickstart.md) and a [cheatsheet](syntax_cheatsheet.md).
 - [Command Line](command-line.md): the `listModeling` command, typed in a
-  terminal. It writes a list from a picture, has Rhino build a list and save
-  the model, and makes a config folder for a run you want to repeat. Also as a
-  [quickstart](command-line_quickstart.md) and a
-  [cheatsheet](command-line_cheatsheet.md).
+  terminal. It writes a list from a picture or from the parts of an assembly,
+  has Rhino build a list and save the model, and makes a config folder for a
+  run you want to repeat. Also as a [quickstart](command-line_quickstart.md)
+  and a [cheatsheet](command-line_cheatsheet.md).
 - [List From Image](list-from-image.md): the first of those jobs in full. The
   command writes the first draft of a list from a sketch, a drawing, a
   screenshot or a model file. Also as a
   [quickstart](list-from-image_quickstart.md) and a
   [cheatsheet](list-from-image_cheatsheet.md).
+- [Assemble](assemble.md): the same command for the parts of an assembly. From
+  the model files of the parts you have, it writes the list of a new part
+  that fits them, of the parts put together, or of both. Also as a
+  [quickstart](assemble_quickstart.md) and a
+  [cheatsheet](assemble_cheatsheet.md).
 - [Development](development.md): how the repository is laid out, and how its
   test suites run.
 - [Roadmap](roadmap.md): the goal, the current state, and what is planned, in

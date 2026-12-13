@@ -11,6 +11,9 @@ here: the [quickstart](command-line_quickstart.md).
 | A list from a picture | `node tools/listModeling [options] [image ...]` |
 | A new config folder | `node tools/listModeling --new <folder-name> [options]` |
 
+With `--assemble <folder>` the second call reads its files as the parts of an
+assembly: see the [Assemble cheatsheet](assemble_cheatsheet.md).
+
 After `npm link` in `tools/listModeling`, `listModeling` alone works from any
 folder.
 
@@ -23,6 +26,7 @@ node tools/listModeling --run C:\Projects\sample\lists\bracket.md --dry-run
 node tools/listModeling --new C:\Projects\sample\bracket
 node tools/listModeling --new "steel bracket" -i img/ -p "A steel bracket, 3 mm thick."
 node tools/listModeling --config C:\Projects\sample\bracket
+node tools/listModeling --assemble C:\Projects\sample\shelf
 node tools/listModeling -i "C:\Projects\sample\sketches\*.png" -l C:\Projects\sample\lists\bracket.md
 node tools/listModeling --help
 ```
@@ -38,8 +42,9 @@ node tools/listModeling --help
 | `-l`, `--list-file <path>` | Write the list to this file. `-o` and `--output` mean the same. |
 | `-p`, `--prompt <text>` | What the picture shows, sizes, anything that helps. |
 | `-c`, `--config <folder>` | Read everything from the folder's `prompt.md`. |
+| `--assemble [folder]` | The files of `image` are the parts of an assembly. Names the config folder, or stands alone beside `--config`. |
 | `-a`, `-m`, `-e` | The AI tool, the model and the effort. |
-| `--timeout <seconds>` | One AI call: 900 by default. Rhino with `--run`: 300 by default. |
+| `--timeout <seconds>` | One AI call: 900 by default. Rhino with `--run`: 300 by default. `none`: no limit. |
 | `--dry-run` | Print what would happen. Call nothing. |
 
 ## The name of the model
@@ -63,14 +68,27 @@ node tools/listModeling --help
 With nobody at the terminal nothing is asked: a missing `FileName` takes the
 name of the list file, and a model that exists stops the call.
 
+## A list that imports files
+
+| Fact | Value |
+| --- | --- |
+| Where a relative `Import` path starts | the folder of the list file |
+| A file that is missing | an error with the full path; Rhino is not started; exit code 3 |
+| A list that is imported | read and checked too |
+| In the saved model | one block for each file; a Rhino model stays linked to its file |
+
 ## What `--new` writes
 
 | Option | Line of the `prompt.md` |
 | --- | --- |
 | `-a`, `-m`, `-e`, or the saved settings | `ai-tool`, `model`, `effort` |
+| `--timeout` | `timeout`, seconds or `none`; empty when not given |
 | `-i`, and a path without a flag | one line under `image`, as typed |
 | `-l` | `output` |
 | `-p` | `prompt` |
+| nothing: it is always written | `assemble: false` |
+
+`--assemble` beside `--new` gives a warning, and the line stays `false`.
 
 A folder that exists is never written into. A value that cannot be used gives
 a warning, and the folder is made all the same.

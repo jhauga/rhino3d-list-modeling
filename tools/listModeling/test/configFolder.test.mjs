@@ -135,6 +135,21 @@ test('the AI tool, the model and the effort are lower cased; paths and the promp
   });
 });
 
+test('timeout is a key of its own, read in lower case and passed on only when it is written', () => {
+  assert.deepEqual(parsePromptFile(lines('- timeout: 1800', '- image: plate.png')), {
+    values: { timeout: '1800', images: ['plate.png'] },
+    notes: [],
+  });
+  assert.equal(parsePromptFile('- TimeOut: "None"').values.timeout, 'none');
+  assert.equal(parsePromptFile('- timeout:').values.timeout, '');
+
+  const machine = { cwd: '/work', homedir: '/home/demo-user', platform: 'linux' };
+  const written = readConfigFolder('/work/plate', { ...machine, fs: fakeFs('linux', { '/work/plate/prompt.md': '- timeout: none\n' }) });
+  assert.equal(written.config.timeout, 'none');
+  const left = readConfigFolder('/work/plate', { ...machine, fs: fakeFs('linux', { '/work/plate/prompt.md': '- image: top.png\n' }) });
+  assert.equal('timeout' in left.config, false);
+});
+
 test('a line without a bullet counts only when its key is a known one', () => {
   const text = lines(
     'model: sonnet',
@@ -771,6 +786,43 @@ test('a bad word in a prompt.md stops the run and names the file', async (t) => 
   assert.equal(result.code, 2);
   assert.equal(result.out, '');
   assert.ok(result.err.includes(`Unknown effort "silly" in the prompt.md (${path.join(folder, 'prompt.md')}).`), result.err);
+});
+
+test('the timeout line of a prompt.md sets how long the AI call may take: seconds, or none for no limit', async (t) => {
+  for (const [line, shown] of [
+    ['- timeout: 1800', '1800 seconds'],
+    ['- Timeout: "1800"', '1800 seconds'],
+    ['- timeout: none', 'none, no limit'],
+    ['- time-out: NONE', 'none, no limit'],
+  ]) {
+    const folder = makeConfigFolder(t, lines('- ai-tool: claude', line, '- image: plate.png'), ['plate.png']);
+    const result = await runTool(t, ['--config', folder, '--dry-run']);
+    assert.equal(result.code, 0, result.err);
+    assert.ok(result.out.includes(`\nTimeout:  ${shown} (from the prompt.md)\n`), `${line}\n${result.out}`);
+  }
+
+  // Left out or empty, the default is used. --timeout wins over the line.
+  const empty = makeConfigFolder(t, lines('- ai-tool: claude', '- timeout:', '- image: plate.png'), ['plate.png']);
+  const byDefault = await runTool(t, ['--config', empty, '--dry-run']);
+  assert.ok(byDefault.out.includes('\nTimeout:  900 seconds (the default)\n'), byDefault.out);
+  const none = makeConfigFolder(t, lines('- ai-tool: claude', '- timeout: none', '- image: plate.png'), ['plate.png']);
+  const flag = await runTool(t, ['--config', none, '--timeout', '60', '--dry-run']);
+  assert.ok(flag.out.includes('\nTimeout:  60 seconds (from the command line)\n'), flag.out);
+});
+
+test('a timeout line that is not seconds or none stops the run and names the file', async (t) => {
+  for (const word of ['soon', '0', '-5', 'no limit']) {
+    const folder = makeConfigFolder(t, lines('- ai-tool: claude', `- timeout: ${word}`, '- image: plate.png'), ['plate.png']);
+    const result = await runTool(t, ['--config', folder, '--dry-run']);
+    assert.equal(result.code, 2, word);
+    assert.equal(result.out, '');
+    assert.ok(
+      result.err.includes(
+        `The timeout "${word}" in the prompt.md (${path.join(folder, 'prompt.md')}) cannot be used. Write a number of seconds above 0, or none.`,
+      ),
+      result.err,
+    );
+  }
 });
 
 test('a prompt.md without an image needs one on the command line', async (t) => {

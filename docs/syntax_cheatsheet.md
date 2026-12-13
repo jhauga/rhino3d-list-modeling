@@ -100,10 +100,39 @@ other way.
 | `FileName` | The name of the Rhino model the list builds. `bracket` and `bracket.3dm` both name `bracket.3dm`. |
 | `layers` | A tree of nested bullets, one layer each, made before anything is built. |
 
+## Import
+
+```markdown
+## Screws
+
+- Import: parts/screw.stl
+- orientation: front
+- rotation: 90
+- positions: (-30, 8), (30, 8)
+```
+
+| File | Becomes |
+| --- | --- |
+| `.3dm` | A block linked to the Rhino model. |
+| `.stl`, `.obj` | A block of the mesh, its numbers read in the list's `units`. |
+| `.step`, `.stp` | A block of the STEP file, at its own size. |
+| `.md`, `.txt` | A block of what that list builds. |
+
+- The center of the box around the file lands on the place the position
+  lines name. `positions` places one instance at each pair.
+- `orientation` turns the file, and `rotation: <degrees>` spins it about the
+  depth axis.
+- A relative path starts at the folder of the list file. For the panel's
+  embedded list it starts at the folder of the saved model.
+- An import builds no shape and cuts nothing. A shape, a size or a role on
+  it is not used.
+- Running the list again brings the block up to date and adds no second one.
+
 ## One-liners
 
 | Want | Write |
 | --- | --- |
+| A file placed as a block | `- Import: parts/shelf.3dm` |
 | A hole all the way through | `- depth: through` on a `subtract` part |
 | The same part at several places | `- positions: (10, 10), (30, 10), (50, 10)` |
 | A circle | `- radius: .05in` |

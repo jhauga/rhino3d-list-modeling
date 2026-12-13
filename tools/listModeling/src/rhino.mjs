@@ -208,13 +208,13 @@ export function startRhino(command, { env }) {
  * @param {object} wait
  * @param {string} wait.reportFile
  * @param {{ hasEnded: () => boolean, startError: () => Error | null }} wait.rhino
- * @param {number} wait.timeoutMs
+ * @param {number} wait.timeoutMs 0 for no limit: it waits until there is a report or Rhino ends
  * @param {{ readFileSync: Function }} wait.fs
  * @param {number} [wait.pollMs]
  * @returns {Promise<{ report: object } | { notStarted: Error } | { ended: true } | { timedOut: true } | { unreadable: string }>}
  */
 export async function waitForReport({ reportFile, rhino, timeoutMs, fs, pollMs = POLL_MS }) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
 
   const read = () => {
     let text;

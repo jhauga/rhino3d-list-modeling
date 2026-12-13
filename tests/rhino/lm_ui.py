@@ -343,6 +343,41 @@ def submit_cleans_up_its_temp_file(context):
     h.equal(leftovers, [], "the temporary list file should be deleted after the run")
 
 
+@SUITE.case("the embedded list starts a relative Import path at the model, never at its temporary file")
+def embedded_list_imports_start_at_the_model(context):
+    import os
+
+    # A mesh in the folder the embedded list passes through on its way to the runner. A
+    # relative path that started there would find it.
+    folder = os.path.join(os.environ.get("TEMP", "/tmp"), "ListModeling")
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    stray = os.path.join(folder, "lm-ui-stray.stl")
+    h.write_text(stray, h.read_text(os.path.join(context.tests_dir, "listModeling", "images", "plate.stl")))
+
+    try:
+        driver = _driver(context)
+        driver.fill("embedded-list", "# Element: Boolean\n\n## Stray Plate\n\n* Import: lm-ui-stray.stl\n* position: 300, 60\n")
+        before = context.object_ids()
+        report = h.not_none(driver.panel.SubmitList(), "SubmitList returned no report")
+        errors = [str(line) for line in report.Errors]
+
+        h.equal(len(context.added_since(before)), 0, "the file in the temporary folder must not be placed")
+        h.equal(len(errors), 1, "one error: %s" % errors)
+        model = str(context.doc.Path or "")
+        if model == "":
+            # The model was never saved, and the embedded list is text: there is no folder to start from.
+            h.contains(errors[0], "Import: \"lm-ui-stray.stl\" is a relative path, and this list has no file to start from",
+                       "a model without a path")
+        else:
+            h.contains(errors[0], "Import: \"%s\" was not found." % os.path.join(os.path.dirname(model), "lm-ui-stray.stl"),
+                       "a saved model: the path starts at its folder")
+        h.ok(folder.lower() not in errors[0].lower(), "the temporary folder is not where the path starts: %s" % errors[0])
+    finally:
+        if os.path.exists(stray):
+            os.remove(stray)
+
+
 @SUITE.case("running a file through the panel reports and builds")
 def panel_runs_a_file(context):
     driver = _driver(context)

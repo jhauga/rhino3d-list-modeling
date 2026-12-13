@@ -6,12 +6,15 @@ import { EXIT, ToolError } from '../src/errors.mjs';
 import {
   AI_TOOL_NAMES,
   DEFAULTS,
+  NO_TIME_LIMIT,
   meansStandardOutput,
   parseAiTool,
   parseEffort,
+  readTimeLimit,
   resolvePath,
   resolveRequest,
   sourceText,
+  timeLimitText,
 } from '../src/resolve.mjs';
 
 const WINDOWS = { homedir: 'C:\\Users\\demo-user', platform: 'win32' };
@@ -274,6 +277,37 @@ test('the timeout, the repair rounds and the switches come from the command line
   assert.equal(set.repairRounds, 0);
   assert.equal(set.check, false);
   assert.equal(set.dryRun, true);
+});
+
+test('the time limit: --timeout, then the timeout line of the prompt.md, then the default; none is no limit', () => {
+  const plain = resolve(['plate.png', '-a', 'claude']);
+  assert.deepEqual([plain.timeoutSeconds, plain.timeoutSource], [900, 'default']);
+
+  const fromFile = resolve(['plate.png', '-a', 'claude'], { config: { timeout: '1800' } });
+  assert.deepEqual([fromFile.timeoutSeconds, fromFile.timeoutSource], [1800, 'config']);
+  const noneInFile = resolve(['plate.png', '-a', 'claude'], { config: { timeout: 'none' } });
+  assert.deepEqual([noneInFile.timeoutSeconds, noneInFile.timeoutSource], [NO_TIME_LIMIT, 'config']);
+  const emptyInFile = resolve(['plate.png', '-a', 'claude'], { config: { timeout: '' } });
+  assert.deepEqual([emptyInFile.timeoutSeconds, emptyInFile.timeoutSource], [900, 'default']);
+
+  const flagWins = resolve(['plate.png', '-a', 'claude', '--timeout', 'none'], { config: { timeout: '1800' } });
+  assert.deepEqual([flagWins.timeoutSeconds, flagWins.timeoutSource], [NO_TIME_LIMIT, 'flag']);
+  // A line that is not used is not read, as for the effort.
+  const unread = resolve(['plate.png', '-a', 'claude', '--timeout', '60'], { config: { timeout: 'soon' } });
+  assert.equal(unread.timeoutSeconds, 60);
+
+  usageFailure(() => resolve(['plate.png', '-a', 'claude'], { config: { timeout: 'soon' } }), /^The timeout "soon" in the prompt\.md cannot be used\. Write a number of seconds above 0, or none\.$/);
+});
+
+test('a time limit is read as seconds above zero or as none, and said in words', () => {
+  assert.equal(readTimeLimit('900'), 900);
+  assert.equal(readTimeLimit(' 1.5 '), 1.5);
+  for (const none of ['none', 'NONE', ' None ']) assert.equal(readTimeLimit(none), NO_TIME_LIMIT, none);
+  for (const bad of ['', '0', '-5', 'soon', 'Infinity', 'no limit']) assert.equal(readTimeLimit(bad), null, bad);
+
+  assert.equal(timeLimitText(900), '900 seconds');
+  assert.equal(timeLimitText(1), '1 second');
+  assert.equal(timeLimitText(NO_TIME_LIMIT), 'none, no limit');
 });
 
 test('each source has its words for the dry run', () => {

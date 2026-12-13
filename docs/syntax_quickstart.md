@@ -77,6 +77,29 @@ middle. The hole is not an object of its own: it cut the plate and is gone.
 
 You should see the same plate with a larger hole.
 
+## Place a file you already have
+
+A list can also bring in a file, such as a Rhino model or an STL mesh, and
+put it at a place. The line for that is `Import`:
+
+```markdown
+## Shelf
+
+- Import: shelf.3dm
+- position: 0, 0
+- z-position: 20
+```
+
+1. Put a Rhino model named `shelf.3dm` in the folder that holds `plate.md`.
+2. Add the lines above to the end of `plate.md`.
+3. Save the file.
+4. Select **Load List** and pick `plate.md` again.
+
+You should see the model of that file above the plate, with the middle of
+the model on the place the list names. It is a block: one object that shows
+the file. [Import](syntax.md#import) lists the kinds of file and how to turn
+them.
+
 ## If something goes wrong
 
 The popup lists warnings and errors, each with the line of the list it

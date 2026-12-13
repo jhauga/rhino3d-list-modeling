@@ -53,7 +53,20 @@ namespace ListModeling.Core.Runtime
       _tolerance = doc.ModelAbsoluteTolerance;
     }
 
+    /// <summary>
+    /// Runs a list file. The relative Import paths of the list start at the folder of the
+    /// file.
+    /// </summary>
     public static RunReport RunFile(RhinoDoc doc, string path)
+      => RunFile(doc, path, FolderOf(path));
+
+    /// <summary>
+    /// Runs a list file whose text is not a file of the person's, such as the temporary
+    /// file the panel writes its embedded list to. baseFolder is where the relative Import
+    /// paths of the list start. Null or empty means the list has no folder of its own, and
+    /// the folder of the open model is used when the model has been saved.
+    /// </summary>
+    public static RunReport RunFile(RhinoDoc doc, string path, string baseFolder)
     {
       var name = Path.GetFileName(path ?? string.Empty);
       if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
@@ -75,35 +88,47 @@ namespace ListModeling.Core.Runtime
         return failed;
       }
 
-      return RunText(doc, text, name);
+      // The file the list was read from is the first of the lists a run is inside, so a
+      // list that imports itself is found.
+      var runner = new ListRunner(doc) { BaseFolder = baseFolder };
+      runner.StartImportChain(path);
+      return runner.Run(ListParser.Parse(text), name);
     }
 
-    public static RunReport RunText(RhinoDoc doc, string text, string sourceName)
-      => new ListRunner(doc).Run(ListParser.Parse(text), sourceName);
+    /// <summary>
+    /// Runs list text. baseFolder is where its relative Import paths start; without one
+    /// the folder of the open model is used when the model has been saved.
+    /// </summary>
+    public static RunReport RunText(RhinoDoc doc, string text, string sourceName, string baseFolder = null)
+      => new ListRunner(doc) { BaseFolder = baseFolder }.Run(ListParser.Parse(text), sourceName);
+
+    /// <summary>The folder a file is in; null when the path cannot be read as one.</summary>
+    static string FolderOf(string path)
+    {
+      if (string.IsNullOrWhiteSpace(path))
+        return null;
+      try
+      {
+        return Path.GetDirectoryName(Path.GetFullPath(path));
+      }
+      catch (Exception error) when (error is ArgumentException || error is NotSupportedException || error is PathTooLongException)
+      {
+        return null;
+      }
+    }
 
     public RunReport Run(ListDocument list, string sourceName)
     {
       var report = new RunReport(sourceName);
       report.FileName = list.Settings.FileName;
-      report.AddDiagnostics(list.Diagnostics);
-      ApplySettings(list.Settings, report);
-
-      // A list may only declare layers; anything else without an element builds nothing.
-      if (list.Elements.Count == 0 && list.Settings.Layers.Count == 0)
-      {
-        report.Errors.Add("No '# Element:' headers found; nothing to build.");
+      if (!Prepare(list, report))
         return report;
-      }
 
       uint undo = _doc.BeginUndoRecord("List Modeling: " + report.Source);
       var groups = new Dictionary<string, List<Guid>>(StringComparer.OrdinalIgnoreCase);
       try
       {
-        BuildDeclaredLayers(list.Settings, report);
-        BuildCurvesFirst(list, report);
-        foreach (var element in list.Elements)
-          RunElement(element, report, groups);
-
+        Build(list, report, groups);
         ApplyGroups(groups, report);
         ShowSelection();
       }
@@ -118,6 +143,50 @@ namespace ListModeling.Core.Runtime
       }
 
       return report;
+    }
+
+    /// <summary>
+    /// Runs a list that another list imports: the same reading and building as Run, in the
+    /// same model, without what belongs to the outermost run only. There is no undo record
+    /// of its own, no Rhino group (what it builds ends up inside a block), no selection
+    /// shown in the viewport and no redraw. The model the list names is not used.
+    /// </summary>
+    void RunInside(ListDocument list, RunReport report)
+    {
+      if (!Prepare(list, report))
+        return;
+      try
+      {
+        Build(list, report, new Dictionary<string, List<Guid>>(StringComparer.OrdinalIgnoreCase));
+      }
+      catch (Exception ex)
+      {
+        report.Errors.Add("Unexpected failure: " + ex.Message);
+      }
+    }
+
+    /// <summary>What every run starts with: the parser's diagnostics and the list's settings. False when the list has nothing to build.</summary>
+    bool Prepare(ListDocument list, RunReport report)
+    {
+      report.AddDiagnostics(list.Diagnostics);
+      ApplySettings(list.Settings, report);
+
+      // A list may only declare layers; anything else without an element builds nothing.
+      if (list.Elements.Count == 0 && list.Settings.Layers.Count == 0)
+      {
+        report.Errors.Add("No '# Element:' headers found; nothing to build.");
+        return false;
+      }
+      return true;
+    }
+
+    /// <summary>What every run builds: the declared layers, the curves pipes may follow, then each element.</summary>
+    void Build(ListDocument list, RunReport report, Dictionary<string, List<Guid>> groups)
+    {
+      BuildDeclaredLayers(list.Settings, report);
+      BuildCurvesFirst(list, report);
+      foreach (var element in list.Elements)
+        RunElement(element, report, groups);
     }
 
     // ---- Document settings ---------------------------------------------------
@@ -273,7 +342,8 @@ namespace ListModeling.Core.Runtime
       {
         foreach (var part in element.Parts)
         {
-          if (part.IsSequence || !MakesCurve(part, element.Family))
+          // An import builds no shape, whatever its element makes of its other parts.
+          if (part.IsSequence || part.IsImport || !MakesCurve(part, element.Family))
             continue;
           var copies = CopiesOf(part);
           for (int i = 0; i < copies.Count; i++)
@@ -300,7 +370,8 @@ namespace ListModeling.Core.Runtime
     void RunElement(Element element, RunReport report, Dictionary<string, List<Guid>> groups)
     {
       var family = element.Family;
-      if (family == ElementFamily.Surface)
+      // An element that holds only imports builds no profile, so its type does not matter.
+      if (family == ElementFamily.Surface && !(element.Parts.Count > 0 && element.Parts.All(p => p.IsImport)))
         report.Warnings.Add($"Element '{element.Type}' (line {element.Line}) is planned; profile curves are created so the surface can be finished manually.");
 
       var bases = new List<Built>();
@@ -316,6 +387,14 @@ namespace ListModeling.Core.Runtime
         // Sequences act on the element's parts as they stand once every boolean is done.
         if (part.IsSequence)
           continue;
+
+        // An import places a file as a block. It is kept as it is and takes no part in
+        // the element's unions and cuts.
+        if (part.IsImport)
+        {
+          PlaceImport(part, report, groups);
+          continue;
+        }
 
         if (part.Generator == PartGenerator.Select)
         {

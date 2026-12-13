@@ -22,10 +22,11 @@
     report.
 
     The run suite calls the command line tool for real: node tools/listModeling
-    --run <list> --close, twice. Each call starts a Rhino of its own, has the
-    plugin build an example list in a new model, saves the model under
-    tests/artifacts/list-modeling/run and closes that Rhino again. It needs
-    Node.js, the built checker and the built plugin, and no AI tool.
+    --run <list> --close, three times. Each call starts a Rhino of its own, has
+    the plugin build a list in a new model, saves the model under
+    tests/artifacts/list-modeling/run and closes that Rhino again. Two of the
+    lists are an example list; the third imports a mesh by a relative path. It
+    needs Node.js, the built checker and the built plugin, and no AI tool.
 
     The progress suite runs only when it is named. Its model is edited by hand
     between releases, so a moved model should not fail the everyday run.
@@ -365,15 +366,22 @@ if (Wants "run") {
         if (-not (Test-Path $runDir)) { New-Item -ItemType Directory -Path $runDir | Out-Null }
         $example = Get-Content (Join-Path $root "examples\circuit-board.md") -Raw
 
-        # Two lists: the example as it is, whose model is named after the list file, and the
-        # example with a line that names its model.
+        # Three lists: the example as it is, whose model is named after the list file, the
+        # example with a line that names its model, and a list that imports a mesh by a path
+        # that starts at the folder of the list file.
         $cases = @(
             @{ Title = "a list without FileName is saved under the name of the list file"
                List = "circuit-board.md"; Model = "circuit-board.3dm"; Text = $example }
             @{ Title = "a list with FileName is saved under that name"
                List = "named-board.md"; Model = "run suite model.3dm"
                Text = "# Document`n`n- FileName: `"run suite model`"`n`n" + $example }
+            @{ Title = "a list that imports a file by a relative path places it as one object"
+               List = "imports-plate.md"; Model = "imports-plate.3dm"
+               Text = "# Document`n`n- units: mm`n`n# Element: Boolean`n`n## Plate`n`n" +
+                      "- Import: ../../../listModeling/images/plate.stl`n- position: 0, 0`n- z-position: 2.5`n"
+               Says = "Objects added: 1" }
         )
+        $nodeExe = (Get-Command node).Source
 
         # The loop variable is not named $case: that is this script's own -Case parameter, a string.
         $passed = 0
@@ -387,14 +395,29 @@ if (Wants "run") {
             }
             [System.IO.File]::WriteAllText($listFile, $runCase.Text, (New-Object System.Text.UTF8Encoding($false)))
 
-            # Nothing is piped in, so nobody is at the terminal and no question is asked. What
-            # the command says goes to the screen; its standard output is the model's path.
-            $output = $null | & node $toolDir --run $listFile --close --timeout $TimeoutSeconds
-            $code = $LASTEXITCODE
-            $said = (@($output) -join "`n").Trim()
+            # Standard input is closed at once, so nobody is at the terminal and no question is
+            # asked. Standard output is the model's path. What the command says on standard
+            # error is shown on the screen and kept, so a case can look for a line of it.
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = $nodeExe
+            $start.Arguments = "`"$toolDir`" --run `"$listFile`" --close --timeout $TimeoutSeconds"
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $started = [System.Diagnostics.Process]::Start($start)
+            $started.StandardInput.Close()
+            $reading = $started.StandardError.ReadToEndAsync()
+            $output = $started.StandardOutput.ReadToEnd()
+            $started.WaitForExit()
+            $told = $reading.Result
+            $code = $started.ExitCode
+            $said = ("" + $output).Trim()
+            if ($told) { Write-Host $told.TrimEnd() }
 
             $problems = @()
             if ($code -ne 0) { $problems += "the exit code is $code, not 0" }
+            if ($runCase.Says -and -not ("" + $told).Contains($runCase.Says)) { $problems += "the command did not say '" + $runCase.Says + "'" }
             if ($said -ne $modelFile) { $problems += "standard output is '$said', not the model's path '$modelFile'" }
             if (-not (Test-Path -LiteralPath $modelFile)) { $problems += "the model is not there: $modelFile" }
             elseif ((Get-Item -LiteralPath $modelFile).Length -le 0) { $problems += "the model is empty: $modelFile" }

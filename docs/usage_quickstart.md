@@ -66,3 +66,7 @@ You should see the same board, and a box that is twice as thick.
   loaded yet. Go back to [Build and Install](install.md).
 - The popup lists warnings or errors: each one names the part and the line of
   the list. [Syntax](syntax.md) explains every line.
+- The popup says that an `Import` path `is a relative path, and this list has
+  no file to start from`: the list in the panel brings in a file, and the
+  model has not been saved yet. Save the model first, or build the list with
+  **Load List**.

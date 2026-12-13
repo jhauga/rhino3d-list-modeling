@@ -7,16 +7,23 @@ How the repository is laid out, and how its test suites run.
 ```text
 src/ListModeling/             Plugin source (RhinoCommon, Eto panel)
   Core/Syntax/                Parser, writer, units and colors (no Rhino dependency)
+    ImportFiles.cs            Import: the kinds of file, and how a written path becomes a full one
+    ImportCheck.cs            Import: looks for the files of a list on the disk, for the checker
+    MeshFile.cs               Reads an .stl or .obj file into plain numbers
   Core/Runtime/               Geometry builder and list runner
+    ListRunner.Imports.cs     Import: makes the block of a file and places its instances
   Core/Generate/              List generation from a selection
   Commands/                   ListModeling and ListModelingPanel commands
   Views/                      Eto panel with the embedded list editor
   ListModelingScriptObject.cs Object returned by GetPlugInObject
-tools/listModeling/           Command line tool (Node.js): a list from a picture, a model from a list, a new config folder
+tools/listModeling/           Command line tool (Node.js): a list from a picture or from the parts of an assembly, a model from a list, a new config folder
+  src/assemble.mjs            An assembly run: parts and sketches, the list parts, the paths in the list
+  prompts/                    What the AI is told: the guide, and the texts of an assembly run
   rhino/run_list.py           The script that builds a list inside Rhino for --run
 tools/listCheck/              Console program that checks a list with the plugin's parser
 tests/                        Unit, tool, smoke, regression, UI and run suites, and two that run on request
-docs/                         The documentation site: install, usage, syntax, command line, List From Image, development, roadmap and sibling compatibility
+  fixtures/imports/           The files the fixture imports.md brings in: a list and a STEP file
+docs/                         The documentation site: install, usage, syntax, command line, List From Image, Assemble, development, roadmap and sibling compatibility
   _config.yml                 The site's title, description and theme
   _layouts/default.html       The page layout: the theme's own, with the top bar in it
   _includes/                  The top bar, and what is added to the head of every page
@@ -46,8 +53,9 @@ smoke, regression and UI suites run inside Rhino: the runner builds the plugin,
 starts Rhino with the freshly built binary, and reads the report it writes. The
 UI suite drives the panel by control id, click and keystroke, the way a
 Playwright test drives a page. The run suite calls `listModeling --run` for
-real: the command starts a Rhino of its own, the plugin builds an example list
-in a new model, and the model is saved under `tests/artifacts/`.
+real: the command starts a Rhino of its own, the plugin builds a list in a new
+model, and the model is saved under `tests/artifacts/`. It does so for three
+lists, one of which imports a mesh file.
 
 Two more suites run only when they are named. `progress` grades the list in
 `tests/progress.md` against the model it is meant to build. `image` has a
@@ -56,3 +64,45 @@ them in Rhino. See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
 for the layout, the golden file workflow and the two checks that have to be
 done by hand.
+
+## Imports in Rhino
+
+A part with an `Import` line becomes a block and its instances, in
+`Core/Runtime/ListRunner.Imports.cs`. A list is often run with nobody at the
+screen, by `listModeling --run` or by a test, so nothing there may open a
+window: a window in a scripted Rhino waits for a person and the run never
+returns. These calls were tried in Rhino 8 and open none:
+
+| For | Call |
+| --- | --- |
+| A linked block from a `.3dm` | `doc.InstanceDefinitions.Add(name, description, Point3d.Origin, <empty list>)`, then `ModifySourceArchive(index, FileReference.CreateFromFullPath(path), InstanceDefinitionUpdateType.Linked, true)`. The block is filled at once, in the model's units. |
+| An embedded block | `doc.InstanceDefinitions.Add(name, description, Point3d.Origin, geometries, attributes)`. A name that is taken returns -1. The objects may include an instance of another block, so blocks nest. |
+| A block brought up to date | `ModifyGeometry(index, geometries, attributes)` for an embedded block, `UpdateLinkedInstanceDefinition(index, path, true, true)` for a linked one. Both work while the block has instances. |
+| An instance | `doc.Objects.AddInstanceObject(index, transform, attributes)` |
+| A STEP file | `Rhino.FileIO.FileStp.Read(path, doc, new FileStpReadOptions())`. It adds objects to the model: take the ones whose ids were not there before the call. |
+| A model for a test | `new Rhino.FileIO.File3dm()`, its settings, layers and objects, then `Write(path, 8)`. The file holds no detail of the machine, and Rhino 8 links it. |
+
+These open a window and are never called:
+
+- `ModifySourceArchive` on a `.3dm` saved by a newer Rhino, whatever its last
+  argument says. `File3dm.ReadArchiveVersion(path)` tells beforehand: 80 for
+  Rhino 8, 0 for a file that is no model. The runner compares it with
+  `RhinoApp.ExeVersion` and reports an error instead.
+- `ModifySourceArchive` on a mesh file, which is why only a Rhino model is
+  linked.
+- `FileStp.Write` of a model that holds a mesh.
+
+A mesh file is not given to Rhino's readers at all. Its STL reader takes the
+numbers as millimeters whatever its options say, and its OBJ reader takes them
+as they are. `Core/Syntax/MeshFile.cs` reads both formats into plain numbers,
+by the rules of the tool's `src/prepare/mesh.mjs`, and the runner scales them
+from the list's unit. So the plugin and the tool report the same size for a
+file.
+
+Two more facts the code leans on:
+
+- A linked block's reference layers carry the visibility of the file's layers,
+  so an object on a hidden layer is left out of the box that centers the
+  block. The hidden state of a single object does not come through a link.
+- `doc.Objects.Count` counts the members of block definitions too.
+  Enumerating `doc.Objects` does not.

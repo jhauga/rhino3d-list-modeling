@@ -23,6 +23,13 @@ const KEYS = new Map([
   ['output', 'output'],
   ['listfile', 'output'],
   ['prompt', 'prompt'],
+  ['timeout', 'timeout'],
+  // An assembly: the files of `image` are its parts, `sketch` names pictures of the idea,
+  // and `type` says what the list is.
+  ['assemble', 'assemble'],
+  ['sketch', 'sketches'],
+  ['sketches', 'sketches'],
+  ['type', 'type'],
 ]);
 
 // What a key may look like. A bullet whose text before the colon is anything else, a
@@ -45,14 +52,20 @@ const QUOTES = ['"', "'", '`'];
  * - A value loses one pair of wrapping quotes; a value that opens with a quote and does
  *   not end with it loses the opening quote. Quotes inside a value stay.
  * - `image` takes one path on its line, one path on each line nested under it, or both. A
- *   value of nothing but quoted names and commas is several paths.
+ *   value of nothing but quoted names and commas is several paths. `sketch` takes paths
+ *   the same way.
  * - `prompt` goes on over the lines nested or indented under it.
+ * - `assemble`, `type` and `timeout` are returned in lower case as written. Whether they
+ *   can be used is decided where a run is put together. `timeout` is a number of seconds
+ *   or the word none.
  *
- * Paths are returned as written. `readConfigFolder` makes them complete.
+ * Paths are returned as written. `readConfigFolder` makes them complete. A key that is not
+ * written is not among the values.
  *
  * @param {string} text
  * @returns {{
- *   values: { aiTool?: string, model?: string, effort?: string, images?: string[], output?: string, prompt?: string },
+ *   values: { aiTool?: string, model?: string, effort?: string, images?: string[], output?: string, prompt?: string,
+ *     timeout?: string, assemble?: string, sketches?: string[], type?: string },
  *   notes: string[],
  * }}
  */
@@ -124,8 +137,8 @@ export function parsePromptFile(text) {
 
   const values = {};
   for (const [name, entry] of found) {
-    if (name === 'images') {
-      values.images = [entry.first, ...entry.nested].flatMap(imagePaths);
+    if (name === 'images' || name === 'sketches') {
+      values[name] = [entry.first, ...entry.nested].flatMap(imagePaths);
     } else if (name === 'prompt') {
       const lines = entry.first === '' ? entry.nested : [entry.first, ...entry.nested];
       values.prompt = unquote(lines.join('\n'));
@@ -149,10 +162,13 @@ export function parsePromptFile(text) {
  * @param {string} machine.cwd the folder a relative --config path starts at
  * @param {string} machine.homedir
  * @param {string} machine.platform
+ * @param {string} [option] the option that named the folder, for a message: --config or --assemble
  * @returns {{ file: string, folder: string, notes: string[],
- *   config: { aiTool?: string, model?: string, effort?: string, images: string[], imagesWritten: string[], output?: string, prompt?: string } }}
+ *   config: { aiTool?: string, model?: string, effort?: string, images: string[], imagesWritten: string[], output?: string, prompt?: string,
+ *     timeout?: string, assemble?: string, type?: string, sketches?: string[], sketchesWritten?: string[] } }}
+ *   `timeout`, `assemble`, `type` and the two sketch lists are there only when the prompt.md has their lines
  */
-export function readConfigFolder(written, { fs, cwd, homedir, platform }) {
+export function readConfigFolder(written, { fs, cwd, homedir, platform }, option = '--config') {
   const paths = platform === 'win32' ? path.win32 : path.posix;
   const where = { homedir, platform };
   const target = resolvePath(written, cwd, where);
@@ -166,7 +182,7 @@ export function readConfigFolder(written, { fs, cwd, homedir, platform }) {
     }
   } else if (kind === 'file') {
     if (paths.extname(target).toLowerCase() !== '.md') {
-      throw usageError(`--config takes a folder that holds a ${PROMPT_FILE_NAME}, or a .md file, and this is neither: ${target}`);
+      throw usageError(`${option} takes a folder that holds a ${PROMPT_FILE_NAME}, or a .md file, and this is neither: ${target}`);
     }
     file = target;
   } else {
@@ -196,13 +212,20 @@ export function readConfigFolder(written, { fs, cwd, homedir, platform }) {
       imagesWritten: values.images ?? [],
       output: meansStandardOutput(values.output) ? undefined : resolvePath(values.output, folder, where),
       prompt: values.prompt,
+      ...(values.timeout === undefined ? {} : { timeout: values.timeout }),
+      // The lines of an assembly are passed on only when they are written.
+      ...(values.assemble === undefined ? {} : { assemble: values.assemble }),
+      ...(values.type === undefined ? {} : { type: values.type }),
+      ...(values.sketches === undefined
+        ? {}
+        : { sketches: values.sketches.map((sketch) => resolvePath(sketch, folder, where)), sketchesWritten: values.sketches }),
     },
   };
 }
 
-// A line nested under a property. Only `image` and `prompt` take such lines.
+// A line nested under a property. Only `image`, `sketch` and `prompt` take such lines.
 function addNestedLine(entry, withBullet, lineText, lineNumber, notes) {
-  if (entry.name === 'images') {
+  if (entry.name === 'images' || entry.name === 'sketches') {
     entry.nested.push(lineText);
     return;
   }

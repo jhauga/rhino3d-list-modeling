@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import { checkValues, helpText, parseCommandLine, toolVersion } from '../src/cli.mjs';
 import { EXIT, ToolError } from '../src/errors.mjs';
+import { NO_TIME_LIMIT } from '../src/resolve.mjs';
 import { TOOL_DIR } from './helpers.mjs';
 
 // A wrong call: thrown while the arguments are read (an unknown option, an option without
@@ -86,7 +87,7 @@ test('a value an option cannot take is kept for the job to decide, in the order 
     { option: 'image', message: 'An image path is empty.' },
     { option: 'list-file', message: '--list-file and --output mean the same. Give one of them.' },
     { option: 'config', message: 'The --config folder is empty.' },
-    { option: 'timeout', message: '--timeout takes a number of seconds above 0, not "soon".' },
+    { option: 'timeout', message: '--timeout takes a number of seconds above 0, or none, not "soon".' },
     { option: 'repair-rounds', message: '--repair-rounds takes a whole number, 0 or more, not "1.5".' },
   ]);
   assert.equal(flags.timeoutSeconds, undefined);
@@ -219,12 +220,16 @@ test('a value that starts with a dash needs the equals form, and the message say
   assert.equal(parseCommandLine(['--prompt=-5 degrees']).prompt, '-5 degrees');
 });
 
-test('--timeout takes a number of seconds above zero', () => {
+test('--timeout takes a number of seconds above zero, or none for no limit', () => {
   assert.equal(parseCommandLine(['--timeout', '900']).timeoutSeconds, 900);
   assert.equal(parseCommandLine(['--timeout', ' 1.5 ']).timeoutSeconds, 1.5);
-  for (const bad of ['0', 'soon', '', '--timeout=-5', 'Infinity']) {
+  for (const none of ['none', 'NONE', ' None ', '--timeout=none']) {
+    const argv = none.startsWith('--') ? [none] : ['--timeout', none];
+    assert.equal(parseCommandLine(argv).timeoutSeconds, NO_TIME_LIMIT, none);
+  }
+  for (const bad of ['0', 'soon', '', '--timeout=-5', 'Infinity', 'no', 'nothing']) {
     const argv = bad.startsWith('--') ? [bad] : ['--timeout', bad];
-    usageFailure(argv, /--timeout takes a number of seconds above 0/);
+    usageFailure(argv, /--timeout takes a number of seconds above 0, or none, not /);
   }
 });
 

@@ -330,6 +330,8 @@ own would build every one.
 | `filletEdge` | nested `select` and `radius` lines | | Rounds edges of an extruded part or of the solids a select part reads. See [Fillet edges](#fillet-edges). |
 | `chamferEdge` | nested `select` and `distance` lines | | Bevels edges the same way. See [Chamfers](#chamfers). |
 | `curve` | a part name or an object name | | The curve a pipe follows. See [Pipes](#pipes). |
+| `Import` | the path of a file | | Places that file as a block, in place of building a shape. See [Import](#import). |
+| `rotation` | a number of degrees | `0` | Spins an import about its depth axis. Read on an import only. See [Import](#import). |
 | `actions` | `extrude`, `curve`, `pipe`, `revolve` or `select`, then `subtract`, `union` or `inlay`; or step words | `extrude` | See [Actions](#actions). The step words (`select`, `deselect`, `deselectAll`, `offset`, `extrude`, `booleanDifference`, `copy`, `paste`, `changeLayer`, `delete`) run as steps; see [Steps](#steps). |
 | `select` | a target, or nothing | | A step that adds the objects a target names to the selection. Alone under a header, it makes a select part. See [Targets](#targets). |
 | `deselect` | a target | | A step that takes the objects a target names out of the selection. |
@@ -1378,6 +1380,75 @@ still built, but booleans with it often fail. The run warns when that happens;
 a finer `tolerance` in the [Document block](#document-block), or a smaller
 absolute tolerance in Document Properties, solves it.
 
+## Import
+
+A header with an `Import` line brings a file into the model as a block (one
+definition that Rhino can show many times) and places it. It builds no shape
+of its own, and the type of its element does not matter:
+
+```markdown
+# Element: Boolean
+
+## Shelf
+
+- Import: parts/shelf.3dm
+- LayerName: Assembly::Wood
+- position: 0, 0
+- z-position: 9
+
+## Screws
+
+- Import: parts/screw.stl
+- orientation: front
+- rotation: 90
+- positions: (-30, 8), (30, 8)
+```
+
+| File | Becomes |
+| --- | --- |
+| `.3dm` | A block linked to the Rhino model. Rhino converts its units. |
+| `.stl`, `.obj` | A block of the mesh. A mesh file has no unit: its numbers are read in the list's `units`, or in the model's units when the list names none. |
+| `.step`, `.stp` | A block of the STEP file, at its own size. |
+| `.md`, `.txt` | A block of what that list builds. It runs with its own `units` and `tolerance`, and may import files itself, up to eight lists inside each other. |
+
+- **The path** is relative or full, with either slash. `~` stands for the home
+  folder, and quotes around the path are dropped. A relative path starts at the
+  folder of the list file; for a list run as text, such as the panel's embedded
+  list, at the folder of the saved model. `Import` names a file that exists.
+- **The place** is the point a profile with the same `orientation`, `position`,
+  `offset` and world coordinate lines would be centered on. The center of the box
+  around the file's solids, surfaces and meshes lands there. `positions` places
+  one instance at each pair.
+- **`orientation`** turns the file and never mirrors it. **`rotation`** then
+  spins it about the depth axis, counter to the clock as seen from the tip of
+  that axis:
+
+| Orientation | The file's X goes to | Its Y goes to | Its Z goes to |
+| --- | --- | --- | --- |
+| `top` | +X | +Y | +Z |
+| `bottom` | +X | -Y | -Z |
+| `front` | +X | -Z | +Y |
+| `back` | +X | +Z | -Y |
+| `right` | +Y | +Z | +X |
+| `left` / `side` | +Y | -Z | -X |
+
+- **What it reads:** `LayerName` and `LayerColor`, for the layer of the
+  instance, and the lines above. A shape, a size or an edge block is not used.
+  `subtract`, `union` and `inlay` are ignored with a warning: an import is
+  placed as it is and takes no part in the cuts of its element.
+- **Like any part,** it is owned by its header: a step can select it, and
+  `Screws[1]` is its second instance. One header cannot import and run steps.
+- **The block** is named after its file. Running the list again brings that
+  block up to date and adds no second one, so instances an earlier run placed
+  change with it. A block of that name that no list made is left alone, and the
+  new one gets a number: `screw.stl (2)`.
+
+In a linked model, an object on a hidden layer is left out of the box. An object
+that is hidden by itself still counts: a link does not carry that state.
+
+This line is not the `Import` route of the `ListModeling` command, which picks
+a list file and runs it (see [Usage](usage.md)).
+
 ## Element types
 
 | Type | Family | Behavior |
@@ -1457,6 +1528,8 @@ helix.
 [examples/bracket.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/bracket.md) draws a bracket from points with a
 rounded end, fillets its top edges edge by edge, cuts a row of holes from one
 part, and inlays a label strip in its face.
+[examples/assembly.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/assembly.md) imports two of the lists above
+as blocks, a plate with feet and two brackets, and builds a spacer between them.
 
 A longer walk-through of writing a parts list, with small standalone scripts
 that build one in Rhino and in FreeCAD:
@@ -1482,7 +1555,11 @@ part is built:
   any action word that cannot be read in a sequence), a target that names
   nothing or an index past its end, a step with nothing selected that it can
   work with, and a cut that fails twice; any of them stops its header. The rest
-  of the list still runs.
+  of the list still runs. So are an `Import` of a file whose ending cannot be
+  imported, of a file that is missing or cannot be read, of a list that would
+  import itself or lies more than eight lists deep, of a list that builds
+  nothing, and an `Import` on a header that runs steps. The errors of an
+  imported list are reported with its file name in front.
 - **Warning**: a value could not be read but resolves to a documented default,
   so the part is still built. An unknown color, orientation, shape or action, a
   position with the wrong number of values, extra action words, a square whose
@@ -1499,12 +1576,16 @@ part is built:
   steps written on a container, in an element's defaults or under a group
   reference, selected objects of a kind a step cannot use, and a step's cutter
   that reaches no selected solid. An unknown action word names the closest
-  known word when one is near.
+  known word when one is near. So are `subtract`, `union` or `inlay` on an
+  import, a unit on `rotation`, and an imported list that changed objects
+  that were in the model before.
 - **Info**: ignored lines, assumed defaults, a repeated container whose lines
   only change its values, a part mentioned twice in one element, a shape,
   dimensions or position written on a sequence, which steps do not use, a
   second document block, an unknown document line, and `turns` or `pitch` on a
-  shape other than a helix.
+  shape other than a helix. So are a shape, a size or an edge block on an
+  import, `rotation` on a part that imports nothing, and a block that got a
+  number after its name.
 
 Booleans with a solid about as thin as the model's absolute tolerance can fail,
 or worse, succeed with the wrong shape. When the run warns about one, a finer

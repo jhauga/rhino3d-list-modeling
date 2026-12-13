@@ -65,6 +65,11 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
+- [ ] Try the build of 0.0.0-alpha.3.1.0 on the branch `feature`, then commit, merge into `main`, push and release it
+- [ ] Try `listModeling --assemble` with a real AI tool, once for each `type` (`tests/listModeling/configFiles/assemble-model`, `assemble-assembly` and `assemble-both`), and build the three lists in Rhino
+- [ ] Look at an imported part beside its file in Rhino: the size, the place of its center, each `orientation`, and `rotation`
+- [ ] Verify by hand that one undo takes back a run that imported files, with the blocks it made
+- [ ] Look at the site's top bar with nine links, once the pages are pushed
 
 ## Found Issues
 
@@ -82,6 +87,9 @@ Next version: patch.
 - [ ] A part in a surface element (`Loft`, ...) is still asked for a depth, although only its profile is built
 - [ ] A `BooleanUnion` leaves the coplanar faces of the merged solids as separate faces
 - [ ] A cutter that lies wholly inside the solid it should cut, such as the inner solid of a closed hollow body written before the opening that leads into it, cuts nothing; with other cutters in the element the run gives no warning and the part comes out solid
+- [ ] An object that is hidden by itself in a Rhino model comes along when the model is imported: a link does not carry that state, so the object is in the block and moves the center the file is placed by; only an object on a hidden layer is left out
+- [ ] Assemble measures a Rhino model that has blocks in it without what the blocks hold, so the AI is told a box that is too small, while the plugin places the file by its whole box
+- [ ] The shapes inside the block of an imported STEP file lie on the layer that was current when the list ran, not on the layer of the part that imports the file
 
 ## Improvements
 
@@ -118,6 +126,12 @@ Next version: minor.
 - [ ] A start angle for a helix and an angle for a partial revolve
 - [ ] An arc by center and radius in `points`; `cornerRadius` on outlines from points
 - [ ] Edge blocks on pipes and revolved parts
+- [ ] An import as a cutter or as part of a union (`subtract`, `union` with `Import`)
+- [ ] Linked blocks for mesh and STEP files, so a changed file shows without a new run
+- [ ] A unit for one mesh file (`importUnits: mm`), for a list in other units
+- [ ] Pick layers or named objects of an imported model, instead of the whole file
+- [ ] `scale` and `mirror` for an import
+- [ ] `GenerateFromSelection` writes `Import` for a block instance that a list placed
 
 ## New Ideas
 
@@ -128,7 +142,7 @@ Next version: minor.
 - [ ] Surface elements: `Loft` from parts at increasing `offset`, then `Sweep1`, `Sweep2`, `Patch`, `Cap` (solids of revolution exist as the `revolve` action)
 - [ ] `blendEdge` blocks on the `filletEdge` pattern
 - [ ] `select: all` in a `filletEdge` block for every edge of the part
-- [ ] Transform properties: `rotation` about the depth axis, `mirror`
+- [ ] `rotation` for every part, and `mirror`; an import has `rotation` already
 - [ ] Repeat syntax for patterns (`repeat: 4 along x every 10mm`); `positions` lists places one by one today
 - [ ] Variables at the top of a list (`$thickness = 3mm`) reused in parts
 - [ ] JSON and XML list formats behind the same document model
@@ -136,7 +150,7 @@ Next version: minor.
 - [ ] Positions measured from a selected solid (`z-position: top` of the solid being cut), so pockets follow the solid instead of a typed number
 - [ ] Template headers that only hold values and are never built themselves, made to be reused
 - [ ] A group reference with a transform (`mirror: z`, `move: 0, 0, 1`) to place a copy of a group, such as the same pads on the other face
-- [ ] `include:` another list file so shared definitions live in one place
+- [ ] `include:` another list file so shared definitions live in one place (`Import` brings a list in as a block, not its definitions)
 - [ ] Partial through cuts: `depth: through-first` (stop at the first solid) and `depth: to <part>`
 - [ ] A `command` step that runs any Rhino command with typed input, for what the syntax does not cover
 - [ ] `as: <name>` on a step, to name what it makes
@@ -144,12 +158,15 @@ Next version: minor.
 - [ ] A dry run that lists what each step would select and change
 - [ ] `mirror` for a part or a group, so one half of a symmetric model is written once
 - [ ] Non-uniform `scale` and a rail revolve, for sculpted parts
+- [ ] A report of the parts that run into each other after an assembly list ran
+- [ ] `position` of an import measured from another import (`on: Shelf`, `beside: Bracket`), so an assembly needs fewer typed numbers
 
 ## List From Image
 
 Work on the `listModeling` command line tool in `tools/listModeling`: List
 From Image, the job that writes the first draft of a list from a picture or a
-model file, and the jobs beside it, `--run` and `--new`.
+model file, Assemble, which writes a list from the parts of an assembly, and
+the jobs beside them, `--run` and `--new`.
 
 Next version: minor.
 
@@ -170,6 +187,18 @@ Next version: minor.
 - [ ] `--new` that copies the named pictures into `img`
 - [ ] `**` and a wildcard in a folder part of an image path
 - [ ] A pattern for `--config` itself, to run several config folders in one call
+- [ ] Assemble: `--sketch` and `--type` on the command line
+- [ ] Assemble: `--new` for an assembly, with `parts` and `sketch` folders and `assemble: true`
+- [ ] Assemble: measure a list part in Rhino before the AI call, so its box is a number and not an estimate
+- [ ] Assemble: the exact box of a STEP part; the summary reads points today
+- [ ] Assemble: one list file for each part that is only a picture, imported by the main list
+- [ ] Assemble: a second call that looks at the built assembly and moves the parts that sit wrong
+- [ ] Assemble: teach the assemble texts from real runs; they were written without one
+- [ ] Assemble: `type: both` that writes the new part as a list file of its own and imports it, so the part can be used again
+- [ ] `--run` for several lists in one call, and for a pattern (`lists/*.md`)
+- [ ] `--run` that saves a picture of what was built, for a check without opening Rhino
+- [ ] `--new` with a template of the person's own (`--from <folder>`)
+- [ ] Stop reading the settings folder of the old name `list-from-image`, once a release note has said so
 
 ## Documentation
 
@@ -185,6 +214,8 @@ weight, so the section has no version line: each one is queued with
 - [ ] Add CONTRIBUTING.md with build, test, and style notes
 - [ ] Draw the logo and the icon as SVG sources in docs/assets/, and export the icon and the favicon from them
 - [ ] A "skip to content" link in the site's top bar, so a keyboard reaches the page without passing every link
+- [ ] A picture of an assembly made by a list, for docs/assemble.md, in docs/assets/
+- [ ] Quickstart and cheatsheet pages for Install and for Development
 
 ## Testing
 
@@ -198,6 +229,7 @@ each one is queued with `- From: version.control = null`.
 - [ ] Add a millimeter template run so unit conversion is covered in both directions
 - [ ] Report timings per case so a slow suite is visible
 - [ ] Capture the panel alone rather than the whole Rhino window in the UI screenshot
+- [ ] A test that a quickstart and a cheatsheet name no option or property their full page does not have
 
 ### New Tests
 
@@ -214,6 +246,10 @@ each one is queued with `- From: version.control = null`.
 - [ ] A millimeter run of the progress list
 - [ ] Verify `GenerateFromSelection` on meshes and on rotated geometry
 - [ ] The Save As window driven by UI automation, so the name in its box is tested and not only seen
+- [ ] A linked model that changes on disk between two runs of a list
+- [ ] An import in a millimeter model and in an inch model, for every kind of file
+- [ ] The on-request `image` suite for an assembly: the three live cases, checked and built
+- [ ] `--new`, `--run` and the image patterns on a path with spaces and on another drive
 
 ## Packaging and Release
 

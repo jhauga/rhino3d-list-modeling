@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { LAST_ANSWER_FILE } from '../src/answer.mjs';
 import { CLOSING_LINE } from '../src/prompt.mjs';
 import { AI_TOOL_NAMES } from '../src/resolve.mjs';
+import { startProgram } from '../src/spawn.mjs';
 import { adapterFor, commandLine, extraArguments, locateProgram, programVariable } from '../src/tools/index.mjs';
 import { claudeVersion, effortWord, hyphenAfterVendor } from '../src/tools/names.mjs';
 import { FAILURE_EXIT_CODE, FAILURE_LINES, GOOD_LIST, IS_ERROR_TEXT, PROSE_ANSWER } from './fakes/answers.mjs';
@@ -518,6 +519,21 @@ test('an answer that is no list fails the run, and the answer is saved for the p
   assert.equal(fs.readFileSync(saved, 'utf8'), PROSE_ANSWER);
 });
 
+test('with --timeout none the AI tool is started with no time limit, and the run works as any other', async (t) => {
+  const seen = [];
+  const overrides = {
+    startProgram: (job) => {
+      seen.push(job.timeoutMs);
+      return startProgram(job);
+    },
+  };
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude', '--timeout', 'none'], { overrides });
+
+  assert.equal(result.code, 0, result.err);
+  assert.ok(result.out.includes('# Document'), result.out);
+  assert.deepEqual(seen, [0], 'one call, and 0 means no limit to startProgram');
+});
+
 test('an AI tool that takes longer than the timeout is stopped, and the run fails', async (t) => {
   const started = Date.now();
   const result = await runWithFake(t, ['plate.png', '-a', 'claude', '--timeout', '1'], { answer: 'sleep' });
@@ -525,7 +541,7 @@ test('an AI tool that takes longer than the timeout is stopped, and the run fail
 
   assert.equal(result.code, 1);
   assert.equal(result.out, '');
-  assert.ok(result.err.endsWith('listModeling: claude failed: it did not answer within 1 second and was stopped. --timeout sets a longer time.\n'), result.err);
+  assert.ok(result.err.endsWith('listModeling: claude failed: it did not answer within 1 second and was stopped. --timeout, or timeout in the prompt.md, sets a longer time; none sets no limit.\n'), result.err);
   assert.ok(took < 15000, `the run took ${took} ms`);
 
   // The program is gone, not left to finish on its own.

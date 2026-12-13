@@ -18,6 +18,10 @@ program you start by typing in a terminal such as PowerShell). The tool is in
 the folder `tools/listModeling`. Its other two jobs, building a list in Rhino
 and making a config folder, are on the [Command Line](command-line.md) page.
 
+Here every file you name is a view of **one** part. When your files are
+several parts that belong together, use [Assemble](assemble.md): the same
+command, with each file read as a part of its own.
+
 ## What it does
 
 1. You name one or more files that show one part or one assembly.
@@ -58,7 +62,7 @@ Read this before the first run, because your files leave your computer.
 Every call uses your own plan or credit with the AI service. The tool adds
 nothing to that and has no account of its own.
 
-- Each call sends about 70,000 characters of reference text, plus your files.
+- Each call sends about 75,000 characters of reference text, plus your files.
 - A small, quick model answers in seconds. A large model at a high effort can
   take five to ten minutes for a part with several features.
 - When the check finds an error, the list goes back to the AI once. That is a
@@ -256,6 +260,9 @@ A path written without `-i` is an image too. Different kinds can be mixed: a
 screenshot together with the model it was taken from gives the AI the look
 and the exact numbers.
 
+Files that show different parts are not views. Name them as the parts of an
+assembly, with [Assemble](assemble.md).
+
 When the views are in one folder, you do not have to name them one by one. A
 pattern takes every file whose name fits it, and a folder takes every file in
 it:
@@ -309,17 +316,28 @@ node tools/listModeling --new C:\Projects\sample\bracket
 [A new config folder](command-line.md#a-new-config-folder) has everything
 `--new` can fill in for you.
 
+The `prompt.md` that `--new` writes also holds the line `- assemble: false`.
+It says that the files of `image` are views of one part, which is what this
+page is about. Leave it as it is. Changed to `assemble: true`, it makes the
+folder one of an [assembly](assemble.md).
+
 How the file is read:
 
 - Every setting is a bullet of the form `key: value`. The keys are
-  `ai-tool`, `model`, `effort`, `image`, `output` and `prompt`. Each one can
-  be left out.
+  `ai-tool`, `model`, `effort`, `timeout`, `image`, `output` and `prompt`.
+  Each one can be left out.
+- Three more keys belong to [Assemble](assemble.md): `assemble`, `type` and
+  `sketch`. Without `assemble: true`, the lines `type` and `sketch` are
+  skipped, with a note.
 - `image` takes one path on its line, or one path on each bullet under it.
   A path can also be a pattern such as `img/*.png`, or a folder such as
   `img/`, which stands for every file in it.
 - `prompt` can go on over the indented lines under it.
 - `output` names the list file. Left out, or written as `stdout`, the list
   is printed.
+- `timeout` is how long the AI call may take, in seconds, as `--timeout`
+  sets it: `- timeout: 1800` gives it 30 minutes. `- timeout: none` sets no
+  limit. Left out or empty, the limit is 900 seconds (15 minutes).
 - A path that does not start at a drive is taken **from the config folder**,
   not from the folder you are in. So the folder can be moved or shared with
   its drawings inside. A full path is used as it is, and `~` stands for your
@@ -347,6 +365,11 @@ then `prompt.md`, then the saved settings, then the AI tool's own default.
 
 Good to know:
 
+- A model file given here is something to read sizes from. The list models
+  the part again, as shapes of its own. To have a list bring the file itself
+  into Rhino, at its place among other parts, see [Assemble](assemble.md).
+- A list (`.md`) is not an image. It can be a part of an assembly, and the
+  message for a `.md` file says so.
 - A Rhino model needs Node.js 22 or later and the `npm install` of "Getting
   started". Only objects on visible layers are listed. In a model with more
   than 60 objects, the 60 largest are listed and a line says how many were
@@ -507,6 +530,9 @@ Two more things help when a run fails outright:
 - It does not talk to an AI service by itself. It needs one of the four AI
   command line tools.
 - It makes one list for one part or assembly in each run.
+- It does not put a file you gave into the list. Every shape in the list is
+  modeled from what the files show. [Assemble](assemble.md) writes a list
+  that brings the files in.
 - It does not read `.3mf`, `.3ds`, `.dxf`, `.dwg` or `.iges` files.
 - It is not made for photos of real objects. A photo may work, but drawings,
   sketches, screenshots and models are what it was tried with.
@@ -536,6 +562,7 @@ tools/
       resolve.mjs           merges flags, prompt.md, saved settings and defaults
       expandImages.mjs      turns a pattern or a folder into the files of the run
       inputs.mjs            file kinds, first bytes, limits, staging
+      assemble.mjs          an assembly run: parts and sketches, the list parts, the paths in the list
       prepare/              svg, pdf, model3dm, mesh, digest, render
       prompt.mjs            builds the text sent to the AI tool
       answer.mjs            takes the list out of the answer
@@ -549,6 +576,7 @@ tools/
       run.mjs               the whole flow; every side effect is passed in
     rhino/run_list.py       --run: the script that runs inside Rhino
     prompts/guide.md        what the AI is told about writing a list
+    prompts/assemble*.md    what the AI is told in an assembly run, by its type
     test/                   node --test files, a fake AI tool, a fake Rhino, the live runner
   listCheck/                console program that compiles Core/Syntax
 ```
@@ -569,6 +597,24 @@ reference and the examples are read from the repository at run time, found
 from the script's own location. The guide is where modeling advice for the
 AI belongs; `test/prompt.test.mjs` fails when the guide puts a term in
 backticks that `docs/syntax.md` does not hold.
+
+An assembly run ([Assemble](assemble.md)) is the same run with these
+differences, all of them in `src/assemble.mjs` and `src/prompt.mjs`:
+
+- The files of `image` are parts and the files of `sketch` are sketches. The
+  prompt writes them under `<parts>` and `<sketches>` in place of `<inputs>`,
+  and says for each part whether a list can import it.
+- A `.md` or `.txt` part is the kind `list`. It is read with the checker
+  before anything is staged, and is sent as its text.
+- The texts of `prompts/assemble*.md` for the run's `type` stand between the
+  guide and the syntax reference: `assemble.md` for every type, then
+  `assemble-type-<type>.md`, `assemble-new-part.md` for `model` and `both`,
+  and `assemble-placing.md` for `assembly` and `both`.
+- `examples/assembly.md` is a fourth example for `assembly` and `both`.
+- The summary of a model or a mesh has one more line, `Whole model:`, with
+  the box around everything the plugin would place and its center.
+- The AI writes the file name of a part after `Import`. After the check the
+  command writes the path of the part in its place.
 
 The command lines, each started in the staging folder:
 
@@ -599,16 +645,20 @@ Environment variables:
 The checker on its own:
 
 ```text
-dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll [--json] <file | ->
+dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll [--json] [--base <folder>] <file | ->
 dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll --file-name <text>
 ```
 
 It prints one line for each diagnostic and one summary line, and exits with
 0 without errors, 1 with errors and 2 when the list cannot be read. With
 `--json` the report also holds `fileName`, the model the list names with
-`FileName`, or `null`. `--file-name` reads no list: it prints
-`{"fileName":"bracket.3dm"}` for a name, or `{"problem":"..."}` with exit
-code 1 for one that cannot be a file name.
+`FileName`, or `null`; `elements` and `parts`, two counts; and `imports`, one
+entry for each part that imports a file. `--base` names the folder where the
+relative `Import` paths of the list start. `--file-name` reads no list: it
+prints `{"fileName":"bracket.3dm"}` for a name, or `{"problem":"..."}` with
+exit code 1 for one that cannot be a file name.
+[The list checker](command-line.md#the-list-checker) on the Command Line page
+has every member of the report.
 
 Tests: `powershell -File tests\run-tests.ps1 -Suite tool` builds the checker
 and runs `node --test` in `tools/listModeling`. It starts no AI tool. The

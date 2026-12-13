@@ -13,7 +13,7 @@ import { PROMPT_FILE_NAME, parsePromptFile } from './configFolder.mjs';
 import { EXIT, usageError } from './errors.mjs';
 import { looksLikePatternOrFolder } from './expandImages.mjs';
 import { SUPPORTED_EXTENSIONS } from './inputs.mjs';
-import { meansStandardOutput, parseAiTool, parseEffort, resolvePath } from './resolve.mjs';
+import { NO_TIME_LIMIT, meansStandardOutput, parseAiTool, parseEffort, resolvePath } from './resolve.mjs';
 
 /** The folder for the pictures that a new config folder gets. */
 export const IMAGE_FOLDER_NAME = 'img';
@@ -65,6 +65,15 @@ export function newFolder(flags, saved, io) {
     warn(`"${word}" is not an effort the command knows, so the effort line is left empty.`);
   });
 
+  // A time limit is written as a number of seconds, or as none.
+  let timeout = '';
+  const timeoutProblem = flags.problems.find((problem) => problem.option === 'timeout');
+  if (timeoutProblem) {
+    warn(`${timeoutProblem.message} The timeout line is left empty.`);
+  } else if (flags.timeoutSeconds !== undefined) {
+    timeout = flags.timeoutSeconds === NO_TIME_LIMIT ? 'none' : String(flags.timeoutSeconds);
+  }
+
   const images = [];
   for (const image of flags.images) {
     if (image === '') {
@@ -88,8 +97,12 @@ export function newFolder(flags, saved, io) {
   for (const option of noPlaceInAPromptFile(flags, problems)) {
     warn(`${option} has no place in a prompt.md and is left out.`);
   }
+  // A new prompt.md is never one of an assembly: that is a choice for the person to make.
+  if (flags.assemble !== undefined) {
+    warn('--assemble has no place in a new prompt.md, which starts with assemble: false. Change the line by hand for an assembly.');
+  }
 
-  const values = { aiTool, model, effort, images, output, prompt };
+  const values = { aiTool, model, effort, timeout, images, output, prompt };
   const text = promptFileText(titleOf(paths.basename(folder)), values);
   for (const key of keysThatReadBackDifferently(text, values)) {
     warn(`The ${key} line of the prompt.md does not read back the way it was given. Look at it before you use the folder.`);
@@ -148,16 +161,29 @@ export function titleOf(folderName) {
 /**
  * The text of a prefilled prompt.md. A value that is not there leaves its line with
  * nothing after the colon. No line ends in a space, and the text ends with one newline.
+ * The line `timeout` comes after `effort`, empty unless --timeout gave a value, so that
+ * the key can be seen. The line `assemble: false` is always there: a new folder is for a
+ * list from pictures until its owner says otherwise. The lines `sketch` and `type` belong
+ * to an assembly and are not written.
  *
  * @param {string} title
- * @param {{ aiTool: string, model: string, effort: string, images: string[], output: string, prompt: string }} values
+ * @param {{ aiTool: string, model: string, effort: string, timeout?: string, images: string[], output: string, prompt: string }} values
  * @returns {string}
  */
-export function promptFileText(title, { aiTool, model, effort, images, output, prompt }) {
+export function promptFileText(title, { aiTool, model, effort, timeout = '', images, output, prompt }) {
   const line = (key, value) => (value === '' ? `- ${key}:` : `- ${key}: ${value}`);
   const quoted = (value) => (value === '' ? '' : `"${value}"`);
 
-  const lines = [`# ${title}`, '', line('ai-tool', aiTool), line('model', model), line('effort', effort), '- image:'];
+  const lines = [
+    `# ${title}`,
+    '',
+    line('ai-tool', aiTool),
+    line('model', model),
+    line('effort', effort),
+    line('timeout', timeout),
+    '- assemble: false',
+    '- image:',
+  ];
   for (const image of images) lines.push(`  - "${image}"`);
   lines.push(line('output', quoted(output)));
 
@@ -179,6 +205,8 @@ function keysThatReadBackDifferently(text, values) {
   if (!same(read.aiTool, values.aiTool)) keys.push('ai-tool');
   if (!same(read.model, values.model)) keys.push('model');
   if (!same(read.effort, values.effort)) keys.push('effort');
+  if (!same(read.timeout, values.timeout)) keys.push('timeout');
+  if (read.assemble !== 'false') keys.push('assemble');
   const images = read.images ?? [];
   if (images.length !== values.images.length || images.some((image, index) => image !== values.images[index])) keys.push('image');
   if (!same(read.output, values.output)) keys.push('output');
@@ -213,7 +241,6 @@ function noPlaceInAPromptFile(flags, problems) {
   if (flags.config !== undefined) options.push('--config');
   if (flags.run !== undefined) options.push('--run');
   if (flags.close) options.push('--close');
-  if (flags.timeoutSeconds !== undefined || problems.has('timeout')) options.push('--timeout');
   if (!flags.check) options.push('--no-check');
   if (flags.repairRounds !== undefined || problems.has('repair-rounds')) options.push('--repair-rounds');
   if (flags.dryRun) options.push('--dry-run');

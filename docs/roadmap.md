@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.0.0
+## Current state: 0.0.0-alpha.3.1.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -74,6 +74,19 @@ Save As under that name when a person runs the list in a model with another
 name. An image can be given as a pattern or as a folder. The documentation
 site has a top bar, a page for the command, and a quickstart and a cheatsheet
 for each feature page. See [command-line.md](command-line.md).
+
+The eighth alpha is about parts that exist already. A header with an `Import`
+line brings a file into the model as a block and places it by its position
+lines: a Rhino model as a linked block, a mesh, a STEP file or another list as
+an embedded one. `orientation` turns the file, the new `rotation` spins it,
+and `positions` places it several times. The list checker looks for the files
+a list imports, so a missing one is found before Rhino starts. On that stands
+Assemble, the second form of the command's first job: with `assemble: true` in
+a `prompt.md`, or `--assemble`, the files are the parts of an assembly, and
+the AI writes the list of a new part that fits them, of the parts put
+together, or of both. The texts the AI gets for an assembly have not been
+tried with a real AI tool yet, so its lists are first drafts in the fullest
+sense. See [assemble.md](assemble.md) and [syntax.md](syntax.md#import).
 
 ## Expanding the syntax
 

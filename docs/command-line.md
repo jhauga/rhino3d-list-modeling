@@ -2,8 +2,9 @@
 
 `listModeling` is the command line tool of List Modeling (a program you start
 by typing in a terminal such as PowerShell). It does the work that happens
-outside Rhino: it writes a list from a picture, it has Rhino build a list and
-save the model, and it makes a folder for a run you want to repeat.
+outside Rhino: it writes a list from a picture or from the parts of an
+assembly, it has Rhino build a list and save the model, and it makes a folder
+for a run you want to repeat.
 
 If you want the steps without the reasons, read the
 [quickstart](command-line_quickstart.md). If you know the feature and want one
@@ -26,6 +27,17 @@ the plugin's command and is typed in Rhino's command line.
 One call does one job. `--new` wins over everything else on the line, then
 `--run`; a call with neither makes a list from a picture.
 
+The first job has a second form. With `--assemble`, or with the line
+`assemble: true` in a `prompt.md`, the files are the parts of an assembly and
+no longer views of one part:
+
+```text
+node tools/listModeling --assemble C:\Projects\sample\shelf
+```
+
+The list is then a new part that fits the parts, the parts put together, or
+both. [Assemble](assemble.md) explains it.
+
 ## What each job needs
 
 | Job | Needs |
@@ -41,6 +53,10 @@ once:
 ```text
 dotnet build tools/listCheck/ListCheck.csproj -c Release
 ```
+
+An assembly run needs what a list from a picture needs. When one of its parts
+is a list, it needs the checker too, because that list is read before the AI
+is asked.
 
 ### Three ways to call it
 
@@ -85,7 +101,7 @@ What you see in the terminal:
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.0.0):
+Rhino built the list (List Modeling 0.0.0-alpha.3.1.0):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
@@ -171,7 +187,7 @@ another program has nobody to answer a question. Then no question is asked:
 - `--close` closes Rhino when the model is saved. Use it in a script that
   builds several lists one after the other.
 - Rhino gets 300 seconds (5 minutes) to build and save. `--timeout <seconds>`
-  changes the limit.
+  changes the limit, and `--timeout none` takes it away.
 - `--dry-run` starts nothing and asks nothing. It prints the list file, what
   the checker found, the name and the path the model would get, the Rhino
   program and the command that would start it.
@@ -180,11 +196,39 @@ another program has nobody to answer a question. Then no question is asked:
 node tools/listModeling --run C:\Projects\sample\lists\bracket.md --close
 ```
 
+### A list that imports files
+
+A list can bring files into the model with [`Import`](syntax.md#import)
+lines: Rhino models, meshes, STEP files and other lists. `--run` builds such
+a list like any other.
+
+- A path that does not start at a drive starts at the folder of the list
+  file. So `- Import: parts/shelf.3dm` in `C:\Projects\sample\shelf\shelf-assembly.md`
+  names `C:\Projects\sample\shelf\parts\shelf.3dm`.
+- The checker looks for every file before Rhino is started. A file that is
+  not there is an error, with the line of its `Import` and the full path that
+  was looked for:
+
+  ```text
+  The checker found 1 error in the list:
+    error, line 9: Import: "C:\Projects\sample\shelf\parts\shelf.3dm" was not found.
+  The list has errors, so Rhino is not started and nothing is built.
+  ```
+
+- A list that is imported is read and checked too. Its errors stop the run
+  the same way, and the message names the file and the first of them.
+- In the saved model each file is a block. A Rhino model stays linked to its
+  file, so keep the files where they are, or move them together with the
+  list.
+- `--dry-run` shows what the checker found, missing files included, and
+  starts nothing.
+
 ### When the model is not saved
 
 | What happened | What the command does |
 | --- | --- |
 | The list has errors | Shows them and stops before Rhino is started. Exit code 3. |
+| A file the list imports is missing | The same: it is an error of the list. Exit code 3. |
 | The plugin is not installed in Rhino | Says where the install steps are. Exit code 2. |
 | The plugin in Rhino is older than the command | Names both versions. Build or install the plugin again and restart Rhino. Exit code 2. |
 | The list ran in Rhino with errors | Shows the plugin's summary. The model is not saved, because it is not what the list describes. Exit code 1. |
@@ -199,8 +243,8 @@ node tools/listModeling --run C:\Projects\sample\lists\bracket.md --close
   build into a model you have open, and it does not take a template by name.
   A list without a `units` line is read in the units of that template.
 - It takes a list file and nothing from the other jobs: an image, `--config`,
-  `--list-file`, `--prompt`, `--ai-tool`, `--model`, `--effort`, `--no-check`
-  and `--repair-rounds` do not go with it.
+  `--assemble`, `--list-file`, `--prompt`, `--ai-tool`, `--model`, `--effort`,
+  `--no-check` and `--repair-rounds` do not go with it.
 - It does not make the list. To go from a picture to a model, make the list
   first, read it, and then run it.
 
@@ -237,8 +281,8 @@ Made C:\Projects\sample\bracket
 Next: listModeling --config "bracket"
 ```
 
-The new `prompt.md` holds every key, and the ones the command knows a value
-for are filled in:
+The new `prompt.md` holds the keys of a list from a picture, and the ones the
+command knows a value for are filled in:
 
 ```text
 # Bracket
@@ -246,6 +290,8 @@ for are filled in:
 - ai-tool: claude
 - model: opus5.5
 - effort: extra
+- timeout:
+- assemble: false
 - image:
 - output:
 - prompt:
@@ -255,6 +301,13 @@ for are filled in:
   `Steel Bracket`, and `imageModel` gives `Image Model`.
 - `ai-tool`, `model` and `effort` come from your saved settings. With nothing
   saved, the three lines are there with nothing after the colon.
+- `timeout` is empty unless `--timeout` is given. Empty, one AI call may take
+  900 seconds. Write a number of seconds, or `none` for no limit.
+- `assemble: false` is always written. It says that the files of `image` are
+  views of one part. For an assembly, change the line to `assemble: true` by
+  hand, and add the lines `type` and `sketch` when you want them:
+  [Assemble](assemble.md#the-config-folder-and-its-promptmd) explains the
+  three.
 - Nothing is sent to an AI and nothing is saved. `--new` only writes the
   folder.
 
@@ -273,6 +326,8 @@ node tools/listModeling --new "steel bracket" -i drawings/bracket-top.png -i dra
 - ai-tool: claude
 - model: opus5.5
 - effort: extra
+- timeout:
+- assemble: false
 - image:
   - "drawings/bracket-top.png"
   - "drawings/bracket-side.png"
@@ -285,6 +340,7 @@ node tools/listModeling --new "steel bracket" -i drawings/bracket-top.png -i dra
 | `-a`, `--ai-tool` | `ai-tool`. Given here, it wins over the saved setting. |
 | `-m`, `--model` | `model` |
 | `-e`, `--effort` | `effort`, written as one of `low`, `medium`, `high`, `extra` or `max`. |
+| `--timeout` | `timeout`, as a number of seconds or `none`. |
 | `-i`, `--image`, and a path without a flag | One line under `image` for each, exactly as typed. |
 | `-l`, `--list-file` (or `-o`, `--output`) | `output`. `stdout` leaves the line empty, which means the list is printed. |
 | `-p`, `--prompt` | `prompt`. A description of several lines is written on the lines under the key. |
@@ -321,7 +377,9 @@ is 0:
 | An effort that is not one of the five levels | The `effort` line is left empty. |
 | An image of a kind that is not supported, or an empty path | It is left out. |
 | `-l` and `-o` with different values | The `output` line is left empty. |
-| `--config`, `--run`, `--close`, `--timeout`, `--no-check`, `--repair-rounds` or `--dry-run` | It has no place in a `prompt.md` and is left out. |
+| A `--timeout` that is not a number of seconds above 0, or `none` | The `timeout` line is left empty. |
+| `--config`, `--run`, `--close`, `--no-check`, `--repair-rounds` or `--dry-run` | It has no place in a `prompt.md` and is left out. |
+| `--assemble` | The line stays `assemble: false`. A new folder is never one of an assembly until you change the line. |
 | A value that would not read back the way it was given | The file is written, and the warning names the line to look at. |
 
 An option the command does not know is a wrong call with `--new`, as
@@ -335,13 +393,14 @@ everywhere.
 | `-l`, `--list-file <path>` | Write the list to this file. `-o` and `--output` mean the same. `stdout` means print it. |
 | `-p`, `--prompt <text>` | What the picture shows, sizes, anything that helps. |
 | `-c`, `--config <folder>` | Read everything from the folder's `prompt.md`. |
+| `--assemble [folder]` | The files of `image` are the parts of an assembly. Names the config folder as `--config` does, or stands alone beside `--config`. |
 | `-a`, `--ai-tool <name>` | `claude`, `copilot`, `codex` or `gemini`. |
 | `-m`, `--model <name>` | The model. |
 | `-e`, `--effort <level>` | `low`, `medium`, `high`, `extra` or `max`. |
 | `-n`, `--new <folder-name>` | Make a config folder: an empty `img` folder and a prefilled `prompt.md`. |
 | `-r`, `--run <list-file>` | Build the list in Rhino and save the model beside the list. |
 | `--close` | With `--run`: close Rhino when the model is saved. |
-| `--timeout <seconds>` | How long one AI call may take. The default is 900. With `--run`: how long Rhino may take. The default is 300. |
+| `--timeout <seconds>` | How long one AI call may take. The default is 900, and `none` sets no limit. A `prompt.md` can set it with `timeout`. With `--run`: how long Rhino may take. The default is 300. |
 | `--no-check` | Do not check the list with the parser. |
 | `--repair-rounds <n>` | How often a list with errors goes back to the AI. The default is 1. |
 | `--dry-run` | Print what would be sent and the command that would run. Call nothing. |
@@ -357,12 +416,13 @@ read it.
 | --- | --- |
 | `0` | A list was produced. With `--new`: the folder was made. With `--run`: the model was saved. |
 | `1` | The run failed: the AI tool failed, took too long, or answered with something that is not a list. With `--run`: Rhino did not build or save the model, or you cancelled the call. |
-| `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. With `--new`: no folder name, or a folder that exists. With `--run`: no checker, no Rhino, no plugin, or a model that exists with nobody at the terminal. |
-| `3` | The list was written, but the check still finds errors in it. With `--run`: the list has errors, so it was not built. |
+| `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. With `--new`: no folder name, or a folder that exists. With `--run`: no checker, no Rhino, no plugin, or a model that exists with nobody at the terminal. In an assembly run: no 3D model among the parts, two parts with one file name, a list named as a sketch, an `assemble` or `type` line with a word it cannot take, or a part that is a list while the checker is not built. |
+| `3` | The list was written, but the check still finds errors in it. With `--run`: the list has errors, or a file it imports is missing, so it was not built. In an assembly run: a part that is a list has errors or holds no part, so the AI was not asked. |
 
 One AI call may take 900 seconds (15 minutes). After that it is stopped and
-the run fails. `--timeout <seconds>` changes the limit. With `--run` the limit
-is for Rhino, and it is 300 seconds.
+the run fails. `--timeout <seconds>`, or the line `timeout` of a `prompt.md`,
+changes the limit, and `none` takes it away. With `--run` the limit is for
+Rhino, and it is 300 seconds.
 
 ## Settings from an earlier version
 
@@ -395,6 +455,62 @@ A value an option cannot take (an empty image path, `-l` and `-o` that differ,
 an empty `--config`, a bad `--timeout` or `--repair-rounds`) is collected
 while the arguments are read, in `flags.problems`. Every job but `--new` stops
 at the first one through `checkValues`; `--new` turns each into a warning.
+
+`--assemble` is no job of its own: it is the run that makes a list, with
+`src/assemble.mjs` deciding what each file is. The option names a folder or
+stands alone, and `parseArgs` has no option whose value may be left out. So a
+bare `--assemble` (the last word, or one before a word that starts with a
+dash) is given an empty value before the line is parsed, in `withBareAssemble`
+of `src/cli.mjs`. `flags.assemble` is there only when the option was given.
+
+### The list checker
+
+`tools/listCheck` compiles the plugin's `Core/Syntax` folder into a console
+program, so the command reads a list with the parser Rhino uses:
+
+```text
+dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll [--json] [--base <folder>] <file | ->
+dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll --file-name <text>
+```
+
+It prints one line for each diagnostic and one summary line, and exits with
+0 without errors, 1 with errors and 2 when the list cannot be read or the
+call was wrong.
+
+The checker looks on the disk for the files a list imports. A file that is
+missing is an error, and a list that is imported is read and checked too
+(`Core/Syntax/ImportCheck.cs`). A relative path starts at the folder `--base`
+names, and without `--base` at the folder of the list file. A list on standard
+input without `--base` has no folder: its relative paths are not looked for,
+and one info line says so.
+
+With `--json` the report is one object:
+
+```text
+{ "file": "shelf-assembly.md", "errors": 0, "warnings": 0, "infos": 0, "fileName": null, "diagnostics": [],
+  "elements": 1, "parts": 2,
+  "imports": [ { "line": 9, "header": "Shelf", "path": "parts/shelf.3dm", "kind": "model", "resolved": "<full path>", "found": true } ] }
+```
+
+| Member | Holds |
+| --- | --- |
+| `diagnostics` | One entry for each diagnostic: `level` (`error`, `warning` or `info`), `line` (0 when it belongs to no line) and `message`. |
+| `fileName` | The model the list names with `FileName`, ending in `.3dm`, or `null`. |
+| `elements`, `parts` | How many elements the list has, and how many parts they hold. Import parts and sequences are counted. |
+| `imports` | One entry for each part that imports a file: the `line` of its `Import` line, its `header`, the `path` as written, the `kind` (`model`, `mesh`, `step`, `list`, or `null` for an ending that cannot be imported), the full path as `resolved` (or `null`), and `found` (`true`, `false`, or `null` when the file was not looked for). |
+
+`--file-name` reads no list: it prints `{"fileName":"bracket.3dm"}` for a
+name, or `{"problem":"..."}` with exit code 1 for one that cannot be a file
+name.
+
+Who calls it, in `src/check.mjs`:
+
+| Caller | Call | Why |
+| --- | --- | --- |
+| `--run` | `checkList` with `baseFolder`, the folder of the list file | The files are looked for where Rhino will look for them. |
+| A list from a picture | `checkList` with `baseFolder`, the folder the list is written to | A list that goes to a file has a folder. One that is printed has none, and its relative paths are not looked for. |
+| An assembly run, for a part that is a list | `checkListFile` | The checker reads the file itself, so a list that imports itself is found. |
+| An assembly run, for the answer | `checkList` without a folder | The answer names parts by file name. The command judges those names itself (`judgeImports`), then writes the path of each part in their place (`resolveImports`): relative to the folder of the list file, or the full path when the list is printed or the part is on another drive. |
 
 ### How `--run` starts Rhino
 
@@ -434,7 +550,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.0.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.1.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended
@@ -449,6 +565,11 @@ window, which the command sees as "the time is up".
 
 A name typed at the terminal is read by `ListCheck --file-name <text>`, so the
 rules of `FileName` live in one place, `Core/Syntax/ModelFileName.cs`.
+
+The list is given to the checker with `--base` and the folder of the list
+file, so a file the list imports is looked for where the plugin will look for
+it. `RunFile` starts the relative `Import` paths of a list at the folder of
+its file as well.
 
 ### Environment variables
 
@@ -469,7 +590,9 @@ stand-in that reads the request and writes a report. A variable of its own,
 `plugin-missing`, `old-plugin`, `run-errors`, `save-failed`, `script-failed`,
 `saved-no-file`, `bad-report`, `no-report` or `never`. The questions are
 answered through `overrides.ask`. `test/newFolder.test.mjs` covers `--new`,
-and `test/expandImages.test.mjs` covers patterns and folders as images.
+`test/expandImages.test.mjs` covers patterns and folders as images, and
+`test/assemble.test.mjs` covers an assembly run, from the switch to the paths
+in the list.
 
 The `run` suite of `tests/run-tests.ps1` calls `--run` for real, in a Rhino it
 starts and closes. Both are described in

@@ -39,7 +39,7 @@ test('--new makes the folder, an empty img folder in it, and a prompt.md with ev
   assert.equal(result.out, made(folder, 'bracket'));
   assert.deepEqual(fs.readdirSync(folder).sort(), ['img', 'prompt.md']);
   assert.deepEqual(fs.readdirSync(path.join(folder, 'img')), []);
-  assert.equal(promptFile(folder), '# Bracket\n\n- ai-tool:\n- model:\n- effort:\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(folder), '# Bracket\n\n- ai-tool:\n- model:\n- effort:\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
   assert.equal(IMAGE_FOLDER_NAME, 'img');
 });
 
@@ -49,7 +49,7 @@ test('with settings saved, a new prompt.md starts with the AI tool, the model an
   const result = await runTool(t, ['--new', 'bracket'], { cwd: work, home });
 
   assert.equal(result.code, 0, result.err);
-  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool: claude\n- model: opus5.5\n- effort: extra\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool: claude\n- model: opus5.5\n- effort: extra\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
 });
 
 test('the options given with --new fill the prompt.md, in whatever order they come', async (t) => {
@@ -60,6 +60,8 @@ test('the options given with --new fill the prompt.md, in whatever order they co
     '- ai-tool: claude\n' +
     '- model: opus5.5\n' +
     '- effort: extra\n' +
+    '- timeout:\n' +
+    '- assemble: false\n' +
     '- image:\n' +
     '  - "drawings/bracket-top.png"\n' +
     '  - "drawings/bracket-side.png"\n' +
@@ -93,7 +95,7 @@ test('--new saves nothing, calls nothing and looks up no file', async (t) => {
   assert.deepEqual(fs.readdirSync(result.tmpdir), [], 'nothing is staged');
   assert.equal(
     promptFile(path.join(work, 'plate')),
-    '# Plate\n\n- ai-tool: codex\n- model: gpt5\n- effort: low\n- image:\n  - "top.png"\n  - "side.png"\n- output:\n- prompt:\n',
+    '# Plate\n\n- ai-tool: codex\n- model: gpt5\n- effort: low\n- timeout:\n- assemble: false\n- image:\n  - "top.png"\n  - "side.png"\n- output:\n- prompt:\n',
   );
 });
 
@@ -121,6 +123,18 @@ test('an effort is written in its plain form, whether it is given or saved', asy
   const home = await savedSettings(t, ['-e', 'xhigh']);
   await runTool(t, ['-n', 'saved'], { cwd: work, home });
   assert.match(promptFile(path.join(work, 'saved')), /^- effort: extra$/m);
+});
+
+test('--timeout fills the timeout line, as seconds or as none, and it reads back', async (t) => {
+  const work = tempDir(t);
+  for (const [name, given, written] of [['a', '1800', '1800'], ['b', ' 1.5 ', '1.5'], ['c', 'NONE', 'none'], ['d', 'none', 'none']]) {
+    const result = await runTool(t, ['-n', name, '--timeout', given], { cwd: work });
+    assert.equal(result.code, 0, result.err);
+    assert.equal(result.err, '', given);
+    const text = promptFile(path.join(work, name));
+    assert.match(text, new RegExp(`^- effort:\\n- timeout: ${written.replace('.', '\\.')}\\n- assemble: false$`, 'm'), given);
+    assert.equal(parsePromptFile(text).values.timeout, written, given);
+  }
 });
 
 test('images without a flag come first, then the --image ones, as typed', async (t) => {
@@ -175,7 +189,7 @@ test('what --new writes reads back as it was given', async (t) => {
   const work = tempDir(t);
   const result = await runTool(
     t,
-    ['-n', 'plate', 'views/top view.png', '-i', 'img/*.png', '-a', 'copilot', '-m', 'Haiku', '-e', 'medium', '-l', 'lists/plate list.md', '-p', 'An "L-shaped" plate, 5 thick.'],
+    ['-n', 'plate', 'views/top view.png', '-i', 'img/*.png', '-a', 'copilot', '-m', 'Haiku', '-e', 'medium', '--timeout', '1800', '-l', 'lists/plate list.md', '-p', 'An "L-shaped" plate, 5 thick.'],
     { cwd: work },
   );
   const read = parsePromptFile(promptFile(path.join(work, 'plate')));
@@ -186,6 +200,8 @@ test('what --new writes reads back as it was given', async (t) => {
     aiTool: 'copilot',
     model: 'haiku',
     effort: 'medium',
+    timeout: '1800',
+    assemble: 'false',
     images: ['views/top view.png', 'img/*.png'],
     output: 'lists/plate list.md',
     prompt: 'An "L-shaped" plate, 5 thick.',
@@ -332,7 +348,7 @@ test('an AI tool or an effort that is not known leaves its line empty, and a sav
       'Warning: "heroic" is not an effort the command knows, so the effort line is left empty.\n',
   );
   assert.equal(result.out, made(path.join(work, 'bracket'), 'bracket'));
-  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool:\n- model: opus5.5\n- effort:\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool:\n- model: opus5.5\n- effort:\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
 });
 
 test('an image that is not of a supported kind, or is empty, is left out with a warning', async (t) => {
@@ -383,10 +399,11 @@ test('an option a prompt.md cannot hold is left out, one warning each', async (t
   assert.equal(result.code, 0);
   assert.equal(
     result.err,
-    ['--config', '--run', '--close', '--timeout', '--no-check', '--repair-rounds', '--dry-run'].map((option) => `Warning: ${option} has no place in a prompt.md and is left out.\n`).join(''),
+    ['--config', '--run', '--close', '--no-check', '--repair-rounds', '--dry-run'].map((option) => `Warning: ${option} has no place in a prompt.md and is left out.\n`).join(''),
   );
   assert.equal(result.out, made(path.join(work, 'plate'), 'plate'));
-  assert.equal(promptFile(path.join(work, 'plate')), '# Plate\n\n- ai-tool:\n- model:\n- effort:\n- image:\n- output:\n- prompt:\n');
+  // --timeout has a line of its own.
+  assert.equal(promptFile(path.join(work, 'plate')), '# Plate\n\n- ai-tool:\n- model:\n- effort:\n- timeout: 60\n- assemble: false\n- image:\n- output:\n- prompt:\n');
   assert.deepEqual(fs.readdirSync(work).sort(), ['bracket.md', 'plate'], 'no model is built and nothing else is made');
 });
 
@@ -397,14 +414,15 @@ test('with --new no value of an option stops the call: a bad number is a warning
   assert.equal(result.code, 0);
   assert.equal(
     result.err,
-    ['--config', '--timeout', '--repair-rounds'].map((option) => `Warning: ${option} has no place in a prompt.md and is left out.\n`).join(''),
+    'Warning: --timeout takes a number of seconds above 0, or none, not "soon". The timeout line is left empty.\n' +
+      ['--config', '--repair-rounds'].map((option) => `Warning: ${option} has no place in a prompt.md and is left out.\n`).join(''),
   );
-  assert.ok(fs.statSync(path.join(work, 'plate', 'prompt.md')).isFile());
+  assert.match(promptFile(path.join(work, 'plate')), /^- timeout:$/m);
 
   // Without --new the same values are the wrong calls they always were.
   const timeout = await runTool(t, ['top.png', '--timeout', 'soon'], { cwd: work });
   assert.equal(timeout.code, 2);
-  assert.equal(timeout.err, 'listModeling: --timeout takes a number of seconds above 0, not "soon".\n');
+  assert.equal(timeout.err, 'listModeling: --timeout takes a number of seconds above 0, or none, not "soon".\n');
   const config = await runTool(t, ['-c', ''], { cwd: work });
   assert.equal(config.code, 2);
   assert.equal(config.err, 'listModeling: The --config folder is empty.\n');

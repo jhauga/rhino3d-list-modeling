@@ -20,7 +20,9 @@ folder of this repository. It always starts with `node tools/listModeling`.
 | `--version` | Shows the version. |
 
 To make a list from a picture, see the
-[List From Image quickstart](list-from-image_quickstart.md).
+[List From Image quickstart](list-from-image_quickstart.md). To make one from
+the parts of an assembly, see the
+[Assemble quickstart](assemble_quickstart.md).
 
 ## Before you start
 
@@ -80,6 +82,9 @@ The model is then saved as `board.3dm`, beside the list.
 - `The list file was not found`: check the path you typed after `--run`.
 - `--run reads the list with the list checker`: do step 3.
 - `The List Modeling plugin is not installed`: load the plugin in Rhino first.
+- `Import: "..." was not found`: the list brings in a file that is not there.
+  The path in the message is where the command looked. A path in a list starts
+  at the folder of the list file.
 - A question that says the model exists already: type `Y` to replace the
   file, or `N` to stop.
 - To see what would happen without starting Rhino, add `--dry-run`.

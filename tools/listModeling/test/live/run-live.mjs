@@ -113,6 +113,29 @@ const CASES = [
   },
   { name: 'plate-stl', what: 'the plate as an STL mesh, the path alone', args: () => [image('plate.stl'), ...FORMAT_RUN] },
   { name: 'plate-obj', what: 'the plate as an OBJ mesh, the path alone', args: () => [image('plate.obj'), ...FORMAT_RUN] },
+  // Assemble: the plate and the block are two parts of an assembly, once for each type.
+  // The checker reads each list from its own folder, so the files it imports are looked for.
+  {
+    name: 'assemble-model',
+    what: 'two parts, a mesh and a Rhino model: a list of a new part that fits them',
+    args: () => ['--config', config('assemble-model')],
+    output: listFile('assemble-model-list.md'),
+    parsesOnly: true,
+  },
+  {
+    name: 'assemble-assembly',
+    what: 'the same two parts: a list that imports each and puts it at its place',
+    args: () => ['--config', config('assemble-assembly')],
+    output: listFile('assemble-assembly-list.md'),
+    parsesOnly: true,
+  },
+  {
+    name: 'assemble-both',
+    what: 'the same two parts: a list that builds a new part and the finished assembly',
+    args: () => ['--config', config('assemble-both')],
+    output: listFile('assemble-both-list.md'),
+    parsesOnly: true,
+  },
 ];
 
 const { values: options } = parseArgs({

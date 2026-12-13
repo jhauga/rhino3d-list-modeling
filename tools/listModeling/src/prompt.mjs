@@ -12,6 +12,20 @@ export const TOOL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 /** The example lists that go into every prompt, in this order. */
 export const EXAMPLE_FILES = Object.freeze(['bracket.md', 'plate-with-feet.md', 'knob-and-spring.md']);
 
+/** The one example that imports. It follows the others in an assembly run that places parts. */
+export const ASSEMBLY_EXAMPLE_FILE = 'assembly.md';
+
+/**
+ * The texts an assembly run adds after the guide, by the `type` of the run, in the order
+ * they are read. The rules for a new part and the rules for placing stand in one file each,
+ * so a run that does both reads the same words as the two runs that do one.
+ */
+export const ASSEMBLE_TEXTS = Object.freeze({
+  model: Object.freeze(['assemble.md', 'assemble-type-model.md', 'assemble-new-part.md']),
+  assembly: Object.freeze(['assemble.md', 'assemble-type-assembly.md', 'assemble-placing.md']),
+  both: Object.freeze(['assemble.md', 'assemble-type-both.md', 'assemble-new-part.md', 'assemble-placing.md']),
+});
+
 /** The last line of every prompt. It repeats the rule for the answer. */
 export const CLOSING_LINE =
   'Return the list and nothing else: no sentence before it, no sentence after it, no code fence around it.';
@@ -30,6 +44,16 @@ const INPUT_TEXTS = {
 };
 const OTHER_TEXT = { tag: 'input_text', title: (input) => `Text made from input ${input.number}, ${quoted(input.name)}:` };
 
+// The same for a part or a sketch of an assembly run, which is counted among its own kind.
+const ASSEMBLY_TEXT_FORMS = {
+  svg: { tag: 'svg_source', title: (what, input) => `Source of ${what}, the SVG drawing ${quoted(input.name)}:` },
+  model3dm: { tag: 'model_inventory', title: (what, input) => `Inventory of ${what}, the Rhino model ${quoted(input.name)}:` },
+  mesh: { tag: 'model_inventory', title: (what, input) => `Inventory of ${what}, the ${input.label} ${quoted(input.name)}:` },
+  digest: { tag: 'file_digest', title: (what, input) => `Digest of ${what}, the ${input.label} ${quoted(input.name)}:` },
+  list: { tag: 'list_part', title: (what, input) => `Text of ${what}, the list ${quoted(input.name)}:` },
+};
+const OTHER_ASSEMBLY_TEXT = { tag: 'input_text', title: (what, input) => `Text made from ${what}, ${quoted(input.name)}:` };
+
 // The sentence that tells the AI how the files reach it, by the way its tool takes them.
 const HOW_FILES_ARRIVE = {
   // The AI opens each file itself, by the full path the prompt gives.
@@ -45,12 +69,17 @@ const HOW_FILES_ARRIVE = {
  * the example lists of the repository the tool sits in. They are read where they are
  * kept, so there is one source and no copy to keep in step.
  *
+ * An assembly run reads more: the texts of its `type`, which follow the guide, and for a
+ * run that places parts the example list that imports. Any other run reads what it
+ * always read, and its reference has no `assemble`.
+ *
  * @param {object} machine
  * @param {{ readFileSync: Function }} machine.fs
  * @param {string} [machine.toolDir] the tool's folder; the repository is two folders up
- * @returns {{ guide: string, syntax: string, examples: Array<{ name: string, text: string }> }}
+ * @param {'model' | 'assembly' | 'both'} [machine.assemble] the `type` of an assembly run
+ * @returns {{ guide: string, syntax: string, examples: Array<{ name: string, text: string }>, assemble?: string }}
  */
-export function loadReference({ fs, toolDir = TOOL_DIR }) {
+export function loadReference({ fs, toolDir = TOOL_DIR, assemble }) {
   const repository = path.resolve(toolDir, '..', '..');
   const read = (file, what) => {
     try {
@@ -62,10 +91,18 @@ export function loadReference({ fs, toolDir = TOOL_DIR }) {
       );
     }
   };
+  const examples = assemble === 'assembly' || assemble === 'both' ? [...EXAMPLE_FILES, ASSEMBLY_EXAMPLE_FILE] : EXAMPLE_FILES;
   return {
     guide: read(path.join(toolDir, 'prompts', 'guide.md'), 'The guide for the AI'),
+    ...(assemble === undefined
+      ? {}
+      : {
+          assemble: ASSEMBLE_TEXTS[assemble]
+            .map((name) => read(path.join(toolDir, 'prompts', name), `The text for an assembly run ${name}`).replace(/\s+$/, ''))
+            .join('\n\n'),
+        }),
     syntax: read(path.join(repository, 'docs', 'syntax.md'), 'The syntax reference'),
-    examples: EXAMPLE_FILES.map((name) => ({
+    examples: examples.map((name) => ({
       name,
       text: read(path.join(repository, 'examples', name), `The example list ${name}`),
     })),
@@ -92,7 +129,7 @@ export function loadReference({ fs, toolDir = TOOL_DIR }) {
 export function buildPrompt({ reference, staging, description, files = 'open' }) {
   const sections = [
     referenceSections(reference),
-    inputsSection(staging, files),
+    filesSection(reference, staging, files),
     descriptionSection(description),
     CLOSING_LINE,
   ];
@@ -121,7 +158,7 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
 
   const sections = [
     referenceSections(reference),
-    inputsSection(staging, files),
+    filesSection(reference, staging, files),
     descriptionSection(description),
     wrap(
       'list_to_correct',
@@ -137,7 +174,8 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
 
 /**
  * The parts of a prompt that are the same in every run: the guide, the reference and the
- * examples, each inside a tag of its own.
+ * examples, each inside a tag of its own. In an assembly run the texts of its `type`
+ * stand between the guide and the reference.
  *
  * @param {ReturnType<typeof loadReference>} reference
  * @returns {string}
@@ -145,9 +183,80 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
 export function referenceSections(reference) {
   return [
     wrap('guide', reference.guide),
+    ...(reference.assemble === undefined ? [] : [wrap('assemble_guide', reference.assemble)]),
     wrap('syntax_reference', reference.syntax),
     ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
   ].join('\n\n');
+}
+
+// What the run was given: the inputs of one object, or the parts and the sketches of an
+// assembly. A reference that was read for an assembly run says which.
+function filesSection(reference, staging, files) {
+  return reference.assemble === undefined ? inputsSection(staging, files) : assemblySections(staging, files);
+}
+
+// The parts of an assembly, then its sketches when it has any. Each part is another
+// object, and is named by the file name a list writes after Import.
+function assemblySections(staging, files) {
+  const parts = staging.inputs.filter((input) => input.role !== 'sketch');
+  const sketches = staging.inputs.filter((input) => input.role === 'sketch');
+
+  const partsIntro =
+    (parts.length === 1
+      ? 'The part below is the one part of the assembly that was given.'
+      : `The ${parts.length} parts below are the parts of the assembly. Each is a different object: a part is never another view of another part.`) +
+    (sketches.length === 0 ? '' : ` ${sketches.length === 1 ? 'A sketch follows' : `${sketches.length} sketches follow`} after the parts.`);
+  const sections = [groupSection({ tag: 'parts', title: 'Parts', word: 'Part', inputs: parts, intro: partsIntro, isPart: true, staging, files })];
+
+  if (sketches.length > 0) {
+    const sketchesIntro =
+      `${sketches.length === 1 ? 'The file below is a sketch. It shows' : `The ${sketches.length} files below are sketches. They show`} ` +
+      'the idea: how the parts might sit together, or what the thing to make might look like. ' +
+      'A sketch is rough: where a size in it and a size of a part or of the description disagree, the sketch gives way.';
+    sections.push(groupSection({ tag: 'sketches', title: 'Sketches', word: 'Sketch', inputs: sketches, intro: sketchesIntro, isPart: false, staging, files }));
+  }
+  return sections.join('\n\n');
+}
+
+// One group of files of an assembly run: its title, what it is, each file with what it is
+// and how it reaches the AI, and the text made from each.
+function groupSection({ tag, title, word, inputs, intro, isPart, staging, files }) {
+  const fileCount = inputs.reduce((total, input) => total + input.files.length, 0);
+  const lines = [title, '', intro];
+  if (fileCount > 0) lines.push(HOW_FILES_ARRIVE[files](fileCount === 1));
+
+  inputs.forEach((input, index) => {
+    lines.push('', `${word} ${index + 1}: ${quoted(input.name)}, ${describeInput(input)}`);
+    if (isPart) {
+      lines.push(
+        isImportable(input)
+          ? `  This part can be imported. Its file name, which is what a list writes after Import, is ${input.name}`
+          : '  This part cannot be imported.',
+      );
+    }
+    for (const file of input.files) {
+      const name = files === 'open' ? path.join(staging.folder, file.name) : files === 'at-names' ? `@${file.name}` : file.name;
+      lines.push(`  File: ${name}`);
+    }
+  });
+
+  inputs.forEach((input, index) => {
+    if (input.text === undefined) return;
+    const form = ASSEMBLY_TEXT_FORMS[input.kind] ?? OTHER_ASSEMBLY_TEXT;
+    lines.push('', form.title(`${word.toLowerCase()} ${index + 1}`, input), wrap(form.tag, tidy(input.text)));
+  });
+  return wrap(tag, lines.join('\n'));
+}
+
+/**
+ * Whether a part is a 3D model: a file a list can import. A Rhino model, a mesh, a STEP
+ * file and a list are; a picture, a drawing, a PDF and a G-code file are not.
+ *
+ * @param {{ kind: string, extension: string }} input
+ */
+export function isImportable(input) {
+  if (input.kind === 'model3dm' || input.kind === 'mesh' || input.kind === 'list') return true;
+  return input.kind === 'digest' && (input.extension === '.step' || input.extension === '.stp');
 }
 
 function inputsSection(staging, files) {
@@ -190,6 +299,9 @@ function describeInput(input) {
   }
   if (input.kind === 'digest') {
     return `${what}. It is given as text only: a digest of the numbers in it follows below. There is no picture of it, so the shape has to come from the other inputs and from the description.`;
+  }
+  if (input.kind === 'list') {
+    return `${what}. Its text follows below: what that list builds is the part. It is built in the units the list itself names.`;
   }
 
   if (input.kind === 'svg') {

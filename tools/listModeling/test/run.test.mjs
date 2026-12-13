@@ -284,7 +284,7 @@ test('the dry run shows what was resolved and where each value came from', async
       '          It is started in the staging folder and gets the prompt on standard input.',
       '          claude was not found on PATH: a real run would stop before this.',
       `List:     ${path.join(work, 'lists', 'plate.md')}`,
-      'Timeout:  900 seconds',
+      'Timeout:  900 seconds (the default)',
       'Check:    on, 1 repair round',
       'Description from the person:',
       '  An "L-shaped" plate, 5 thick.',
@@ -297,9 +297,13 @@ test('the dry run names standard output, the switches and an empty description',
   const result = await runTool(t, ['plate.png', '-a', 'gemini', '--no-check', '--timeout', '30', '--dry-run'], { samples: ['plate.png'] });
   assert.equal(result.code, 0);
   assert.match(result.out, /^List: {5}standard output$/m);
-  assert.match(result.out, /^Timeout: {2}30 seconds$/m);
+  assert.match(result.out, /^Timeout: {2}30 seconds \(from the command line\)$/m);
   assert.match(result.out, /^Check: {4}off$/m);
   assert.match(result.out, /^Description from the person:\n {2}\(none\)\n$/m);
+
+  const unlimited = await runTool(t, ['plate.png', '-a', 'gemini', '--timeout', 'none', '--dry-run'], { samples: ['plate.png'] });
+  assert.equal(unlimited.code, 0, unlimited.err);
+  assert.match(unlimited.out, /^Timeout: {2}none, no limit \(from the command line\)$/m);
 
   const rounds = await runTool(t, ['plate.png', '-a', 'gemini', '--repair-rounds', '2', '--dry-run'], { samples: ['plate.png'] });
   assert.match(rounds.out, /^Check: {4}on, 2 repair rounds$/m);

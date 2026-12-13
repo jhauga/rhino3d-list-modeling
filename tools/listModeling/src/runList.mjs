@@ -11,7 +11,7 @@ import { askChoice, askName, lineReader, personAtTerminal } from './ask.mjs';
 import { checkFileName, checkList, countText, diagnosticLines, locateChecker } from './check.mjs';
 import { USAGE, toolVersion } from './cli.mjs';
 import { EXIT, runError, usageError } from './errors.mjs';
-import { DEFAULTS, resolvePath } from './resolve.mjs';
+import { DEFAULTS, resolvePath, timeLimitText } from './resolve.mjs';
 import {
   OLD_PLUGIN_PROBLEM,
   REQUEST_VARIABLE,
@@ -76,7 +76,10 @@ export async function runList(flags, io) {
   } catch (error) {
     throw usageError(`The list file could not be read (${listFile}): ${error.message}`);
   }
-  const check = await checkList(listText, checker, machine);
+  // The relative import paths of a list start at the folder of the list file. A file the
+  // list imports and that is not there is an error, so the call ends before Rhino starts.
+  const listFolder = path.dirname(listFile);
+  const check = await checkList(listText, checker, machine, { baseFolder: listFolder });
   if (!check.ok) throw runError(`The list was not built: ${check.note.replace(/^The list is not checked: /, '')}`);
 
   const found =
@@ -92,7 +95,6 @@ export async function runList(flags, io) {
     throw runError(`The name could not be read: the checker did not work (${judged.broken}).`);
   };
 
-  const listFolder = path.dirname(listFile);
   const interactive = io.interactive ?? personAtTerminal();
   const rhino = findRhino({ env: io.env, platform: io.platform, cwd: io.cwd, fs: io.fs, queryRegistry: io.queryRegistry });
   const timeoutSeconds = flags.timeoutSeconds ?? DEFAULTS.runTimeoutSeconds;
@@ -212,10 +214,10 @@ export async function runList(flags, io) {
     // The Rhino that is stopped here is the one this call started, by its process id.
     if (flags.close) stopProcess(started.pid, io.platform);
     throw runError(
-      `Rhino did not report within ${seconds(timeoutSeconds)} (process id ${started.pid}).\n` +
+      `Rhino did not report within ${timeLimitText(timeoutSeconds)} (process id ${started.pid}).\n` +
         (flags.close
-          ? 'It was stopped, as --close asks. --timeout sets a longer time.'
-          : 'It is left open, so that you can see what it waits for. --timeout sets a longer time.'),
+          ? 'It was stopped, as --close asks. --timeout sets a longer time; none sets no limit.'
+          : 'It is left open, so that you can see what it waits for. --timeout sets a longer time; none sets no limit.'),
     );
   }
   if (outcome.ended) throw runError('Rhino ended without a report, so nothing is known about the model.');
@@ -281,6 +283,7 @@ function refuseOtherOptions(flags) {
   const others = [];
   if (flags.images.length > 0) others.push(flags.images.length === 1 ? 'an image' : 'images');
   if (flags.config !== undefined) others.push('--config');
+  if (flags.assemble !== undefined) others.push('--assemble');
   if (flags.listFile !== undefined) others.push('--list-file');
   if (flags.prompt !== undefined) others.push('--prompt');
   if (flags.aiTool !== undefined) others.push('--ai-tool');
@@ -351,7 +354,7 @@ function dryRunText({ listFile, listFolder, found, check, fallback, interactive,
   }
   lines.push(
     `Close:    ${close ? 'Rhino is closed when the model is saved' : 'Rhino stays open with the model'}`,
-    `Timeout:  ${seconds(timeoutSeconds)}`,
+    `Timeout:  ${timeLimitText(timeoutSeconds)}`,
   );
   return `${lines.join('\n')}\n`;
 }
@@ -375,8 +378,4 @@ function indented(lines) {
     .split(/\r?\n/)
     .map((line) => (line === '' ? '' : `  ${line}`))
     .join('\n');
-}
-
-function seconds(count) {
-  return `${count} ${count === 1 ? 'second' : 'seconds'}`;
 }

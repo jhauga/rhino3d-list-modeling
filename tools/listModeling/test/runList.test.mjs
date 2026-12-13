@@ -353,7 +353,7 @@ test('the time is up: exit 1 with the process id, and Rhino is left open', withC
   assert.ok(
     result.err.endsWith(
       `listModeling: Rhino did not report within 1 second (process id ${result.record.pid}).\n` +
-        'It is left open, so that you can see what it waits for. --timeout sets a longer time.\n',
+        'It is left open, so that you can see what it waits for. --timeout sets a longer time; none sets no limit.\n',
     ),
     result.err,
   );
@@ -367,7 +367,7 @@ test('the time is up with --close: the Rhino this call started is stopped', with
   assert.ok(
     result.err.endsWith(
       `listModeling: Rhino did not report within 1 second (process id ${result.record.pid}).\n` +
-        'It was stopped, as --close asks. --timeout sets a longer time.\n',
+        'It was stopped, as --close asks. --timeout sets a longer time; none sets no limit.\n',
     ),
     result.err,
   );
@@ -390,6 +390,60 @@ test('a list with errors is not built: its diagnostics, exit 3, and Rhino is not
   );
   assert.equal(result.record, null, 'the stand-in was never started');
   assert.equal(result.asked, 0);
+});
+
+// ---- the files a list imports -----------------------------------------------------------
+
+// The good list with one more header, which imports a file.
+const importingList = (file) => `${namedList('bracket')}\n## Screws\n\n- Import: ${file}\n- positions: (-50, -30), (50, -30)\n`;
+
+test('a file the list imports is looked for beside the list: when it is missing, exit 3 and Rhino is not started', withChecker, async (t) => {
+  const result = await runList(t, { list: importingList('parts/screw.stl') });
+
+  assert.equal(result.code, 3);
+  assert.equal(result.out, '');
+  assert.equal(
+    result.err,
+    'The checker found 1 error in the list:\n' +
+      `  error, line 32: Import: "${path.join(result.work, 'parts', 'screw.stl')}" was not found.\n` +
+      'The list has errors, so Rhino is not started and nothing is built.\n',
+  );
+  assert.equal(result.record, null, 'the stand-in was never started');
+  assert.equal(fs.existsSync(result.model('bracket.3dm')), false);
+});
+
+test('a file the list imports and that is there lets the list through to Rhino', withChecker, async (t) => {
+  const work = tempDir(t);
+  fs.mkdirSync(path.join(work, 'parts'));
+  fs.writeFileSync(path.join(work, 'parts', 'screw.stl'), 'solid screw\nendsolid screw\n');
+  const result = await runList(t, { work, list: importingList('parts/screw.stl'), argv: ['--close'] });
+
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.out, `${result.model('bracket.3dm')}\n`);
+  assert.ok(result.err.startsWith('The checker found nothing wrong with the list.\n'), result.err);
+  assert.notEqual(result.record, null, 'the stand-in was started');
+});
+
+test('a list that is imported and has errors stops the call too, with the name of that list', withChecker, async (t) => {
+  const work = tempDir(t);
+  fs.writeFileSync(path.join(work, 'foot.md'), LIST_WITH_ERROR);
+  const result = await runList(t, { work, list: importingList('foot.md') });
+
+  assert.equal(result.code, 3);
+  assert.equal(
+    result.err,
+    'The checker found 1 error in the list:\n' +
+      "  error, line 32: Import: \"foot.md\" has 2 errors. The first, at line 12: Part 'Plate' is missing: width.\n" +
+      'The list has errors, so Rhino is not started and nothing is built.\n',
+  );
+  assert.equal(result.record, null);
+});
+
+test('the dry run looks for the files a list imports too', withChecker, async (t) => {
+  const result = await runList(t, { list: importingList('parts/screw.stl'), argv: ['--dry-run'] });
+  assert.equal(result.code, 3);
+  assert.ok(result.out.includes(`error, line 32: Import: "${path.join(result.work, 'parts', 'screw.stl')}" was not found.`), result.out);
+  assert.equal(result.record, null);
 });
 
 // ---- the name, when the list gives none --------------------------------------------------
@@ -712,6 +766,10 @@ test('the dry run says which question a real run would ask, or what it would do 
   assert.equal(person.code, 0);
   assert.match(person.out, /\nModel: {4}bracket\.3dm \(the list has no FileName, so it is named after the list file\)\n {10}A real run asks at the terminal whether to take this name\.\n/);
   assert.match(person.out, /\nClose: {4}Rhino stays open with the model\nTimeout: {2}300 seconds\n$/);
+
+  const unlimited = await runList(t, { argv: ['--dry-run', '--timeout', 'none'], answers: [] });
+  assert.equal(unlimited.code, 0, unlimited.err);
+  assert.match(unlimited.out, /\nTimeout: {2}none, no limit\n$/);
 
   const script = await runList(t, { list: GOOD_LIST, argv: ['--dry-run'] });
   assert.match(script.out, /\n {10}With nobody at the terminal, a real run takes this name and says so\.\n/);

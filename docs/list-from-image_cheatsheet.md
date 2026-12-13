@@ -49,6 +49,9 @@ start with a dot, `Thumbs.db` and `desktop.ini` are left out.
 | Mesh | `.stl`, `.obj` |
 | CAD and print files | `.step`, `.stp`, `.gcode` |
 
+Every file is a view of one part. Files that are different parts, and a list
+(`.md`) as a part, belong to [Assemble](assemble_cheatsheet.md).
+
 ## The `prompt.md` of a config folder
 
 ```text
@@ -57,6 +60,7 @@ start with a dot, `Thumbs.db` and `desktop.ini` are left out.
 - ai-tool: claude
 - model: opus5.5
 - effort: extra
+- timeout: 1800
 - image: img/
 - output: "lists/bracket.md"
 - prompt: "A steel bracket, 3 mm thick, with two 6 mm holes."
@@ -64,6 +68,10 @@ start with a dot, `Thumbs.db` and `desktop.ini` are left out.
 
 - `node tools/listModeling --new <folder-name>` makes the folder, an empty
   `img` folder and the `prompt.md`.
+- `timeout` is the seconds one AI call may take, or `none` for no limit.
+  Left out or empty: 900.
+- The `prompt.md` of `--new` also holds `- assemble: false`. It can stay or
+  go. `true` makes the folder one of an assembly.
 - A path that does not start at a drive is taken from the config folder.
 - `output` left out, or written as `stdout`, prints the list.
 
@@ -76,7 +84,7 @@ start with a dot, `Thumbs.db` and `desktop.ini` are left out.
 | Text of an SVG drawing | 256 KB |
 | Pages of a PDF | 20 |
 | Size of a model, a mesh, a STEP file or a G-code file | 100 MB |
-| One AI call | 900 seconds; `--timeout <seconds>` changes it |
+| One AI call | 900 seconds; `--timeout <seconds>` or `timeout` in `prompt.md` changes it, and `none` takes it away |
 
 ## The check
 

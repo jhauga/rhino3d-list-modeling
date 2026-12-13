@@ -6,6 +6,8 @@
 //   _LIST_MODELING_FAKE_ANSWER   which answer to give: list, fenced, list-with-error,
 //                                  list-with-more-errors, list-with-warning, prose, empty,
 //                                  exit, sleep, is-error, denied, not-json.
+//                                  A name that starts with "@" is the path of a file whose
+//                                  text is the answer, for a list a test writes itself.
 //                                  Several names with commas between them are given call
 //                                  after call; the last one is repeated.
 //   _LIST_MODELING_FAKE_RECORD   a JSON file that gets one entry for each call: the
@@ -80,6 +82,10 @@ async function main(wanted, args) {
       process.stdout.write('Welcome! Please sign in first.\n');
       return 0;
     default:
+      if (name.startsWith('@')) {
+        say(fs.readFileSync(name.slice(1), 'utf8'));
+        return 0;
+      }
       if (!(name in TEXTS)) {
         process.stderr.write(`fake-ai: there is no answer named "${name}"\n`);
         return 64;

@@ -40,6 +40,7 @@ test('the live runner lists its cases without calling anything', () => {
     'progress-one', 'progress-shaded', 'progress-artistic', 'progress-views',
     'plate-svg', 'plate-pdf', 'plate-jpg', 'plate-gif', 'plate-views',
     'plate-stl', 'plate-obj',
+    'assemble-model', 'assemble-assembly', 'assemble-both',
   ]);
 });
 

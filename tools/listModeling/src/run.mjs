@@ -7,9 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { takeList } from './answer.mjs';
+import { checkListParts, checkParts, describeAssembly, gatherFiles, importNotes, judgeImports, resolveImports } from './assemble.mjs';
 import { checkList, countText, diagnosticLines, locateChecker, repairList } from './check.mjs';
 import { USAGE, checkValues, helpText, parseCommandLine, toolVersion } from './cli.mjs';
-import { readConfigFolder } from './configFolder.mjs';
+import { PROMPT_FILE_NAME, readConfigFolder } from './configFolder.mjs';
 import { oldVariableNotes } from './env.mjs';
 import { EXIT, ToolError, runError, usageError } from './errors.mjs';
 import { expandImages } from './expandImages.mjs';
@@ -17,7 +18,7 @@ import { classifyInputs, describeStaging, stageInputs } from './inputs.mjs';
 import { newFolder } from './newFolder.mjs';
 import { loadRhino3dm } from './prepare/model3dm.mjs';
 import { TOOL_DIR, buildPrompt, buildRepairPrompt, loadReference } from './prompt.mjs';
-import { AI_TOOL_NAMES, parseAiTool, parseEffort, resolveRequest, sourceText } from './resolve.mjs';
+import { AI_TOOL_NAMES, parseAiTool, parseEffort, resolvePath, resolveRequest, sourceText, timeLimitText } from './resolve.mjs';
 import { runList } from './runList.mjs';
 import { describeSettings, oldSettingsPath, readSavedSettings, saveSettings, settingsPath } from './settings.mjs';
 import { findProgram, runProgramSync, startProgram } from './spawn.mjs';
@@ -120,7 +121,9 @@ async function main(argv, io) {
   if (flags.run !== undefined) return runList(flags, io);
   if (flags.close) throw usageError(`--close goes with --run and with nothing else.\nUsage: ${USAGE.run}`);
 
-  if (flags.images.length === 0 && flags.config === undefined) {
+  // The config folder: the one --config names, or the one --assemble names or means.
+  const configWritten = configFolderOf(flags, io);
+  if (flags.images.length === 0 && configWritten === undefined) {
     return withoutAnImage(flags, where, io, note);
   }
 
@@ -129,8 +132,8 @@ async function main(argv, io) {
   if (saved.problem) note(`the settings file is ignored (${saved.file}): ${saved.problem}.`);
 
   let configFolder;
-  if (flags.config !== undefined) {
-    configFolder = readConfigFolder(flags.config, io);
+  if (configWritten !== undefined) {
+    configFolder = readConfigFolder(configWritten, io, flags.config === undefined ? '--assemble' : '--config');
     configFolder.notes.forEach(note);
   }
 
@@ -164,10 +167,28 @@ async function main(argv, io) {
 
   // A pattern or a folder becomes its files here, and each file is then checked like one
   // that was named by its own path.
-  const expanded = expandImages(request.imageSources, io);
+  let expanded = expandImages(request.imageSources, io);
   expanded.notes.forEach(note);
-  const inputs = classifyInputs(expanded.files, { fs: io.fs, origins: expanded.origins, counts: expanded.counts });
-  const reference = loadReference({ fs: io.fs, toolDir: io.toolDir });
+  // In an assembly run the files of image are the parts, and the files of sketch come
+  // after them. The rules for the parts are checked before anything is staged, and so is
+  // every part that is a list; no AI is asked for an assembly that cannot be one.
+  let assemblyLine;
+  if (request.assemble) {
+    const sketches =
+      request.sketchSources.length > 0 ? expandImages(request.sketchSources, io) : { files: [], origins: [], counts: [], notes: [] };
+    sketches.notes.forEach(note);
+    expanded = gatherFiles({ parts: expanded, sketches, configFile: configFolder?.file, listFile: request.listFile, platform: io.platform });
+    expanded.notes.forEach(note);
+  }
+  const inputs = classifyInputs(expanded.files, { fs: io.fs, origins: expanded.origins, counts: expanded.counts, roles: expanded.roles });
+  if (request.assemble) {
+    checkParts(inputs);
+    assemblyLine = describeAssembly(inputs, request.type);
+    note(assemblyLine);
+    await checkListParts(inputs, io);
+  }
+  // An assembly run reads the texts of its type after the guide.
+  const reference = loadReference({ fs: io.fs, toolDir: io.toolDir, assemble: request.assemble ? request.type : undefined });
   if (!request.dryRun && request.listFile !== null) prepareListFile(request.listFile, io.fs);
 
   // Reading a Rhino model needs a package that is loaded only when one is given.
@@ -184,6 +205,7 @@ async function main(argv, io) {
     aiTool: adapter.name,
     canReadPdf: adapter.reads.pdf,
     rhino,
+    whole: request.assemble === true,
   });
 
   // A dry run keeps the staging folder, so the person can look at what would be sent.
@@ -206,7 +228,7 @@ async function main(argv, io) {
 
     if (request.dryRun) {
       io.stdout.write(
-        dryRunText({ request, configFile: configFolder?.file, staging, prompt, adapter, program, command: buildCommand(prompt) }),
+        dryRunText({ request, configFile: configFolder?.file, staging, prompt, adapter, program, command: buildCommand(prompt), assemblyLine }),
       );
       keepStaging = true;
       return EXIT.ok;
@@ -226,11 +248,17 @@ async function main(argv, io) {
     say(`Asking ${adapter.name} for the list${using.length > 0 ? ` (${using.join(', ')})` : ''}. This can take several minutes.`);
     let list = takeList(await ask(prompt), { fs: io.fs, tmpdir: io.tmpdir });
 
+    // In an assembly run the answer names the files it imports by the file names of the
+    // parts. They are turned into paths before the list is written, checked or not.
+    const assembly = request.assemble ? { type: request.type, parts: inputs.filter((input) => input.role === 'part') } : undefined;
+
     let exitCode = EXIT.ok;
     if (request.check) {
-      const checked = await checkAndRepair(list, { request, parts, ask, say, note, io });
+      const checked = await checkAndRepair(list, { request, parts, ask, say, note, io, assembly });
       list = checked.list;
       if (checked.errors > 0) exitCode = EXIT.listHasErrors;
+    } else if (assembly) {
+      list = await namesToPaths(list, { request, note, io, assembly });
     }
 
     writeList(list, request.listFile, io);
@@ -240,19 +268,77 @@ async function main(argv, io) {
   }
 }
 
+// The config folder of a call, as written: what --config names, or what --assemble names
+// or means. --assemble takes the next word as its folder, as --config does; beside
+// --config it stands alone; alone, it means the current folder when that holds a
+// prompt.md. Undefined when neither option is given.
+function configFolderOf(flags, io) {
+  if (flags.assemble === undefined) return flags.config;
+
+  if (flags.assemble !== '') {
+    if (flags.config !== undefined && !sameConfigFolder(flags.config, flags.assemble, io)) {
+      throw usageError(
+        `--config names "${flags.config}" and --assemble names "${flags.assemble}". ` +
+          '--assemble takes the next word as its folder: write it last, or before another option.',
+      );
+    }
+    return flags.assemble;
+  }
+  if (flags.config !== undefined) return flags.config;
+
+  let here = false;
+  try {
+    here = io.fs.statSync(path.join(io.cwd, PROMPT_FILE_NAME)).isFile();
+  } catch {
+    // No prompt.md in the current folder.
+  }
+  if (!here) throw usageError(`--assemble needs a config folder: ${USAGE.assemble}. This folder has no ${PROMPT_FILE_NAME}.`);
+  return io.cwd;
+}
+
+// Whether two ways of writing a config folder lead to one prompt.md. A folder stands for
+// the prompt.md in it.
+function sameConfigFolder(first, second, io) {
+  const target = (written) => {
+    const full = resolvePath(written, io.cwd, io);
+    let isFolder = false;
+    try {
+      isFolder = io.fs.statSync(full).isDirectory();
+    } catch {
+      // Not there: the reading of the config folder says so.
+    }
+    const file = isFolder ? path.join(full, PROMPT_FILE_NAME) : full;
+    return io.platform === 'linux' ? file : file.toLowerCase();
+  };
+  return target(first) === target(second);
+}
+
 // Reads the list with the checker and, when it has errors, sends it back to the AI for as
 // many rounds as are allowed. Without the checker the list is passed on unchecked, with a
 // note that says how to get it.
-async function checkAndRepair(list, { request, parts, ask, say, note, io }) {
+//
+// In an assembly run the answer writes the file names of the parts after Import, which are
+// no paths yet. The checker is then given no folder, each import line is judged against
+// the parts, and a name that is no part is an error a repair round is told. A repair round
+// gets the list as the AI wrote it, with names. The list that is returned has paths.
+async function checkAndRepair(list, { request, parts, ask, say, note, io, assembly }) {
   const checker = locateChecker({ findProgram: io.findProgram, fs: io.fs, toolDir: io.toolDir, checkerDll: io.checkerDll });
   if (!checker.ok) {
     note(checker.note);
+    if (assembly) note(NAMES_NOT_PATHS);
     return { list, errors: 0 };
   }
   const machine = { startProgram: io.startProgram, env: io.env, platform: io.platform };
-  const first = await checkList(list, checker, machine);
+  const listFolder = request.listFile === null ? null : path.dirname(request.listFile);
+  // A list that goes to a file has a folder, which is where its relative import paths
+  // start: a file it imports and that is not there is an error the repair round sees.
+  const check = assembly
+    ? async (text) => judgeImports(await checkList(text, checker, machine), text, assembly.parts, listFolder, io.platform)
+    : (text) => checkList(text, checker, machine, { baseFolder: listFolder });
+  const first = await check(list);
   if (!first.ok) {
     note(first.note);
+    if (assembly) note(NAMES_NOT_PATHS);
     return { list, errors: 0 };
   }
 
@@ -268,7 +354,7 @@ async function checkAndRepair(list, { request, parts, ask, say, note, io }) {
     check: first,
     rounds: request.repairRounds,
     ask: (current, check) => ask(buildRepairPrompt({ ...parts, list: current, report: diagnosticLines(check, { infos: true }) })),
-    checkAgain: (text) => checkList(text, checker, machine),
+    checkAgain: check,
     say,
   });
 
@@ -276,7 +362,33 @@ async function checkAndRepair(list, { request, parts, ask, say, note, io }) {
   if (left > 0) {
     say(`The list still has ${left} ${left === 1 ? 'error' : 'errors'}. It is written as it is, and the exit code is ${EXIT.listHasErrors}.`);
   }
-  return { list: best.list, errors: left };
+  if (!assembly) return { list: best.list, errors: left };
+
+  // The list as it is written: each import line with the path of its part.
+  const resolved = resolveImports(best.list, best.check.imports, assembly.parts, listFolder, io.platform);
+  importNotes(assembly.type, assembly.parts, resolved.used).forEach(note);
+  return { list: resolved.text, errors: left };
+}
+
+const NAMES_NOT_PATHS = 'the names after Import are not turned into paths, which needs the checker. The list imports nothing until they are.';
+
+// --no-check in an assembly run: the answer is not checked, and its import lines still get
+// their paths. That needs the checker, which says which lines import. A name that is no
+// part is left as it is, with a note.
+async function namesToPaths(list, { request, note, io, assembly }) {
+  const checker = locateChecker({ findProgram: io.findProgram, fs: io.fs, toolDir: io.toolDir, checkerDll: io.checkerDll });
+  const read = checker.ok
+    ? await checkList(list, checker, { startProgram: io.startProgram, env: io.env, platform: io.platform })
+    : { ok: false };
+  if (!read.ok) {
+    note(NAMES_NOT_PATHS);
+    return list;
+  }
+  const listFolder = request.listFile === null ? null : path.dirname(request.listFile);
+  const resolved = resolveImports(list, read.imports, assembly.parts, listFolder, io.platform);
+  for (const error of resolved.errors) note(`line ${error.line}: ${error.message} The line is left as it is.`);
+  importNotes(assembly.type, assembly.parts, resolved.used).forEach(note);
+  return resolved.text;
 }
 
 // No image and no config folder: save -a, -m and -e when they are given, show the help
@@ -403,11 +515,13 @@ function answeredText(name, answer) {
   return `${name} answered after ${seconds} ${seconds === 1 ? 'second' : 'seconds'}${facts.length > 0 ? ` (${facts.join(', ')})` : ''}.\n`;
 }
 
-function dryRunText({ request, configFile, staging, prompt, adapter, program, command }) {
+function dryRunText({ request, configFile, staging, prompt, adapter, program, command, assemblyLine }) {
   const choice = (entry) => (entry.value === undefined ? "the AI tool's own default" : `${entry.value} (${sourceText(entry.source)})`);
   // The prompt is long, so it comes first and the short facts of the run stay in view below it.
   const lines = [
     'Dry run: nothing is sent and no AI tool is started.',
+    // An assembly run says what it works with before the prompt.
+    ...(assemblyLine ? [assemblyLine] : []),
     '',
     `The prompt that would be sent (${prompt.length} characters):`,
     DRY_RUN_RULE,
@@ -423,7 +537,7 @@ function dryRunText({ request, configFile, staging, prompt, adapter, program, co
     '          It is started in the staging folder and gets the prompt on standard input.',
     ...(program === null ? [`          ${adapter.name} was not found on PATH: a real run would stop before this.`] : []),
     `List:     ${request.listFile ?? 'standard output'}`,
-    `Timeout:  ${request.timeoutSeconds} seconds`,
+    `Timeout:  ${timeLimitText(request.timeoutSeconds)} (${sourceText(request.timeoutSource)})`,
     `Check:    ${request.check ? `on, ${request.repairRounds} repair ${request.repairRounds === 1 ? 'round' : 'rounds'}` : 'off'}`,
     'Description from the person:',
     ...(request.prompt === '' ? ['  (none)'] : request.prompt.split(/\r?\n/).map((line) => `  ${line}`)),

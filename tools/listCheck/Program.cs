@@ -11,16 +11,28 @@ namespace ListModeling.ListCheck
   /// <summary>
   /// Reads a list with the plugin's own parser and prints what the parser reports.
   ///
-  ///   ListCheck [--json] &lt;file&gt;     reads the list from a file
-  ///   ListCheck [--json] -          reads the list from standard input
-  ///   ListCheck --file-name &lt;text&gt;  reads no list: says what model a name stands for
+  ///   ListCheck [--json] [--base &lt;folder&gt;] &lt;file&gt;   reads the list from a file
+  ///   ListCheck [--json] [--base &lt;folder&gt;] -        reads the list from standard input
+  ///   ListCheck --file-name &lt;text&gt;                  reads no list: says what model a name stands for
   ///
   /// Without --json: one line per diagnostic, "error 12: message", "warning 30: message"
   /// or "info 4: message", in the order of their lines, then one summary line. A
   /// diagnostic that belongs to no line has the number 0.
   ///
   /// With --json the report also holds "fileName": the model the list's FileName line
-  /// names, or null when the list names none.
+  /// names, or null when the list names none; "elements" and "parts": how many elements
+  /// the list has and how many parts they hold, import parts and sequences counted; and
+  /// "imports": one entry for each part that imports a file, with the line of its Import
+  /// line, its header, the path as written, the kind of file ("model", "mesh", "step",
+  /// "list", or null for an ending that cannot be imported), the full path ("resolved",
+  /// or null) and whether the file is there ("found": true, false, or null when it was
+  /// not looked for).
+  ///
+  /// The files a list imports are looked for on the disk: a file that is missing is an
+  /// error, and a list that is imported is read and checked too. A relative path starts
+  /// at the folder --base names, and without --base at the folder of the list file. A
+  /// list on standard input without --base has no folder, so its relative paths are not
+  /// checked, and one info line says so.
   ///
   /// Exit code: 0 the list has no error, 1 it has errors, 2 it could not be read or the
   /// call was wrong.
@@ -44,6 +56,7 @@ namespace ListModeling.ListCheck
 
       bool json = false;
       string source = null;
+      string baseFolder = null;
       for (int i = 0; i < args.Length; i++)
       {
         string arg = args[i];
@@ -55,14 +68,27 @@ namespace ListModeling.ListCheck
           if (args.Length != 2 || i != 0) return WrongCall("--file-name takes one name and nothing else");
           return CheckFileName(args[1]);
         }
+        else if (arg == "--base")
+        {
+          if (i + 1 >= args.Length || args[i + 1].Trim().Length == 0) return WrongCall("--base needs a folder");
+          if (baseFolder != null) return WrongCall("--base was given more than once");
+          baseFolder = args[++i];
+        }
         else if (source == null) source = arg;
         else return WrongCall("more than one file was given");
       }
       if (source == null) return WrongCall("no file was given");
 
       string text;
+      string listPath = null;
       try
       {
+        // Where the relative import paths of the list start: the folder --base names, or
+        // the folder of the list file. A list on standard input has none of its own.
+        if (source != "-") listPath = Path.GetFullPath(source);
+        if (baseFolder != null) baseFolder = Path.GetFullPath(baseFolder);
+        else if (listPath != null) baseFolder = Path.GetDirectoryName(listPath);
+
         text = source == "-" ? ReadStandardInput() : File.ReadAllText(source);
       }
       catch (Exception error) when (error is IOException || error is UnauthorizedAccessException
@@ -73,7 +99,10 @@ namespace ListModeling.ListCheck
       }
 
       ListDocument document = ListParser.Parse(text);
-      List<Diagnostic> diagnostics = document.Diagnostics.OrderBy(d => d.Line).ToList();
+      ImportCheckResult imports = ImportCheck.Check(document, baseFolder, new ImportDisk(), listPath);
+
+      // What the parser says, and what the look at the imported files adds, by line.
+      List<Diagnostic> diagnostics = document.Diagnostics.Concat(imports.Diagnostics).OrderBy(d => d.Line).ToList();
       int errors = diagnostics.Count(d => d.Level == DiagnosticLevel.Error);
       int warnings = diagnostics.Count(d => d.Level == DiagnosticLevel.Warning);
       int infos = diagnostics.Count(d => d.Level == DiagnosticLevel.Info);
@@ -88,6 +117,17 @@ namespace ListModeling.ListCheck
           infos,
           fileName = document.Settings.FileName,
           diagnostics = diagnostics.Select(d => new { level = Word(d.Level), line = Math.Max(d.Line, 0), message = d.Message }),
+          elements = document.Elements.Count,
+          parts = document.AllParts.Count(),
+          imports = imports.Entries.Select(entry => new
+          {
+            line = Math.Max(entry.Line, 0),
+            header = entry.Header,
+            path = entry.Path,
+            kind = entry.Kind.HasValue ? ImportFiles.Word(entry.Kind.Value) : null,
+            resolved = entry.Resolved,
+            found = entry.Found,
+          }),
         };
         Console.Out.WriteLine(JsonSerializer.Serialize(report));
       }
@@ -104,9 +144,11 @@ namespace ListModeling.ListCheck
     }
 
     private const string Usage =
-      "ListCheck [--json] <file>     reads a list with the List Modeling parser and prints its diagnostics\n" +
-      "ListCheck [--json] -          the same, with the list on standard input\n" +
-      "ListCheck --file-name <text>  prints the model a name stands for, as JSON; reads no list\n" +
+      "ListCheck [--json] [--base <folder>] <file>   reads a list with the List Modeling parser and prints its diagnostics\n" +
+      "ListCheck [--json] [--base <folder>] -        the same, with the list on standard input\n" +
+      "ListCheck --file-name <text>                  prints the model a name stands for, as JSON; reads no list\n" +
+      "--base names the folder where the relative Import paths of the list start. Without it that is\n" +
+      "the folder of the list file, and a list on standard input has none.\n" +
       "Exit code: 0 no error, 1 errors (or a name that cannot be used), 2 the list could not be read.";
 
     // What a name stands for under the rules of the FileName line, as one line of JSON.

@@ -36,6 +36,9 @@ namespace ListModeling.Core.Syntax
   /// deselect and value lines among them. Steps are never passed down from a container,
   /// the element defaults or a group reference.
   ///
+  /// A header whose lines hold "Import" places a file as a block instead of building a
+  /// shape (see ReadImport). Import is an ordinary value, so a container passes it down.
+  ///
   /// filletEdge, radius (pipe stations) and LayerName (nested layers) read their nested
   /// lines. Under any other property, nested lines are applied as ordinary properties,
   /// so a list indented unevenly still reads the way it always did.
@@ -599,7 +602,12 @@ namespace ListModeling.Core.Syntax
     static Part Resolve(Definition definition, Place place, List<Place> openPlaces, List<Node> elementDefaults,
       List<Node> siteLines, int? groupIndex)
     {
-      var part = new Part(definition.Name, place.Line) { Group = definition.Group, GroupIndex = groupIndex };
+      var part = new Part(definition.Name, place.Line)
+      {
+        DefinitionLine = definition.Line,
+        Group = definition.Group,
+        GroupIndex = groupIndex,
+      };
       var muted = new List<Diagnostic>();
       var chain = definition.Chain();
 
@@ -637,7 +645,8 @@ namespace ListModeling.Core.Syntax
 
       ResolveCoordinates(part);
       FillPath(part, definition, place, openPlaces, chain);
-      ReadSteps(part, definition.Lines, inheritedLayer);
+      bool ownSteps = ReadSteps(part, definition.Lines, inheritedLayer);
+      ReadImport(part, definition.Lines, ownSteps);
       return part;
     }
 
@@ -992,6 +1001,15 @@ namespace ListModeling.Core.Syntax
           part.Pitch = ParseMeasure(part, value, "pitch", line, diagnostics);
           break;
 
+        case "import":
+          ApplyImport(part, value, line, diagnostics, baseline);
+          break;
+
+        case "rotation":
+          if (value.Length > 0)
+            ApplyRotation(part, value, line, diagnostics);
+          break;
+
         case "layercolor":
         case "color":
         case "colour":
@@ -1228,6 +1246,13 @@ namespace ListModeling.Core.Syntax
           return true;
         case "pitch":
           part.Pitch = from.Pitch;
+          return true;
+        case "import":
+          part.ImportPath = from.ImportPath;
+          part.ImportLine = from.ImportLine;
+          return true;
+        case "rotation":
+          part.Rotation = from.Rotation;
           return true;
         case "actions":
         case "action":
@@ -1886,6 +1911,48 @@ namespace ListModeling.Core.Syntax
     }
 
     /// <summary>
+    /// "Import: parts/shelf.3dm": the file a part places as a block. The value is text,
+    /// never a number, with one pair of quotes around it dropped. Its ending says what kind
+    /// of file it is. An ending that cannot be imported is an error on the line that wrote
+    /// it, and the part that ends up with that file is skipped (see ValidateImport).
+    /// </summary>
+    static void ApplyImport(Part part, string value, int line, List<Diagnostic> diagnostics, Part baseline)
+    {
+      var path = ImportFiles.Clean(value);
+      if (path.Length == 0)
+      {
+        // Empty quotes say what an empty value says: nothing is imported from here on.
+        ResetProperty(part, "import", baseline);
+        return;
+      }
+
+      part.ImportPath = path;
+      part.ImportLine = line;
+      if (!ImportFiles.KindOf(path).HasValue)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, line,
+          $"Import: \"{path}\" is not a file that can be imported. Use {ImportFiles.Endings}."));
+    }
+
+    /// <summary>
+    /// An import's rotation: a plain number of degrees, fractions and arithmetic allowed. A
+    /// unit on it is ignored with a warning, as on turns.
+    /// </summary>
+    static void ApplyRotation(Part part, string value, int line, List<Diagnostic> diagnostics)
+    {
+      if (!Units.TryParse(value, out var measure, out var unknownUnit, out var error))
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, line,
+          error == null ? $"Cannot read rotation '{value}'." : $"Cannot read rotation '{value}': {error}."));
+        part.HasError = true;
+        return;
+      }
+      if (measure.Unit != LengthUnit.Model || unknownUnit != null)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line,
+          $"Rotation is a number of degrees; the unit on '{value}' is ignored."));
+      part.Rotation = measure.Value;
+    }
+
+    /// <summary>
     /// True when an outline can enclose an area: it has an arc or a Bezier curve, or three
     /// points that are not the same pair (a last pair that repeats the first does not count).
     /// </summary>
@@ -2192,7 +2259,7 @@ namespace ListModeling.Core.Syntax
       "depth", "thickness", "distance", "length", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
       "actions", "action", "curve", "rail", "select", "deselect", "value", "cornerradius", "cornerradii",
-      "turns", "pitch",
+      "turns", "pitch", "import", "rotation",
     };
 
     /// <summary>Keys that give a part a shape, a size or a position, which steps do not use.</summary>
@@ -2200,7 +2267,25 @@ namespace ListModeling.Core.Syntax
     {
       "shape", "sides", "height", "width", "radius", "r", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
-      "points", "cornerradius", "cornerradii", "turns", "pitch", "positions",
+      "points", "cornerradius", "cornerradii", "turns", "pitch", "positions", "rotation",
+    };
+
+    /// <summary>
+    /// Keys that give a part a shape, a size or an edge treatment, which an import does not
+    /// use: the file is placed as it is. Its layer, orientation, position and rotation are
+    /// read, so they are not here.
+    /// </summary>
+    static readonly HashSet<string> ImportUnusedKeys = new HashSet<string>(StringComparer.Ordinal)
+    {
+      "shape", "sides", "height", "width", "radius", "r", "depth", "thickness", "distance", "length",
+      "points", "cornerradius", "cornerradii", "turns", "pitch", "curve", "rail",
+      "filletedge", "filletedges", "fillet", "fillets", "chamferedge", "chamferedges", "chamfer", "chamfers",
+    };
+
+    /// <summary>Action words that say how a part's geometry is made, which an import does not use.</summary>
+    static readonly HashSet<string> ImportUnusedWords = new HashSet<string>(StringComparer.Ordinal)
+    {
+      "extrude", "solid", "curve", "profile", "outline", "pipe", "tube", "revolve", "surface",
     };
 
     /// <summary>
@@ -2478,8 +2563,10 @@ namespace ListModeling.Core.Syntax
     /// A sequence gets its steps and loses its actions. A select part gets its target: what
     /// it names, its own name when it names nothing and has no LayerName, or null to read
     /// its LayerName.
+    ///
+    /// Returns true when the header's own lines make it a sequence or a select part.
     /// </summary>
-    static void ReadSteps(Part part, List<Node> ownLines, string inheritedLayer)
+    static bool ReadSteps(Part part, List<Node> ownLines, string inheritedLayer)
     {
       var scan = ScanSteps(ownLines, inheritedLayer);
 
@@ -2502,7 +2589,7 @@ namespace ListModeling.Core.Syntax
           part.Steps.Add(FinishStep(part, pending));
         part.StepPartWords.Clear();
         part.StepPartWords.AddRange(scan.PartWords);
-        return;
+        return true;
       }
 
       bool selectPart = (scan.SelectLines == 1 && scan.ActionLines == 0)
@@ -2521,6 +2608,60 @@ namespace ListModeling.Core.Syntax
 
       if (part.Generator == PartGenerator.Select && part.SelectTarget == null && string.IsNullOrWhiteSpace(part.LayerName))
         part.SelectTarget = StepTarget.FromOwnName(part.Name);
+      return selectPart;
+    }
+
+    /// <summary>
+    /// Decides whether a part that ended up with an Import line is an import, once its
+    /// steps are read:
+    ///
+    ///   a sequence or a select part, by its own lines, never imports. Steps take nothing
+    ///   from above, so an Import from a header above is passed over. An Import among the
+    ///   header's own lines is noted, and is an error when the part is checked: a header
+    ///   cannot import a file and run steps;
+    ///
+    ///   any other part is an import. It builds no shape, so what its own lines say about
+    ///   a shape, a size, an edge block or a way to build a part is collected for one info
+    ///   line. The same from a header above is passed over without a word.
+    /// </summary>
+    static void ReadImport(Part part, List<Node> ownLines, bool ownSteps)
+    {
+      if (part.ImportPath == null)
+        return;
+
+      if (ownSteps)
+      {
+        var own = VisitedLines(ownLines).LastOrDefault(n => NormalizeKey(n.Key) == "import" && n.Value.Length > 0);
+        if (own != null)
+          part.ImportConflictLine = own.Line;
+        part.ImportPath = null;
+        part.ImportLine = 0;
+        return;
+      }
+
+      // An action word from above that selects does not make an import a select part.
+      part.SelectTarget = null;
+
+      part.ImportUnused.Clear();
+      var seen = new HashSet<string>(StringComparer.Ordinal);
+      foreach (var node in VisitedLines(ownLines))
+      {
+        var key = NormalizeKey(node.Key);
+        if (node.Value.Length == 0 && node.Children.Count == 0)
+          continue;
+
+        if (ImportUnusedKeys.Contains(key))
+        {
+          if (seen.Add(key))
+            part.ImportUnused.Add(node.Key.Trim());
+        }
+        else if (key == "actions" || key == "action")
+        {
+          foreach (var word in StepWords.Split(node.Value))
+            if (ImportUnusedWords.Contains(StepWords.Key(word)) && seen.Add("word:" + StepWords.Key(word)))
+              part.ImportUnused.Add(word);
+        }
+      }
     }
 
     /// <summary>Gives a step its target, distance or layer, or the reason it cannot run.</summary>
@@ -2636,11 +2777,28 @@ namespace ListModeling.Core.Syntax
 
     static void ValidatePart(Part part, ElementFamily family, List<Diagnostic> diagnostics)
     {
+      if (part.ImportConflictLine > 0)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.ImportConflictLine,
+          $"Part '{part.DisplayName}' cannot import a file and run steps. Give the steps a header of their own."));
+      }
+
       if (part.IsSequence)
       {
         ValidateSequence(part, diagnostics);
         return;
       }
+
+      if (part.IsImport)
+      {
+        ValidateImport(part, diagnostics);
+        return;
+      }
+
+      if (part.Rotation.HasValue)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
+          $"Part '{part.DisplayName}': rotation is used on an import only."));
 
       if (part.Actions.Count == 0)
         part.Actions.Add(PartAction.Extrude);
@@ -2793,6 +2951,38 @@ namespace ListModeling.Core.Syntax
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
           $"Part '{part.DisplayName}': positions are ignored on a pipe, which follows its curve."));
     }
+
+    /// <summary>
+    /// An import places a file as it is, so no size is checked and it is kept whatever its
+    /// element does. A role, its own or from a header above, warns and is dropped. What its
+    /// own lines say about a shape or a size gives one info line. A file whose ending
+    /// cannot be imported was reported on the line that named it; here the part is marked,
+    /// so the runner skips it.
+    /// </summary>
+    static void ValidateImport(Part part, List<Diagnostic> diagnostics)
+    {
+      if (!ImportFiles.KindOf(part.ImportPath).HasValue)
+        part.HasError = true;
+
+      foreach (var action in part.Actions)
+      {
+        if (action != PartAction.Subtract && action != PartAction.Union && action != PartAction.Inlay)
+          continue;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}' imports a file. An import cannot cut or merge, so {ActionWord(action)} is ignored and the file is placed as it is."));
+        break;
+      }
+      part.Actions.Clear();
+
+      if (part.ImportUnused.Count > 0)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
+          $"Part '{part.DisplayName}' imports a file, so {JoinWords(part.ImportUnused)} {(part.ImportUnused.Count > 1 ? "are" : "is")} not used."));
+    }
+
+    /// <summary>"a", "a and b", "a, b and c".</summary>
+    static string JoinWords(List<string> words)
+      => words.Count <= 1 ? string.Concat(words)
+      : string.Join(", ", words.Take(words.Count - 1)) + " and " + words[words.Count - 1];
 
     /// <summary>
     /// A helix is a curve: it needs a radius, turns, and a rise, from pitch (per turn) or

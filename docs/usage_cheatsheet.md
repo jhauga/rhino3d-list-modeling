@@ -50,6 +50,21 @@ Scripted, with no popup and no offer to save:
 | The run had errors | Nothing is offered. |
 | A script runs the list | One line on the command line; nothing is asked. |
 
+## A list that imports files
+
+| How the list is run | A relative `Import` path starts at |
+| --- | --- |
+| The `Import` route, **Load List**, `RunFile(path)`, `listModeling --run` | The folder of the list file |
+| **Submit List**, `RunText(text)` | The folder of the open model. In a model that was never saved it is an error. |
+
+| In the model | Detail |
+| --- | --- |
+| One block for each file | Named after the file. Its description starts with `List Modeling import:`. |
+| One instance for each place | On the layer of its part, with the header as its object name. |
+| A Rhino model | Linked. Rhino adds its layers as reference layers. |
+| A mesh, a STEP file, a list | Embedded. |
+| A second run | Brings the blocks up to date and adds no second block. |
+
 ## Scripting
 
 ```python
@@ -77,6 +92,7 @@ ok = lm.RunFile(r"C:\Projects\sample\lists\bracket.md")
 | --- | --- |
 | `node tools/listModeling --run <list-file>` | Starts Rhino, builds the list in a new model, saves the model. See [Command Line](command-line.md). |
 | `node tools/listModeling <picture>` | Writes a first draft of a list from a picture. See [List From Image](list-from-image.md). |
+| `node tools/listModeling --assemble <folder>` | Writes a list from the parts of an assembly. See [Assemble](assemble.md). |
 
 ## Limits worth remembering
 
@@ -84,4 +100,6 @@ ok = lm.RunFile(r"C:\Projects\sample\lists\bracket.md")
   pipes.
 - The Steps route reads numbers in model units only.
 - Running a list that edits selected solids a second time edits them again.
+- An import is placed as it is: it does not cut, and it is not merged,
+  mirrored or scaled.
 - Line numbers in the panel are shown on Rhino for Windows only.

@@ -1,0 +1,3 @@
+Info (line 30): Part 'Boxes' imports a file, so depth is not used.
+Warning (line 41): Part 'Back Wall' imports a file. An import cannot cut or merge, so union is ignored and the file is placed as it is.
+Info (line 50): Part 'Pad': rotation is used on an import only.

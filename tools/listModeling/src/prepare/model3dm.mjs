@@ -76,6 +76,7 @@ export function readModel(bytes, rhino) {
 
     const shapes = [];
     const others = { curves: 0, points: 0, annotations: 0, other: 0, hidden: 0 };
+    const hiddenShown = [];
     for (const entry of doc.objects) {
       const attributes = entry.attributes;
       const layer = layers[attributes.layerIndex];
@@ -83,6 +84,14 @@ export function readModel(bytes, rhino) {
       // Mode 1 is hidden, mode 3 is the geometry of a block definition.
       if (attributes.visible === false || mode === 1 || mode === 3 || (layer && !layer.visible)) {
         others.hidden += 1;
+        // A shape that is hidden on a shown layer comes along when Rhino links the file as
+        // a block: there only the layer of a member decides whether it shows. Its box is
+        // kept, for the box around the whole model that an assembly run is told.
+        if (mode !== 3 && !(layer && !layer.visible)) {
+          const kind = entry.geometry.objectType.value;
+          const own = kind === types.Brep || kind === types.Extrusion || kind === types.Mesh ? box(entry.geometry) : null;
+          if (own) hiddenShown.push(own);
+        }
         continue;
       }
 
@@ -108,6 +117,7 @@ export function readModel(bytes, rhino) {
       tolerance,
       shapes,
       others,
+      hiddenShown,
       layers: [...new Set(shapes.map((shape) => shape.layer))]
         .map((layerPath) => layers.find((layer) => layer?.path === layerPath))
         .filter(Boolean)
@@ -121,11 +131,15 @@ export function readModel(bytes, rhino) {
 /**
  * Writes the inventory of a model: the text the AI gets beside the views.
  *
+ * In an assembly run the inventory also has a line "Whole model": the box around every
+ * shape of the file, which is the box an Import line places the file by.
+ *
  * @param {Model} model
  * @param {string} fileName the name the person gave the file
+ * @param {{ whole?: boolean }} [options] whether the line "Whole model" is wanted
  * @returns {string}
  */
-export function describeModel(model, fileName) {
+export function describeModel(model, fileName, { whole = false } = {}) {
   const lines = [`Model file: ${fileName}`];
   if (model.tolerance === null) {
     // A mesh file: it has no units, no tolerance and no layers.
@@ -136,6 +150,7 @@ export function describeModel(model, fileName) {
   if (model.layers.length > 0) {
     lines.push(`Layers: ${model.layers.map((layer) => `${layer.path} (${hexColor(layer.color)})`).join(', ')}`);
   }
+  if (whole) lines.push(...wholeModelLines(model));
 
   // The largest first, by the volume of the box around each.
   const sized = model.shapes.map((shape) => ({ shape, size: boxVolume(shape.extents) }));
@@ -732,6 +747,39 @@ function tally(texts) {
   return [...counts.entries()];
 }
 
+// The box around the whole model, as an Import line of a list places the file: its
+// center is the point that lands on the place. It is the box around the shapes the
+// inventory lists, and around the shapes that are hidden on a shown layer, which Rhino
+// brings along when it links the file.
+function wholeModelLines(model) {
+  const hiddenShown = model.hiddenShown ?? [];
+  const boxes = [...model.shapes.map((shape) => shape.extents).filter(Boolean), ...hiddenShown];
+  if (boxes.length === 0) return [];
+
+  const min = [0, 1, 2].map((axis) => Math.min(...boxes.map((entry) => entry.min[axis])));
+  const max = [0, 1, 2].map((axis) => Math.max(...boxes.map((entry) => entry.max[axis])));
+  const size = max.map((value, axis) => value - min[axis]);
+  const center = max.map((value, axis) => (value + min[axis]) / 2);
+  const note = model.shapes.some((shape) => shape.extents?.loose)
+    ? ' These numbers are loose: the file holds no display mesh for one of its objects.'
+    : model.shapes.some((shape) => shape.extents?.about)
+      ? ' A round face may reach a little further than these numbers.'
+      : '';
+
+  const lines = [
+    `Whole model: extents ${AXES.map((axis, index) => `${axis} ${number(min[index])} to ${number(max[index])}`).join(', ')}` +
+      `  (size ${size.map((value) => number(value)).join(' x ')}, center ${center.map((value) => number(value)).join(', ')})${note}`,
+  ];
+  if (hiddenShown.length > 0) {
+    lines.push(
+      hiddenShown.length === 1
+        ? '  This box takes in one object that is hidden in the file, on a layer that is shown. It is not listed below, and it comes along when the file is imported.'
+        : `  This box takes in ${hiddenShown.length} objects that are hidden in the file, on layers that are shown. They are not listed below, and they come along when the file is imported.`,
+    );
+  }
+  return lines;
+}
+
 function boxVolume(extents) {
   if (!extents) return 0;
   return extents.max.reduce((product, value, axis) => product * Math.max(value - extents.min[axis], 0), 1);
@@ -753,5 +801,7 @@ function hexColor(color) {
  * @property {number} tolerance
  * @property {object[]} shapes the solids, surfaces and meshes
  * @property {{ curves: number, points: number, annotations: number, other: number, hidden: number }} others
+ * @property {Array<{ min: number[], max: number[] }>} [hiddenShown] the boxes of the shapes that
+ *   are hidden on a shown layer; a mesh file has none
  * @property {Array<{ path: string, color: number[] }>} layers the layers the shapes are on
  */

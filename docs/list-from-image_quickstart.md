@@ -20,6 +20,9 @@ folder of this repository. It always starts with `node tools/listModeling`.
 | `--dry-run` | Shows what would be sent. Nothing is sent, so it costs nothing. |
 | `--help` | Shows every option and your saved settings. |
 
+This page is for pictures of one part. For several parts that belong
+together, see the [Assemble quickstart](assemble_quickstart.md).
+
 ## Before you start
 
 - You need Node.js 20 or later and this repository on your computer.

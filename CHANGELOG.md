@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.1.0] - 2026-12-13
+
+### Added
+
+- `Import` in a list: a header with `Import: <path>` brings a file into the
+  model as a block and places it by its position lines. The file is a Rhino
+  model (`.3dm`), a mesh (`.stl`, `.obj`), a STEP file (`.step`, `.stp`) or
+  another list (`.md`, `.txt`). A Rhino model is a linked block; the others
+  are embedded and read again each time the list runs. The center of the box
+  around the file lands on the place, `orientation` turns the file without
+  mirroring it, and `positions` places it several times.
+- `rotation` for an import: degrees about the depth axis.
+- A list that is imported runs with its own `units` and `tolerance` and may
+  import files itself, up to eight lists inside each other. A list that would
+  import itself is an error.
+- A relative `Import` path starts at the folder of the list file. For the
+  panel's embedded list and for list text it starts at the folder of the open
+  model.
+- Running a list again brings the block of each file up to date and adds no
+  second one.
+- Assemble, in the command line tool: with `assemble: true` in a `prompt.md`,
+  or `--assemble`, the files of `image` are the parts of an assembly, each a
+  different object. `sketch` names pictures of the idea. `type: model` gives
+  the list of a new part that fits the parts, `type: assembly` a list that
+  puts the parts together with `Import`, and `type: both` a list that builds
+  the new part and the finished assembly. At least one part is a Rhino model,
+  a mesh, a STEP file or a list.
+- `--assemble [folder]` names the config folder as `--config` does, stands
+  alone beside `--config`, or, alone, uses the current folder when it holds a
+  `prompt.md`.
+- A list (`.md`, `.txt`) as a part of an assembly. It is read with the
+  checker before the AI is asked, and a list with errors stops the call with
+  exit code 3.
+- `ListCheck` looks for the files a list imports: a missing file, an imported
+  list with errors and a list that imports itself are errors. `--base <folder>`
+  names where relative paths start, and `--json` reports `elements`, `parts`
+  and `imports`.
+- The page Assemble, `docs/assemble.md`, with a quickstart and a cheatsheet,
+  and a ninth link in the top bar of the site.
+- `examples/assembly.md`, a list that imports two other examples.
+- A third case of the test suite `run`, a list that imports a mesh, and three
+  on-request cases of the suite `image` for Assemble, one for each `type`.
+- `timeout` in a `prompt.md`: how long one AI call may take, in seconds, or
+  `none` for no limit. `--timeout` on the command line still wins over it.
+- `--timeout none`: no time limit for the AI call, or for Rhino with `--run`.
+
+### Changed
+
+- `listModeling --new` writes `- assemble: false` into the new `prompt.md`.
+  `--assemble` beside `--new` gives a warning, and the line stays `false`.
+- `listModeling --new` writes an empty `- timeout:` line after `effort`.
+  `--timeout` beside `--new` fills it in, where it used to give a warning.
+- The dry run says where the time limit comes from: the command line, the
+  `prompt.md` or the default.
+- `listModeling --run` gives the checker the folder of the list file, so a
+  file a list imports and that is missing stops the call before Rhino starts,
+  with exit code 3.
+- A list from a picture that is written to a file is checked with the folder
+  of that file, for the same reason.
+- Exit code 2 now also means that an assembly has no 3D model among its parts,
+  or two parts with one file name. Exit code 3 also means that a part that is
+  a list has errors.
+- A `.md` file given as an image outside an assembly is still turned down, and
+  the message now says that a list is a part of an assembly.
+
 ## [0.0.0-alpha.3.0.0] - 2026-12-12
 
 ### Added

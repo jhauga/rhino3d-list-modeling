@@ -177,6 +177,15 @@ test('a report that comes later is waited for', async (t) => {
   assert.deepEqual(await waitForReport({ reportFile, rhino: running, timeoutMs: 5000, fs, pollMs: 5 }), { report: { done: true } });
 });
 
+test('with no time limit the wait goes on past any short limit until the report is there', async (t) => {
+  const reportFile = path.join(tempDir(t), 'report.json');
+  setTimeout(() => fs.writeFileSync(reportFile, '{ "done": true }'), 150);
+
+  const started = Date.now();
+  assert.deepEqual(await waitForReport({ reportFile, rhino: running, timeoutMs: 0, fs, pollMs: 5 }), { report: { done: true } });
+  assert.ok(Date.now() - started >= 140, 'it did not stop before the report came');
+});
+
 test('without a report the wait ends when Rhino has ended, when it could not start, or when the time is up', async (t) => {
   const reportFile = path.join(tempDir(t), 'report.json');
 

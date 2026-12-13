@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { checkFileName, checkList, checkerPath, countText, diagnosticLines, locateChecker, repairList } from '../src/check.mjs';
+import { checkFileName, checkList, checkListFile, checkerPath, countText, diagnosticLines, locateChecker, repairList } from '../src/check.mjs';
 import { ToolError, runError } from '../src/errors.mjs';
 import { classifyInputs, stageInputs } from '../src/inputs.mjs';
 import { CLOSING_LINE, REPAIR_CLOSING_LINE, TOOL_DIR, buildRepairPrompt, loadReference, referenceSections } from '../src/prompt.mjs';
@@ -101,7 +101,208 @@ test('ListCheck reads the list from standard input when the file is a dash', wit
       { level: 'error', line: 12, message: "Part 'Plate' is missing: width." },
       { level: 'error', line: 16, message: "Cannot read width 'wide'." },
     ],
+    elements: 1,
+    parts: 2,
+    imports: [],
   });
+});
+
+// ---- the files a list imports ---------------------------------------------------------
+
+// A list with one import part for each path, on lines 5, 9, 13 and so on.
+const importing = (...paths) => `# Element: Boolean\n${paths.map((file, index) => `\n## Part ${index + 1}\n\n- Import: ${file}\n`).join('')}`;
+
+// A small list that builds one solid, for a list that is imported.
+const SOLID_LIST = '# Element: Boolean\n\n## Block\n\n- height: 1\n- width: 2\n- depth: 3\n';
+
+test('ListCheck --json counts elements and parts, and lists no import for a list without one', withChecker, () => {
+  const report = JSON.parse(listCheck(['--json', '-'], GOOD_LIST).stdout);
+  assert.equal(report.elements, 1);
+  assert.equal(report.parts, 2);
+  assert.deepEqual(report.imports, []);
+
+  // Import parts and sequences are parts too. Text that is no list has none.
+  const mixed = `${importing('"C:/parts/shelf.3dm"')}\n## Tidy\n\n- select: Part 1\n- actions: changeLayer\n- value: Wood\n\n# Element: Boolean\n\n## Block\n\n- height: 1\n- width: 2\n- depth: 3\n`;
+  const counted = JSON.parse(listCheck(['--json', '-'], mixed).stdout);
+  assert.equal(counted.elements, 2);
+  assert.equal(counted.parts, 3);
+
+  const prose = JSON.parse(listCheck(['--json', '-'], 'Buy screws.\nMeasure the shelf.\n').stdout);
+  assert.equal(prose.elements, 0);
+  assert.equal(prose.parts, 0);
+});
+
+test('ListCheck looks for the files a list imports, from the folder of the list file', withChecker, (t) => {
+  const folder = tempDir(t);
+  const shelf = writeSample(folder, 'parts/shelf.3dm');
+  const bracket = writeSample(folder, 'parts/bracket.md', SOLID_LIST);
+  const list = writeSample(folder, 'shelf.md', importing('parts/shelf.3dm', 'parts/screw.stl', '"parts/bracket.md"', 'plan.dwg'));
+  const missing = path.join(folder, 'parts', 'screw.stl');
+
+  const result = listCheck(['--json', list]);
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.imports, [
+    { line: 5, header: 'Part 1', path: 'parts/shelf.3dm', kind: 'model', resolved: shelf, found: true },
+    { line: 9, header: 'Part 2', path: 'parts/screw.stl', kind: 'mesh', resolved: missing, found: false },
+    { line: 13, header: 'Part 3', path: 'parts/bracket.md', kind: 'list', resolved: bracket, found: true },
+    // An ending that cannot be imported is the parser's error, and the file is not looked for.
+    { line: 17, header: 'Part 4', path: 'plan.dwg', kind: null, resolved: null, found: null },
+  ]);
+  assert.equal(report.errors, 2);
+  assert.deepEqual(report.diagnostics, [
+    { level: 'error', line: 9, message: `Import: "${missing}" was not found.` },
+    { level: 'error', line: 17, message: 'Import: "plan.dwg" is not a file that can be imported. Use .3dm, .stl, .obj, .step, .stp, .md or .txt.' },
+  ]);
+
+  // Without --json: the same diagnostics as lines, and nothing else that is new.
+  const text = listCheck([list]);
+  assert.equal(text.status, 1);
+  assert.deepEqual(text.stdout.trim().split(/\r?\n/), [
+    `error 9: Import: "${missing}" was not found.`,
+    'error 17: Import: "plan.dwg" is not a file that can be imported. Use .3dm, .stl, .obj, .step, .stp, .md or .txt.',
+    'ListCheck: 2 errors, 0 warnings, 0 info lines.',
+  ]);
+});
+
+test('ListCheck: a list on standard input has no folder, so its relative imports are not checked', withChecker, (t) => {
+  const result = listCheck(['--json', '-'], importing('parts/shelf.3dm'));
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.errors, 0);
+  assert.deepEqual(report.diagnostics, [
+    { level: 'info', line: 0, message: 'Relative Import paths were not checked: this list has no folder to start from.' },
+  ]);
+  assert.deepEqual(report.imports, [{ line: 5, header: 'Part 1', path: 'parts/shelf.3dm', kind: 'model', resolved: null, found: null }]);
+
+  // A full path needs no folder, and is looked for.
+  const there = writeSample(tempDir(t), 'shelf.3dm');
+  const full = JSON.parse(listCheck(['--json', '-'], importing(`"${there}"`, `"${there}.stl"`)).stdout);
+  assert.deepEqual(full.imports.map((entry) => entry.found), [true, false]);
+  assert.deepEqual(full.diagnostics, [{ level: 'error', line: 9, message: `Import: "${there}.stl" was not found.` }]);
+});
+
+test('ListCheck --base names the folder where relative import paths start', withChecker, (t) => {
+  const folder = tempDir(t);
+  const shelf = writeSample(folder, 'parts/shelf.3dm');
+  const text = importing('parts/shelf.3dm');
+
+  const onInput = listCheck(['--json', '--base', folder, '-'], text);
+  assert.equal(onInput.status, 0, onInput.stderr);
+  assert.deepEqual(JSON.parse(onInput.stdout).imports, [{ line: 5, header: 'Part 1', path: 'parts/shelf.3dm', kind: 'model', resolved: shelf, found: true }]);
+  assert.deepEqual(JSON.parse(onInput.stdout).diagnostics, []);
+
+  // --base wins over the folder of a list file, wherever it stands on the line.
+  const elsewhere = writeSample(tempDir(t), 'shelf.md', text);
+  assert.equal(listCheck([elsewhere]).status, 1);
+  assert.equal(listCheck(['--base', folder, elsewhere]).status, 0);
+  assert.equal(listCheck([elsewhere, '--base', folder]).status, 0);
+
+  for (const args of [['--base'], ['x.md', '--base'], ['--base', ' ', 'x.md']]) {
+    const wrong = listCheck(args);
+    assert.equal(wrong.status, 2, args.join(' '));
+    assert.match(wrong.stderr, /^ListCheck: --base needs a folder\./);
+  }
+  const twice = listCheck(['--base', folder, '--base', folder, 'x.md']);
+  assert.equal(twice.status, 2);
+  assert.match(twice.stderr, /^ListCheck: --base was given more than once\./);
+});
+
+test('ListCheck reads a list that is imported: its errors are one error on the line that imports it', withChecker, (t) => {
+  const folder = tempDir(t);
+  writeSample(folder, 'parts/bracket.md', '# Element: Boolean\n\n## Plate\n\n- height: tall\n- width: 2\n');
+  writeSample(folder, 'parts/feet.md', importing('hardware/foot.stl'));
+  writeSample(folder, 'notes.txt', 'Buy screws.\n');
+  const list = writeSample(folder, 'shelf.md', importing('parts/bracket.md', 'parts/feet.md', 'notes.txt'));
+
+  const result = listCheck([list]);
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+    'error 5: Import: "bracket.md" has 2 errors. The first, at line 3: Part \'Plate\' is missing: height, depth.',
+    // A list that is imported starts its own relative paths at its own folder.
+    `error 9: Import: "feet.md" has 1 error. The first, at line 5: Import: "${path.join(folder, 'parts', 'hardware', 'foot.stl')}" was not found.`,
+    'error 13: Import: "notes.txt" holds no part, so it would build nothing.',
+    'ListCheck: 3 errors, 0 warnings, 0 info lines.',
+  ]);
+});
+
+test('ListCheck: a list that would import itself is an error with the chain of names', withChecker, (t) => {
+  const folder = tempDir(t);
+  const self = writeSample(folder, 'a.md', importing('a.md'));
+  assert.deepEqual(listCheck([self]).stdout.trim().split(/\r?\n/), [
+    'error 5: Import: "a.md" would import itself: a.md, a.md.',
+    'ListCheck: 1 error, 0 warnings, 0 info lines.',
+  ]);
+
+  const first = writeSample(folder, 'b.md', importing('c.md'));
+  writeSample(folder, 'c.md', importing('b.md'));
+  const pair = listCheck([first]);
+  assert.equal(pair.status, 1);
+  assert.equal(
+    pair.stdout.trim().split(/\r?\n/)[0],
+    'error 5: Import: "c.md" has 1 error. The first, at line 5: Import: "b.md" would import itself: b.md, c.md, b.md.',
+  );
+});
+
+test('the fixture of imports reads without a parser error, and names four files', withChecker, () => {
+  const fixtures = path.join(REPOSITORY, 'tests', 'fixtures');
+  const report = JSON.parse(listCheck(['--json', path.join('tests', 'fixtures', 'imports.md')]).stdout);
+  assert.deepEqual(
+    report.imports.map((entry) => [entry.header, entry.kind, entry.path]),
+    [
+      ['Plate', 'mesh', '../listModeling/images/plate.stl'],
+      ['Feet', 'list', 'imports/feet.md'],
+      ['Boxes', 'step', 'imports/box.step'],
+      ['Back Wall', 'mesh', '../listModeling/images/plate.obj'],
+    ],
+  );
+  assert.equal(report.imports[0].resolved, path.join(REPOSITORY, 'tests', 'listModeling', 'images', 'plate.stl'));
+  assert.equal(report.imports[1].resolved, path.join(fixtures, 'imports', 'feet.md'));
+  // The meshes and the list are tracked files. Every error left is about a file that is missing.
+  for (const header of ['Plate', 'Feet', 'Back Wall']) {
+    assert.equal(report.imports.find((entry) => entry.header === header).found, true, header);
+  }
+  for (const entry of report.diagnostics.filter((item) => item.level === 'error')) {
+    assert.match(entry.message, /^Import: ".+" was not found\.$/);
+  }
+});
+
+test('the command gives the checker the folder of a list, and gets its imports back', withChecker, async (t) => {
+  const machine = { startProgram: (await import('../src/spawn.mjs')).startProgram, env: process.env, platform: process.platform };
+  const checker = { dotnet: DOTNET, dll: DLL };
+  const folder = tempDir(t);
+  const shelf = writeSample(folder, 'parts/shelf.3dm');
+  const text = importing('parts/shelf.3dm', 'parts/screw.stl');
+  const missing = path.join(folder, 'parts', 'screw.stl');
+
+  // As text with a folder.
+  const withFolder = await checkList(text, checker, machine, { baseFolder: folder });
+  assert.equal(withFolder.ok, true);
+  assert.deepEqual(withFolder.errors, [{ line: 9, message: `Import: "${missing}" was not found.` }]);
+  assert.equal(withFolder.elements, 1);
+  assert.equal(withFolder.parts, 2);
+  assert.deepEqual(withFolder.imports, [
+    { line: 5, header: 'Part 1', path: 'parts/shelf.3dm', kind: 'model', resolved: shelf, found: true },
+    { line: 9, header: 'Part 2', path: 'parts/screw.stl', kind: 'mesh', resolved: missing, found: false },
+  ]);
+
+  // As text without one: nothing is looked for, and an info line says so.
+  const without = await checkList(text, checker, machine);
+  assert.deepEqual(without.errors, []);
+  assert.deepEqual(without.infos, [{ line: 0, message: 'Relative Import paths were not checked: this list has no folder to start from.' }]);
+  assert.deepEqual(without.imports.map((entry) => entry.found), [null, null]);
+
+  // As a file, which the checker reads itself: the folder is the file's.
+  const file = writeSample(folder, 'shelf.md', text);
+  const asFile = await checkListFile(file, checker, machine);
+  assert.deepEqual(asFile.errors, withFolder.errors);
+  assert.deepEqual(asFile.imports, withFolder.imports);
+
+  // A file that is no list has no part, and says so through its counts.
+  const notes = await checkListFile(writeSample(folder, 'notes.txt', 'Buy screws.\n'), checker, machine);
+  assert.equal(notes.ok, true);
+  assert.equal(notes.parts, 0);
+  assert.deepEqual(notes.errors, []);
 });
 
 // ---- the name of the model ------------------------------------------------------------
@@ -336,6 +537,10 @@ test('a list is given to the checker on standard input, and its report is sorted
     ],
     infos: [{ line: 0, message: 'A property was kept but not used.' }],
     fileName: null,
+    // A report that does not say how many elements and parts it read, and names no import.
+    elements: null,
+    parts: null,
+    imports: [],
   });
   assert.equal(fake.calls.length, 1);
   assert.equal(fake.calls[0].program, CHECKER.dotnet);
@@ -364,7 +569,7 @@ test('the real checker reads the lists of the fake as the tests expect', withChe
   const checker = { dotnet: DOTNET, dll: DLL };
 
   const good = await checkList(GOOD_LIST, checker, machine);
-  assert.deepEqual(good, { ok: true, errors: [], warnings: [], infos: [], fileName: null });
+  assert.deepEqual(good, { ok: true, errors: [], warnings: [], infos: [], fileName: null, elements: 1, parts: 2, imports: [] });
 
   const bad = await checkList(LIST_WITH_ERROR, checker, machine);
   assert.deepEqual(diagnosticLines(bad), ERROR_LINES);
@@ -686,6 +891,37 @@ test('a list with errors is still written to the list file, and the exit code is
   assert.equal(result.out, '');
   assert.equal(fs.readFileSync(path.join(work, 'plate.md'), 'utf8'), LIST_WITH_ERROR);
   assert.ok(result.err.endsWith(`The list was written to ${path.join(work, 'plate.md')}\n`));
+});
+
+test('a list that goes to a file is checked from the folder of that file: a missing import is an error the repair round sees', withChecker, async (t) => {
+  const work = tempDir(t);
+  const answers = tempDir(t);
+  const first = writeSample(answers, 'first.md', `${GOOD_LIST}\n## Screws\n\n- Import: parts/screw.stl\n`);
+  const missing = path.join(work, 'lists', 'parts', 'screw.stl');
+
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude', '-l', 'lists/plate.md'], {
+    answer: `@${first},list`,
+    check: true,
+    findProgram: dotnetOnPath,
+    cwd: work,
+  });
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.calls.length, 2);
+  assert.ok(result.err.includes(`The checker found 1 error in the list:\n  error, line 31: Import: "${missing}" was not found.\n`), result.err);
+  assert.ok(result.calls[1].stdin.includes(`error, line 31: Import: "${missing}" was not found.\n</parser_report>`));
+  assert.equal(fs.readFileSync(path.join(work, 'lists', 'plate.md'), 'utf8'), GOOD_LIST);
+});
+
+test('a list that goes to standard output has no folder: its relative imports are not looked for', withChecker, async (t) => {
+  const answers = tempDir(t);
+  const list = `${GOOD_LIST}\n## Screws\n\n- Import: parts/screw.stl\n`;
+  const first = writeSample(answers, 'first.md', list);
+
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude'], { answer: `@${first},list`, check: true, findProgram: dotnetOnPath });
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.out, list);
+  assert.equal(result.calls.length, 1);
+  assert.ok(result.err.endsWith('The checker found nothing wrong with the list.\n'), result.err);
 });
 
 test('a repair round that answers with no list, or fails, keeps the first list and gives exit 3', withChecker, async (t) => {

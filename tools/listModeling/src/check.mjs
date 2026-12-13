@@ -67,7 +67,11 @@ export function locateChecker({ findProgram, fs, toolDir = TOOL_DIR, checkerDll 
 }
 
 /**
- * Reads a list with the checker.
+ * Reads a list with the checker. The list is given as text.
+ *
+ * The checker also looks for the files the list imports. A relative import path starts at
+ * `baseFolder`; without one the list has no folder, and its relative paths are not looked
+ * for (the report then has an info line that says so).
  *
  * @param {string} list
  * @param {{ dotnet: string, dll: string }} checker the result of `locateChecker`
@@ -75,15 +79,34 @@ export function locateChecker({ findProgram, fs, toolDir = TOOL_DIR, checkerDll 
  * @param {Function} machine.startProgram
  * @param {Record<string, string | undefined>} machine.env
  * @param {string} machine.platform
- * @returns {Promise<{ ok: true, errors: Diagnostic[], warnings: Diagnostic[], infos: Diagnostic[], fileName: string | null } | { ok: false, note: string }>}
- *   each diagnostic is `{ line, message }`; line 0 means it belongs to no line. `fileName`
- *   is the model the list names in its document block, ending in ".3dm", or null
+ * @param {{ baseFolder?: string | null }} [options] where the relative import paths of the list start
+ * @returns {Promise<ListCheckResult | { ok: false, note: string }>}
  */
-export async function checkList(list, checker, { startProgram, env, platform }) {
+export function checkList(list, checker, machine, { baseFolder = null } = {}) {
+  const base = baseFolder === null || baseFolder === undefined || baseFolder === '' ? [] : ['--base', baseFolder];
+  return askChecker([checker.dll, '--json', ...base, '-'], list, checker, machine);
+}
+
+/**
+ * Reads a list with the checker. The list is a file, which the checker reads itself, so
+ * the relative import paths of the list start at the folder of that file, and a list that
+ * imports itself is found.
+ *
+ * @param {string} file the full path of the list file
+ * @param {{ dotnet: string, dll: string }} checker the result of `locateChecker`
+ * @param {object} machine as for `checkList`
+ * @returns {Promise<ListCheckResult | { ok: false, note: string }>}
+ */
+export function checkListFile(file, checker, machine) {
+  return askChecker([checker.dll, '--json', file], undefined, checker, machine);
+}
+
+// Starts the checker and reads its report.
+async function askChecker(args, input, checker, { startProgram, env, platform }) {
   const result = await startProgram({
     program: checker.dotnet,
-    args: [checker.dll, '--json', '-'],
-    input: list,
+    args,
+    ...(input === undefined ? {} : { input }),
     env,
     timeoutMs: CHECKER_TIMEOUT_MS,
     platform,
@@ -110,7 +133,25 @@ export async function checkList(list, checker, { startProgram, env, platform }) 
       .filter((entry) => entry?.level === level)
       .map((entry) => ({ line: Number(entry.line) || 0, message: String(entry.message ?? '') }));
   const fileName = typeof report?.fileName === 'string' && report.fileName !== '' ? report.fileName : null;
-  return { ok: true, errors: ofLevel('error'), warnings: ofLevel('warning'), infos: ofLevel('info'), fileName };
+  const count = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+  const imports = (Array.isArray(report?.imports) ? report.imports : []).map((entry) => ({
+    line: Number(entry?.line) || 0,
+    header: String(entry?.header ?? ''),
+    path: String(entry?.path ?? ''),
+    kind: typeof entry?.kind === 'string' ? entry.kind : null,
+    resolved: typeof entry?.resolved === 'string' ? entry.resolved : null,
+    found: typeof entry?.found === 'boolean' ? entry.found : null,
+  }));
+  return {
+    ok: true,
+    errors: ofLevel('error'),
+    warnings: ofLevel('warning'),
+    infos: ofLevel('info'),
+    fileName,
+    elements: count(report?.elements),
+    parts: count(report?.parts),
+    imports,
+  };
 }
 
 /**
@@ -239,4 +280,18 @@ export async function repairList({ list, check, rounds, ask, checkAgain, say }) 
 
 /**
  * @typedef {{ line: number, message: string }} Diagnostic
+ *   line 0 means the diagnostic belongs to no line
+ *
+ * @typedef {{ line: number, header: string, path: string, kind: 'model' | 'mesh' | 'step' | 'list' | null,
+ *   resolved: string | null, found: boolean | null }} ImportEntry
+ *   one part of a list that imports a file: the line of its Import line, the name of its
+ *   header, the path as written, the kind of file (null for an ending that cannot be
+ *   imported), the full path (null when the path is relative and the list has no folder),
+ *   and whether the file is there (null when it was not looked for)
+ *
+ * @typedef {{ ok: true, errors: Diagnostic[], warnings: Diagnostic[], infos: Diagnostic[], fileName: string | null,
+ *   elements: number | null, parts: number | null, imports: ImportEntry[] }} ListCheckResult
+ *   `fileName` is the model the list names in its document block, ending in ".3dm", or
+ *   null. `elements` and `parts` say how many elements the list has and how many parts
+ *   they hold, import parts and sequences counted; null from a checker that does not say
  */

@@ -54,11 +54,12 @@ tests/
   run-tests.ps1                 one entry point for every suite
   ListModeling.Syntax.Tests/    xUnit project, compiles the syntax layer directly
   fixtures/                     lists the in-Rhino suites build
+    imports/                    the files the fixture imports.md brings in
   golden/                       checked-in baselines
   rhino/                        the in-Rhino suites and their harness
   listModeling/                 what the image suite reads and writes
     images/                     the test images
-    configFiles/                one folder with a prompt.md for each config folder case
+    configFiles/                one folder with a prompt.md for each config folder case, three of them of an assembly
     outputFiles/                lists the suite writes to a file (ignored)
   artifacts/                    reports, screenshots, generated lists (ignored)
 tools/listModeling/test/        the tool suite, beside the tool it tests
@@ -96,11 +97,31 @@ cannot drift from the syntax.
 | `edges.md` | Chamfers, several edge blocks in order, `0` skipping an edge, a block that fails between two that apply, and a groove's rims filleted through a select part with `at` |
 | `inlays.md` | A strip inlaid flush, inlays that reach nothing or have no kept solid, and the one cutter at a time fallback naming the cutter that fails alone |
 | `patterns.md` | `positions`: a row of posts owned in order and grouped, revolved cones, five holes from one cutter, and a pipe following the first of two ring curves |
+| `imports.md` | `Import`: a mesh in two formats, a STEP file and another list, each placed as a block; `orientation`, `rotation` and `positions` on an import; a size and a role that an import does not use; and a sequence that selects one instance by its header |
 
 The Rhino models in `.support/3d-examples/` were drawn by hand to show what the
 fillet, pipe and groove fixtures should look like. They are references to open
 beside a result and compare by eye, not baselines: their sizes differ slightly
 from the fixture numbers, and no test reads them.
+
+The import cases of the regression suite need Rhino models to link, and a
+model saved by Rhino holds details of the machine it was saved on. So no such
+model is checked in: each case writes the models it needs to
+`tests/artifacts/imports/` when it runs, with `Rhino.FileIO.File3dm` and
+`Write(path, 8)`, which gives a file Rhino 8 links and that holds nothing but
+its units, layers and objects. The mesh files come from
+`tests/listModeling/images/`, and the STEP file and the list from
+`tests/fixtures/imports/`. `box.step` is a box from 10, 5, 0 to 40, 25, 10
+millimeters.
+
+No import case may open a window, because nobody is there to close it and the
+suite would wait for good. A model of a newer Rhino, a file that is no model
+and a mesh that cannot be read are each tested as an error line of the report.
+
+The unit suite covers the same feature without Rhino: the `Import` and
+`rotation` lines in the parser and the writer, the search for the files of a
+list on a disk the test makes up (`IImportDisk`), and the reader of mesh
+files on texts and bytes the test writes.
 
 `tests/progress.3dm` is the module model the plugin is being built toward, so it
 stays here until the plugin is published. It is read only: no suite opens it as
@@ -182,8 +203,11 @@ a pipe, or a solid, this close to the tolerance warns when it is built at 0.01.
 `-Suite tool` tests `listModeling`, the command line tool in
 `tools/listModeling`, without Rhino, without the network and without an AI
 tool. All three of its jobs are covered: a list from a picture, a model from a
-list (`--run`) and a new config folder (`--new`). It does three things in
-order:
+list (`--run`) and a new config folder (`--new`). So is the second form of the
+first job, a list from the parts of an assembly (`test/assemble.test.mjs`): the
+switch, what counts as a part, a part that is a list, the texts the AI gets
+for each `type`, and the paths the command writes into the list. It does three
+things in order:
 
 1. builds the list checker, `tools/listCheck`, in Release, because the tool
    checks its lists with it and some tests use the build;
@@ -201,8 +225,9 @@ How it stays offline and harmless:
   its arguments, its working folder and what it was given on standard input,
   and answers with a canned text: a good list, a list inside a code fence
   with prose around it, a list with errors, plain prose, a non-zero exit
-  code, or a sleep past the timeout. The tests put it in through
-  `_LIST_MODELING_BIN_<TOOL>`.
+  code, or a sleep past the timeout. An answer written as `@` and a path is
+  the text of that file, which is how a test hands it a list of its own. The
+  tests put it in through `_LIST_MODELING_BIN_<TOOL>`.
 - `test/fakes/fake-rhino.mjs` stands in for Rhino in the tests of `--run`. The
   tests put it in through `_LIST_MODELING_RHINO`, and the command starts it
   the way it starts Rhino. It reads the request file the command wrote and
@@ -263,9 +288,10 @@ and it calls no AI tool. It does this:
 2. points the Rhino that will be started at the freshly built plugin through
    `RHINO_PACKAGE_DIRS`, as the in-Rhino suites do, and names the Rhino to
    start through `_LIST_MODELING_RHINO`;
-3. writes two lists to `tests/artifacts/list-modeling/run/`: the example
-   `examples/circuit-board.md` as it is, and the same list with a `FileName`
-   line in a document block;
+3. writes three lists to `tests/artifacts/list-modeling/run/`: the example
+   `examples/circuit-board.md` as it is, the same list with a `FileName`
+   line in a document block, and a list of one part that imports
+   `tests/listModeling/images/plate.stl` by a relative path;
 4. removes the models an earlier run left there, with their lock files;
 5. runs `node tools/listModeling --run <list> --close` for each list, with
    nothing piped in, so no question is asked.
@@ -274,6 +300,9 @@ A case passes when the exit code is 0, standard output is the full path of
 the model, and the model is there and not empty. The first case proves that a
 list without `FileName` is saved under the name of the list file, the second
 that a list with `FileName` is saved under that name, one with a space in it.
+The third also has to say `Objects added: 1`. It proves that the checker and
+the plugin both start a relative `Import` path at the folder of the list file,
+and that a model with a block in it is saved without a question.
 
 Each call starts a Rhino of its own and closes it again. With `--close` the
 script inside Rhino ends Rhino after the save; a Rhino that does not end in
@@ -331,7 +360,15 @@ that the lists were there, and gives no times and no costs.
 | `plate-svg`, `plate-pdf`, `plate-jpg`, `plate-gif` | `-i` | one format fixture each | standard output | |
 | `plate-views` | `-i`, `-i` and `-l` | `plate.svg` and `plate.pdf`, as two views | `outputFiles/plate-list.md` | `solids`, one |
 | `plate-stl`, `plate-obj` | the path alone | one mesh fixture each | standard output | |
+| `assemble-model` | `--config` on `configFiles/assemble-model` | `plate.stl` and `hollow-cube.3dm` as two parts, `type: model` | `outputFiles/assemble-model-list.md` | |
+| `assemble-assembly` | `--config` on `configFiles/assemble-assembly` | the same two parts, `type: assembly` | `outputFiles/assemble-assembly-list.md` | |
+| `assemble-both` | `--config` on `configFiles/assemble-both` | the same two parts, `type: both` | `outputFiles/assemble-both-list.md` | |
 
+- The three `assemble` cases are [Assemble](../docs/assemble.md) runs, one for
+  each `type`. Their `prompt.md` says `assemble: true`, so the plate and the
+  cube are two parts and not two views. Each asks only for a list that
+  parses. The parser reads each list from the folder it was written to, so a
+  file the list imports has to be there too.
 - The three `ideation` cases read their AI tool, model and effort from
   `configFiles/ideation/prompt.md`, which names a large model at a high
   effort. Each of them takes several minutes, and together they are most of
@@ -483,7 +520,8 @@ Four things the automated suites cannot reach. They belong in a release check.
   running, so `doc.Undo()` and the `_Undo` command are both no-ops inside the
   harness and a test there would pass no matter what the plugin did. Check by
   hand that one run undoes in one step, including a run whose `select` part
-  edited a solid already in the model and a run with steps.
+  edited a solid already in the model, a run with steps, and a run that
+  imported a file, which makes a block as well as its instances.
 - **File dialogs.** Load List, Export List to File and Import File to Embedded
   List each open a native OS dialog that cannot be driven in process. The suites
   cover everything behind those dialogs by calling `RunListFile`,

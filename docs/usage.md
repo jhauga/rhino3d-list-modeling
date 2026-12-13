@@ -240,6 +240,59 @@ node tools/listModeling --run C:\Projects\sample\lists\bracket.md
 `listModeling` is typed in a terminal; `ListModeling`, with a capital, is the
 command typed in Rhino. See [command-line.md](command-line.md).
 
+## A list that imports files
+
+A header with an `Import` line brings a file into the model and places it: a
+Rhino model, a mesh, a STEP file or another list.
+[Syntax](syntax.md#import) has the line and its rules. Such a list runs like
+any other, by every way on this page. What differs is where a relative path
+starts:
+
+| How the list is run | A relative `Import` path starts at |
+| --- | --- |
+| The `Import` route, also scripted | The folder of the list file |
+| **Load List** | The folder of the list file |
+| `RunFile(path)` of the scripting object | The folder of the list file |
+| `listModeling --run` in a terminal | The folder of the list file |
+| **Submit List**, the embedded list | The folder of the open model |
+| `RunText(text)` of the scripting object | The folder of the open model |
+
+- The embedded list and list text have no file of their own, so the open
+  model stands in. In a model that was never saved, a relative path is an
+  error that says so: write the full path, run the list from a file, or save
+  the model first.
+- A full path is used as it is, by every way.
+- A file that is not there is an error for its part. The other parts of the
+  list are built.
+- `listModeling --run` looks for the files before it starts Rhino, and does
+  not start it when one is missing.
+
+What appears in the model:
+
+- **One block for each file.** A block is one definition that Rhino can show
+  many times. It is named after the file, such as `shelf.3dm`, and its
+  description says `List Modeling import:` and the full path.
+- **One block instance for each place.** The instance lies on the layer its
+  part names with `LayerName`, and carries the header of the part as its
+  object name. A `positions` line with four pairs gives four instances of one
+  block.
+- **A Rhino model is linked.** Rhino adds the layers of the file to the model
+  as reference layers, under a layer named after the block and the file. They
+  are Rhino's own, and a layer that is off in the file is off there too. When
+  the file changes, run the list again, or update the block in Rhino's Block
+  Manager.
+- **A mesh, a STEP file and a list are embedded.** Their shapes are stored in
+  the model, and the file is read again each time the list runs.
+- **Running the list again** brings each block up to date and adds no second
+  one. The instances of the earlier run stay where they are, and the run adds
+  new ones, as a second run adds any part again.
+- **The summary** has one line for each import, with the size of the file and
+  where its center went: `Imported shelf.3dm: 800 x 200 x 18, center at 0, 0, 209.`
+
+An import does not cut and is not merged: it is placed as it is. An error or a
+warning of a list that is imported stands in the summary behind the name of
+that list.
+
 ## Undo and layers
 
 Each run is one undo step named after the list source. Layers named in the
@@ -309,6 +362,12 @@ selection alone.
   viewport is planned.
 - Lists the plugin writes, from GenerateFromSelection or the Steps route,
   contain no steps.
+- An import is placed as it is. It cannot cut or be merged into another part,
+  it cannot be mirrored or scaled, and the whole file is the part: one layer
+  or one object of it cannot be picked. `rotation` works on an import only.
+- Only a Rhino model is linked. A mesh and a STEP file are embedded, and every
+  mesh file of a list is read in one unit, the list's `units`.
+- GenerateFromSelection does not write an `Import` line for a block instance.
 - Line numbers in the panel are shown on Rhino for Windows only. Where the
   editor cannot report its lines, the number column is hidden and the panel
   works without it.
