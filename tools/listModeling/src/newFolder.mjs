@@ -101,6 +101,10 @@ export function newFolder(flags, saved, io) {
   if (flags.assemble !== undefined) {
     warn('--assemble has no place in a new prompt.md, which starts with assemble: false. Change the line by hand for an assembly.');
   }
+  // Nor is how the parts are made: a new prompt.md has no process line.
+  if (flags.process !== undefined || problems.has('process')) {
+    warn('--process has no place in a new prompt.md and is left out. Add a line such as "- process: fdm" by hand when the parts must fit.');
+  }
 
   const values = { aiTool, model, effort, timeout, images, output, prompt };
   const text = promptFileText(titleOf(paths.basename(folder)), values);

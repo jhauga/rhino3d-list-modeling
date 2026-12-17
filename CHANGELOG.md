@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.2.0] - 2026-12-17
+
+### Added
+
+- The modeling skill for AI agents, `.claude/skills/rhino3d-modeling/`, is
+  now part of the repository: Rhino objects and commands, fits for 3D
+  printed parts, fastener sizes, and how List From Image and Assemble use
+  them. The rest of `.claude/` stays local.
+- `process` in a `prompt.md` and `--process` on the command line: `fdm`,
+  `resin` or `none`, how the parts are made.
+- A text about fits and fasteners for the AI, sent with every Assemble run
+  that designs a part and with any run that names a process: clearance per
+  side by fit and process, and hole, pocket and insert sizes for M2 to M8.
+- `examples/fit-coupon.md`: a plate with five holes at stepped clearances and
+  a peg, to find the clearance a printer needs.
+- "Parts that must fit" on the List From Image and Assemble pages, and
+  "Skills for AI agents" on the Development page.
+
+### Changed
+
+- `--dry-run` shows the process and whether the fit text is sent.
+
 ## [0.0.0-alpha.3.1.0] - 2026-12-13
 
 ### Added

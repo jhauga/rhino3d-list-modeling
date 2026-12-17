@@ -150,6 +150,24 @@ test('timeout is a key of its own, read in lower case and passed on only when it
   assert.equal('timeout' in left.config, false);
 });
 
+test('process is a key of its own, read in lower case and passed on only when it is written', () => {
+  assert.deepEqual(parsePromptFile(lines('- process: FDM', '- image: plate.png')), {
+    values: { process: 'fdm', images: ['plate.png'] },
+    notes: [],
+  });
+  assert.equal(parsePromptFile('- Process: "Resin"').values.process, 'resin');
+  assert.equal(parsePromptFile('process: none').values.process, 'none', 'a known key counts without a bullet');
+  // Read as written: whether it can be used is decided where the run is put together.
+  assert.equal(parsePromptFile('- process: FDM printing').values.process, 'fdm printing');
+
+  const machine = { cwd: '/work', homedir: '/home/demo-user', platform: 'linux' };
+  const written = readConfigFolder('/work/plate', { ...machine, fs: fakeFs('linux', { '/work/plate/prompt.md': '- process: resin\n' }) });
+  assert.equal(written.config.process, 'resin');
+  assert.deepEqual(written.notes, []);
+  const left = readConfigFolder('/work/plate', { ...machine, fs: fakeFs('linux', { '/work/plate/prompt.md': '- image: top.png\n' }) });
+  assert.equal('process' in left.config, false);
+});
+
 test('a line without a bullet counts only when its key is a known one', () => {
   const text = lines(
     'model: sonnet',
@@ -808,6 +826,41 @@ test('the timeout line of a prompt.md sets how long the AI call may take: second
   const none = makeConfigFolder(t, lines('- ai-tool: claude', '- timeout: none', '- image: plate.png'), ['plate.png']);
   const flag = await runTool(t, ['--config', none, '--timeout', '60', '--dry-run']);
   assert.ok(flag.out.includes('\nTimeout:  60 seconds (from the command line)\n'), flag.out);
+});
+
+test('the process line of a prompt.md says how the parts are made; --process wins over it', async (t) => {
+  for (const [line, shown, fit] of [
+    ['- process: fdm', 'fdm', 'yes'],
+    ['- Process: "RESIN"', 'resin', 'yes'],
+    ['- process: none', 'none', 'no'],
+  ]) {
+    const folder = makeConfigFolder(t, lines('- ai-tool: claude', line, '- image: plate.png'), ['plate.png']);
+    const result = await runTool(t, ['--config', folder, '--dry-run']);
+    assert.equal(result.code, 0, result.err);
+    assert.ok(result.out.includes(`\nProcess:  ${shown} (from the prompt.md)\n`), `${line}\n${result.out}`);
+    assert.match(result.out, new RegExp(`^Fit text: ${fit}`, 'm'), line);
+  }
+
+  // Left out, the run names none. --process wins over the line.
+  const plain = makeConfigFolder(t, lines('- ai-tool: claude', '- image: plate.png'), ['plate.png']);
+  const byDefault = await runTool(t, ['--config', plain, '--dry-run']);
+  assert.ok(byDefault.out.includes('\nProcess:  none (the default)\nFit text: no\n'), byDefault.out);
+  const resin = makeConfigFolder(t, lines('- ai-tool: claude', '- process: resin', '- image: plate.png'), ['plate.png']);
+  const flag = await runTool(t, ['--config', resin, '--process', 'none', '--dry-run']);
+  assert.ok(flag.out.includes('\nProcess:  none (from the command line)\nFit text: no\n'), flag.out);
+});
+
+test('a process line that is not fdm, resin or none stops the run and names the file', async (t) => {
+  for (const word of ['FDM printing', 'fff', 'sla', 'printed']) {
+    const folder = makeConfigFolder(t, lines('- ai-tool: claude', `- process: ${word}`, '- image: plate.png'), ['plate.png']);
+    const result = await runTool(t, ['--config', folder, '--dry-run']);
+    assert.equal(result.code, 2, word);
+    assert.equal(result.out, '');
+    assert.ok(
+      result.err.includes(`The process "${word.toLowerCase()}" in the prompt.md (${path.join(folder, 'prompt.md')}) cannot be used. Write fdm, resin or none.`),
+      result.err,
+    );
+  }
 });
 
 test('a timeout line that is not seconds or none stops the run and names the file', async (t) => {

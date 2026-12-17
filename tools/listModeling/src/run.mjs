@@ -17,7 +17,7 @@ import { expandImages } from './expandImages.mjs';
 import { classifyInputs, describeStaging, stageInputs } from './inputs.mjs';
 import { newFolder } from './newFolder.mjs';
 import { loadRhino3dm } from './prepare/model3dm.mjs';
-import { TOOL_DIR, buildPrompt, buildRepairPrompt, loadReference } from './prompt.mjs';
+import { TOOL_DIR, buildPrompt, buildRepairPrompt, loadReference, sendsFitText } from './prompt.mjs';
 import { AI_TOOL_NAMES, parseAiTool, parseEffort, resolvePath, resolveRequest, sourceText, timeLimitText } from './resolve.mjs';
 import { runList } from './runList.mjs';
 import { describeSettings, oldSettingsPath, readSavedSettings, saveSettings, settingsPath } from './settings.mjs';
@@ -187,8 +187,10 @@ async function main(argv, io) {
     note(assemblyLine);
     await checkListParts(inputs, io);
   }
-  // An assembly run reads the texts of its type after the guide.
-  const reference = loadReference({ fs: io.fs, toolDir: io.toolDir, assemble: request.assemble ? request.type : undefined });
+  // An assembly run reads the texts of its type after the guide, and a run whose parts must
+  // fit reads the text on fits and fasteners after those.
+  const fit = sendsFitText({ assemble: request.assemble === true, type: request.type, process: request.process });
+  const reference = loadReference({ fs: io.fs, toolDir: io.toolDir, assemble: request.assemble ? request.type : undefined, fit });
   if (!request.dryRun && request.listFile !== null) prepareListFile(request.listFile, io.fs);
 
   // Reading a Rhino model needs a package that is loaded only when one is given.
@@ -213,7 +215,7 @@ async function main(argv, io) {
   try {
     staging.notes.forEach(note);
 
-    const parts = { reference, staging, description: request.prompt, files: adapter.files };
+    const parts = { reference, staging, description: request.prompt, files: adapter.files, process: request.process };
     const prompt = buildPrompt(parts);
     // The command for one prompt. Every call of the run is built the same way.
     const buildCommand = (text) =>
@@ -228,7 +230,7 @@ async function main(argv, io) {
 
     if (request.dryRun) {
       io.stdout.write(
-        dryRunText({ request, configFile: configFolder?.file, staging, prompt, adapter, program, command: buildCommand(prompt), assemblyLine }),
+        dryRunText({ request, configFile: configFolder?.file, staging, prompt, adapter, program, command: buildCommand(prompt), assemblyLine, fit }),
       );
       keepStaging = true;
       return EXIT.ok;
@@ -405,6 +407,7 @@ function withoutAnImage(flags, where, io, note) {
   if (flags.listFile !== undefined) runOnly.push('--list-file');
   if (flags.prompt !== undefined) runOnly.push('--prompt');
   if (flags.timeoutSeconds !== undefined) runOnly.push('--timeout');
+  if (flags.process !== undefined) runOnly.push('--process');
   if (flags.repairRounds !== undefined) runOnly.push('--repair-rounds');
   if (!flags.check) runOnly.push('--no-check');
   if (flags.dryRun) runOnly.push('--dry-run');
@@ -515,7 +518,7 @@ function answeredText(name, answer) {
   return `${name} answered after ${seconds} ${seconds === 1 ? 'second' : 'seconds'}${facts.length > 0 ? ` (${facts.join(', ')})` : ''}.\n`;
 }
 
-function dryRunText({ request, configFile, staging, prompt, adapter, program, command, assemblyLine }) {
+function dryRunText({ request, configFile, staging, prompt, adapter, program, command, assemblyLine, fit }) {
   const choice = (entry) => (entry.value === undefined ? "the AI tool's own default" : `${entry.value} (${sourceText(entry.source)})`);
   // The prompt is long, so it comes first and the short facts of the run stay in view below it.
   const lines = [
@@ -539,6 +542,8 @@ function dryRunText({ request, configFile, staging, prompt, adapter, program, co
     `List:     ${request.listFile ?? 'standard output'}`,
     `Timeout:  ${timeLimitText(request.timeoutSeconds)} (${sourceText(request.timeoutSource)})`,
     `Check:    ${request.check ? `on, ${request.repairRounds} repair ${request.repairRounds === 1 ? 'round' : 'rounds'}` : 'off'}`,
+    `Process:  ${request.process ?? 'none'} (${sourceText(request.processSource)})`,
+    `Fit text: ${fit ? 'yes, prompts/fit.md is sent' : 'no'}`,
     'Description from the person:',
     ...(request.prompt === '' ? ['  (none)'] : request.prompt.split(/\r?\n/).map((line) => `  ${line}`)),
   ];

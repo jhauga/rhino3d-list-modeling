@@ -693,6 +693,15 @@ test('options of the other jobs do not go with --run, and the message names them
   }
 });
 
+test('--run does not go with --process', async (t) => {
+  for (const argv of [['--process', 'fdm'], ['--process', 'none'], ['-a', 'claude', '--process', 'resin']]) {
+    const result = await runTool(t, ['--run', 'bracket.md', ...argv]);
+    assert.equal(result.code, 2, argv.join(' '));
+    assert.match(result.err, argv.length === 2 ? /^listModeling: --run does not go with --process\.\n/ : /^listModeling: --run does not go with --ai-tool and --process\.\n/, argv.join(' '));
+    assert.equal(result.out, '');
+  }
+});
+
 test('--close without --run is a wrong call', async (t) => {
   for (const argv of [['--close'], ['plate.png', '--close'], ['--close', '-a', 'claude']]) {
     const result = await runTool(t, argv, { samples: ['plate.png'] });

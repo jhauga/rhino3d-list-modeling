@@ -1,6 +1,6 @@
 // Decides what one run uses. Value by value, the first of these wins: a flag on the command
-// line, the config folder's prompt.md, the saved settings, the default. The time limit is
-// never saved, so it comes from the first two or the default.
+// line, the config folder's prompt.md, the saved settings, the default. The time limit and
+// the process are never saved, so they come from the first two or the default.
 
 import path from 'node:path';
 
@@ -51,6 +51,24 @@ export function readTimeLimit(written) {
 export function timeLimitText(seconds) {
   if (seconds === NO_TIME_LIMIT) return 'none, no limit';
   return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+}
+
+/** How the parts of a run are made, as `process` and --process take it. */
+export const PROCESSES = Object.freeze(['fdm', 'resin', 'none']);
+
+/** What a process may be, for the messages that turn one down. */
+export const PROCESS_WORDS = 'fdm, resin or none';
+
+/**
+ * Reads how the parts are made, as written with --process or on the process line of a
+ * prompt.md: fdm, resin or none, in any case.
+ *
+ * @param {string} written
+ * @returns {'fdm' | 'resin' | 'none' | null} null when it is none of the three
+ */
+export function readProcess(written) {
+  const word = written.trim().toLowerCase();
+  return PROCESSES.includes(word) ? word : null;
 }
 
 /** One line that shows how to choose the AI tool, the model and the effort. */
@@ -133,7 +151,8 @@ export function resolvePath(text, base, { homedir, platform }) {
  * @param {(name: string) => string | null} sources.findProgram finds a program on PATH
  * @returns {object} the request: aiTool, model, effort (each `{ value, source }`), images,
  *   imageSources, listFile (null for standard output), prompt, timeoutSeconds
- *   (NO_TIME_LIMIT for none), timeoutSource, repairRounds, check, dryRun, notes. `images` are the paths as written, made complete; `imageSources`
+ *   (NO_TIME_LIMIT for none), timeoutSource, process (fdm, resin or none), processSource,
+ *   repairRounds, check, dryRun, notes. `images` are the paths as written, made complete; `imageSources`
  *   holds each as written with the folder it starts at, which is what `expandImages` reads
  *   to turn a pattern or a folder into files. An assembly run (--assemble, or
  *   `assemble: true` in the prompt.md) also has `assemble: true`, `type` (model, assembly
@@ -230,6 +249,18 @@ export function resolveRequest({
     timeout = { value: seconds, source: 'config' };
   }
 
+  // How the parts are made: --process, then the prompt.md, then none. It is never saved.
+  let processChoice = { value: 'none', source: 'default' };
+  if (flags.process !== undefined) {
+    processChoice = { value: flags.process, source: 'flag' };
+  } else if (config.process) {
+    const name = readProcess(config.process);
+    if (name === null) {
+      throw usageError(`The process "${config.process}" ${places.config} cannot be used. Write ${PROCESS_WORDS}.`);
+    }
+    processChoice = { value: name, source: 'config' };
+  }
+
   let listFile = null;
   if (flags.listFile !== undefined) {
     if (!meansStandardOutput(flags.listFile)) listFile = resolvePath(flags.listFile, cwd, machine);
@@ -247,6 +278,8 @@ export function resolveRequest({
     prompt: flags.prompt ?? config.prompt ?? '',
     timeoutSeconds: timeout.value,
     timeoutSource: timeout.source,
+    process: processChoice.value,
+    processSource: processChoice.source,
     repairRounds: flags.repairRounds ?? DEFAULTS.repairRounds,
     check: flags.check,
     dryRun: flags.dryRun,

@@ -45,6 +45,7 @@ node tools/listModeling --help
 | `--assemble [folder]` | The files of `image` are the parts of an assembly. Names the config folder, or stands alone beside `--config`. |
 | `-a`, `-m`, `-e` | The AI tool, the model and the effort. |
 | `--timeout <seconds>` | One AI call: 900 by default. Rhino with `--run`: 300 by default. `none`: no limit. |
+| `--process <how>` | `fdm`, `resin` or `none`: how the parts are made. `fdm` and `resin` send the text on fits and fasteners. A `prompt.md` sets it with `process`. |
 | `--dry-run` | Print what would happen. Call nothing. |
 
 ## The name of the model
@@ -89,6 +90,7 @@ name of the list file, and a model that exists stops the call.
 | nothing: it is always written | `assemble: false` |
 
 `--assemble` beside `--new` gives a warning, and the line stays `false`.
+`--process` beside `--new` gives a warning, and no `process` line is written.
 
 A folder that exists is never written into. A value that cannot be used gives
 a warning, and the folder is made all the same.

@@ -65,7 +65,9 @@ your computer.
 [List From Image](list-from-image.md#what-is-sent-and-to-whom) has the rest:
 what the tool never lets the AI do, and what a call costs. An assembly run
 sends about 85,000 characters of reference text, a little more than a run of
-List From Image, because the AI is also told how to place parts.
+List From Image, because the AI is also told how to place parts. A run of
+`type: model` or `type: both` also sends the text on fits and fasteners,
+about 3,000 characters more (see [Parts that must fit](#parts-that-must-fit)).
 
 ## Before you start
 
@@ -132,6 +134,8 @@ Three lines belong to Assemble. The others mean what they mean for
 - `timeout` works as it does for List From Image. When the AI call is
   stopped before it answers, `- timeout: 1800` gives it 30 minutes, and
   `- timeout: none` sets no limit.
+- `process` says how the parts are made: `fdm`, `resin` or `none`. See
+  [Parts that must fit](#parts-that-must-fit).
 
 ## Running it
 
@@ -252,6 +256,54 @@ Run in Rhino, it builds the finished assembly.
 - prompt: A wall plate, 3 mm thick, that both brackets are screwed to. The shelf rests on the brackets.
 ```
 
+## Parts that must fit
+
+A new part has to fit the parts you have: a hole takes a screw, a pocket
+takes a nut, a frame goes around a box. Two parts of exactly the same size do
+not go together once one of them is printed, so the opening needs a small
+gap. That gap is the clearance.
+
+The AI gets a short text on fits and fasteners: how much clearance each kind
+of fit needs, and the sizes of the holes, nut pockets and insert holes for
+metric screws from M2 to M8. When it gets the text depends on the `type` and
+on the `process` line:
+
+| `type` | `process: fdm` or `resin` | `process: none`, or no line |
+| --- | --- | --- |
+| `model` | the text | the text |
+| `both` | the text | the text |
+| `assembly` | the text | no text: nothing new is designed |
+
+- `process` says how the parts are made: `fdm` for FDM printing (a printer
+  that lays down melted plastic), `resin` for resin printing, or `none`.
+  With `fdm` or `resin`, a line after your description says so.
+- Without a `process` line, a run of `model` or `both` is told to use the
+  sizes for FDM printing.
+- `--process fdm` on the command line does the same for one run, and wins
+  over the line.
+- `--dry-run` shows `Process:` and `Fit text: yes` or `Fit text: no`.
+
+A part you buy keeps its true size, and the clearance goes on the part you
+make. The same goes for a part you have as a file: the new part is made to
+fit around it. What helps most is in your description:
+
+1. The units, and the unit of every mesh file.
+2. Which parts fit together, and how: a press fit, a snug fit, a fit you can
+   take apart by hand, or a sliding fit.
+3. The clearance per side, when you know it, and which part gets it.
+4. Every screw, nut or insert by its name and size, such as "M3 heat-set
+   insert".
+
+```text
+- type: model
+- process: fdm
+- prompt: A cover, 2 mm thick, that fits over the top of the box with 0.3 mm of clearance on each side. Four M3 screws go through the cover into heat-set inserts in the box.
+```
+
+[Parts that must fit](list-from-image.md#parts-that-must-fit) on the List
+From Image page says more: the kinds of fit, an example of a description,
+and a test print that shows the clearance your own printer needs.
+
 ## Building the list in Rhino
 
 The list is an ordinary list. To build it and save the model from the
@@ -302,7 +354,8 @@ brings in although you asked for a new part only.
 - **`type` and `sketch` are lines of a `prompt.md` only.** There is no option
   for them on the command line.
 - **`--new` makes a folder for List From Image.** Its `prompt.md` starts with
-  `assemble: false`. Change that line, and add `type` and `sketch`, by hand.
+  `assemble: false`. Change that line, and add `type`, `sketch` and
+  `process`, by hand.
 - **It runs nothing in Rhino.** `--run` does, as for any list.
 
 ## Options

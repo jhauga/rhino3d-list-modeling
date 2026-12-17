@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: heat-set-insert-enclosure
+expected_outcome: |
+  sizes.md gives an M3 clearance hole for the lid (3.2 to 3.6 mm), an insert
+  hole from the insert maker (4.0 to 4.2 mm) at least 6.7 mm deep, and a
+  boss of at least 7.8 mm, and says which part carries the clearance.
+  base.md is a List Modeling list with union bosses and subtract insert
+  holes at the four corners that parses with ListCheck.

@@ -7,9 +7,11 @@ import {
   AI_TOOL_NAMES,
   DEFAULTS,
   NO_TIME_LIMIT,
+  PROCESSES,
   meansStandardOutput,
   parseAiTool,
   parseEffort,
+  readProcess,
   readTimeLimit,
   resolvePath,
   resolveRequest,
@@ -297,6 +299,35 @@ test('the time limit: --timeout, then the timeout line of the prompt.md, then th
   assert.equal(unread.timeoutSeconds, 60);
 
   usageFailure(() => resolve(['plate.png', '-a', 'claude'], { config: { timeout: 'soon' } }), /^The timeout "soon" in the prompt\.md cannot be used\. Write a number of seconds above 0, or none\.$/);
+});
+
+test('the process: --process, then the process line of the prompt.md, then none', () => {
+  const plain = resolve(['plate.png', '-a', 'claude']);
+  assert.deepEqual([plain.process, plain.processSource], ['none', 'default']);
+
+  for (const word of PROCESSES) {
+    const fromFile = resolve(['plate.png', '-a', 'claude'], { config: { process: word } });
+    assert.deepEqual([fromFile.process, fromFile.processSource], [word, 'config']);
+  }
+  const emptyInFile = resolve(['plate.png', '-a', 'claude'], { config: { process: '' } });
+  assert.deepEqual([emptyInFile.process, emptyInFile.processSource], ['none', 'default']);
+
+  const flagWins = resolve(['plate.png', '-a', 'claude', '--process', 'resin'], { config: { process: 'fdm' } });
+  assert.deepEqual([flagWins.process, flagWins.processSource], ['resin', 'flag']);
+  const noneWins = resolve(['plate.png', '-a', 'claude', '--process', 'NONE'], { config: { process: 'fdm' } });
+  assert.deepEqual([noneWins.process, noneWins.processSource], ['none', 'flag']);
+  // A line that is not used is not read, as for the time limit.
+  assert.equal(resolve(['plate.png', '-a', 'claude', '--process', 'fdm'], { config: { process: 'sla' } }).process, 'fdm');
+
+  usageFailure(() => resolve(['plate.png', '-a', 'claude'], { config: { process: 'sla' } }), /^The process "sla" in the prompt\.md cannot be used\. Write fdm, resin or none\.$/);
+});
+
+test('a process is fdm, resin or none in any case, and nothing else', () => {
+  assert.deepEqual(PROCESSES, ['fdm', 'resin', 'none']);
+  assert.equal(readProcess('fdm'), 'fdm');
+  assert.equal(readProcess(' Resin '), 'resin');
+  assert.equal(readProcess('NONE'), 'none');
+  for (const word of ['', 'fff', 'sla', 'FDM printing', 'resin printing', 'machined']) assert.equal(readProcess(word), null, word);
 });
 
 test('a time limit is read as seconds above zero or as none, and said in words', () => {

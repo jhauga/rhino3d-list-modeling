@@ -5,7 +5,18 @@ import { test } from 'node:test';
 
 import { EXIT, ToolError } from '../src/errors.mjs';
 import { classifyInputs, stageInputs } from '../src/inputs.mjs';
-import { CLOSING_LINE, EXAMPLE_FILES, TOOL_DIR, buildPrompt, loadReference, referenceSections } from '../src/prompt.mjs';
+import {
+  CLOSING_LINE,
+  EXAMPLE_FILES,
+  FIT_TEXT_FILE,
+  MADE_BY_LINES,
+  TOOL_DIR,
+  buildPrompt,
+  buildRepairPrompt,
+  loadReference,
+  referenceSections,
+  sendsFitText,
+} from '../src/prompt.mjs';
 import { SAMPLES, makePdf, runTool, stagingFolders, tempDir, writeSample } from './helpers.mjs';
 
 const REPOSITORY = path.resolve(TOOL_DIR, '..', '..');
@@ -377,4 +388,182 @@ test('a run stops with exit 1 when the syntax reference is missing, and stages n
       'listModeling reads it from the repository it is part of. Run the tool from a complete copy of the repository.\n',
   );
   assert.deepEqual(fs.readdirSync(result.tmpdir), []);
+});
+
+// ---- fits and fasteners ---------------------------------------------------------
+
+const FIT_FILE = path.join(TOOL_DIR, 'prompts', FIT_TEXT_FILE);
+
+// A small repository of its own: a guide, a syntax reference, the examples and a fit text.
+function sampleRepository(t) {
+  const root = tempDir(t);
+  const toolDir = path.join(root, 'tools', 'listModeling');
+  writeSample(toolDir, 'prompts/guide.md', '# Guide\n\nWrite a list.\n');
+  writeSample(toolDir, `prompts/${FIT_TEXT_FILE}`, '# Fits\n\nOne part keeps its size.\n');
+  writeSample(root, 'docs/syntax.md', '# List Syntax\n\n- key: value\n');
+  for (const name of EXAMPLE_FILES) writeSample(root, `examples/${name}`, `# Element: ${name}\n`);
+  return { root, toolDir };
+}
+
+// Whether a run of this kind sends the fit text, by what its reference holds.
+function sendsFitGuide(run) {
+  const loaded = loadReference({ fs, assemble: run.assemble ? run.type : undefined, fit: sendsFitText(run) });
+  const sent = referenceSections(loaded).includes('<fit_guide>\n');
+  assert.equal(sent, 'fit' in loaded, JSON.stringify(run));
+  return sent;
+}
+
+test('the fit text holds no long dash, no character outside plain ASCII and no path of a machine', () => {
+  const text = fs.readFileSync(FIT_FILE, 'utf8');
+  text.split('\n').forEach((line, index) => {
+    for (const character of line) {
+      const code = character.codePointAt(0);
+      assert.ok(code === 0x09 || code === 0x0d || (code >= 0x20 && code <= 0x7e), `prompts/${FIT_TEXT_FILE} line ${index + 1} holds U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
+    }
+  });
+  assert.doesNotMatch(text, /[A-Za-z]:[\\/]|\/(home|Users)\//, 'the fit text holds a path of a machine');
+});
+
+test('every key, shape and action the fit text names is in the syntax reference', () => {
+  const text = fs.readFileSync(FIT_FILE, 'utf8');
+  const named = [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  assert.ok(named.length >= 5, 'the fit text names hardly anything in backticks');
+
+  for (const term of new Set(named)) {
+    // A worked number, such as an arithmetic value, is an illustration and not a name.
+    if (/^[(\d.]/.test(term)) continue;
+    assert.ok(reference.syntax.includes(term), `the fit text names \`${term}\`, which the syntax reference does not hold`);
+  }
+});
+
+test('the fit text is read whole from prompts/fit.md, and only when it is asked for', () => {
+  const loaded = loadReference({ fs, fit: true });
+  assert.equal(loaded.fit, readPlain(FIT_FILE).replace(/\s+$/, ''));
+  assert.ok(loaded.fit.startsWith('# Fits and fasteners\n'));
+  assert.equal('fit' in loadReference({ fs }), false);
+  assert.equal('fit' in loadReference({ fs, fit: false }), false);
+});
+
+test('fits, row 1: an assembly run of type model or both sends the fit text, with any process or none', () => {
+  for (const type of ['model', 'both']) {
+    for (const process of [undefined, 'none', 'fdm', 'resin']) {
+      assert.equal(sendsFitGuide({ assemble: true, type, process }), true, `${type} ${process}`);
+    }
+  }
+});
+
+test('fits, row 2: an assembly run of type assembly sends the fit text when the parts are printed', () => {
+  for (const process of ['fdm', 'resin']) assert.equal(sendsFitGuide({ assemble: true, type: 'assembly', process }), true, process);
+});
+
+test('fits, row 3: an assembly run of type assembly without a process sends no fit text', () => {
+  for (const process of [undefined, 'none']) assert.equal(sendsFitGuide({ assemble: true, type: 'assembly', process }), false, String(process));
+});
+
+test('fits, row 4: a run that is no assembly sends the fit text when the parts are printed', () => {
+  for (const process of ['fdm', 'resin']) assert.equal(sendsFitGuide({ process }), true, process);
+});
+
+test('fits, row 5: a run that is no assembly and has no process sends no fit text', () => {
+  for (const process of [undefined, 'none']) assert.equal(sendsFitGuide({ process }), false, String(process));
+  assert.equal(sendsFitGuide({}), false);
+});
+
+test('the order: guide, assembly texts, fit text, syntax reference, examples, parts, description, Made by, closing line', (t) => {
+  const loaded = loadReference({ fs, assemble: 'both', fit: true });
+  const { staging } = stageSamples(t, ['top.png']);
+  const prompt = buildPrompt({ reference: loaded, staging, description: 'A plate.', process: 'fdm' });
+
+  const parts = [
+    '<guide>\n',
+    '<assemble_guide>\n',
+    `<fit_guide>\n${loaded.fit}\n</fit_guide>`,
+    '<syntax_reference>\n',
+    '<example_list file="bracket.md">',
+    '<parts>\n',
+    '<description_from_the_person>\n',
+    'The sizes and facts in that description win over what a picture seems to show.',
+    `\n\n${MADE_BY_LINES.fdm}\n\n`,
+    CLOSING_LINE,
+  ];
+  const places = parts.map((part) => {
+    assert.equal(count(prompt, part), 1, `not exactly once in the prompt: ${part.slice(0, 60)}`);
+    return prompt.indexOf(part);
+  });
+  assert.deepEqual(places, [...places].sort((a, b) => a - b), 'the parts are not in order');
+  assert.ok(prompt.includes(`</assemble_guide>\n\n<fit_guide>\n`), 'the fit text does not follow the assembly texts');
+  assert.ok(prompt.includes(`</fit_guide>\n\n<syntax_reference>\n`), 'the syntax reference does not follow the fit text');
+});
+
+test('a printed run says how after the description, in the first prompt and in a repair round', (t) => {
+  const { staging } = stageSamples(t, ['top.png']);
+  for (const [process, line] of [['fdm', 'Made by: FDM printing'], ['resin', 'Made by: resin printing']]) {
+    assert.equal(MADE_BY_LINES[process], line);
+    const prompt = buildPrompt({ reference, staging, description: 'A plate.', process });
+    assert.ok(prompt.includes(`</description_from_the_person>\n\nThe sizes and facts in that description win over what a picture seems to show.\n\n${line}\n\n${CLOSING_LINE}\n`), process);
+
+    const repair = buildRepairPrompt({ reference, staging, description: 'A plate.', process, list: '# Element: Plate\n', report: ['error, line 1: Cannot read it.'] });
+    assert.ok(repair.includes(`win over what a picture seems to show.\n\n${line}\n\n<list_to_correct>\n`), `${process}, repair`);
+
+    // Without a description the line still follows.
+    const bare = buildPrompt({ reference, staging, description: '', process });
+    assert.ok(bare.includes(`Work from the inputs alone.\n</description_from_the_person>\n\n${line}\n\n${CLOSING_LINE}\n`), `${process}, no description`);
+  }
+  for (const process of [undefined, 'none']) {
+    assert.doesNotMatch(buildPrompt({ reference, staging, description: 'A plate.', process }), /Made by:/, String(process));
+  }
+});
+
+test('a run without a process and without Assemble builds the prompt it built before, byte for byte', (t) => {
+  const { toolDir } = sampleRepository(t);
+  const { staging } = stageSamples(t, ['top.png']);
+  // What 0.0.0-alpha.3.1.0 built from this sample repository, for a file that is attached.
+  const before = [
+    '<guide>', '# Guide', '', 'Write a list.', '</guide>', '',
+    '<syntax_reference>', '# List Syntax', '', '- key: value', '</syntax_reference>', '',
+    '<example_list file="bracket.md">', '# Element: bracket.md', '</example_list>', '',
+    '<example_list file="plate-with-feet.md">', '# Element: plate-with-feet.md', '</example_list>', '',
+    '<example_list file="knob-and-spring.md">', '# Element: knob-and-spring.md', '</example_list>', '',
+    '<inputs>', 'Inputs', '', 'The input below shows the object to model.',
+    'The file is attached to this message. Look at it before you answer.', '',
+    'Input 1: "top.png", a PNG picture.', '  File: input-1.png', '</inputs>', '',
+    '<description_from_the_person>', 'Description from the person', '', 'A plate, 5 thick.', '</description_from_the_person>', '',
+    'The sizes and facts in that description win over what a picture seems to show.', '',
+    'Return the list and nothing else: no sentence before it, no sentence after it, no code fence around it.', '',
+  ].join('\n');
+
+  const run = { description: 'A plate, 5 thick.', files: 'attached', staging };
+  for (const process of [undefined, 'none']) {
+    const loaded = loadReference({ fs, toolDir, fit: sendsFitText({ process }) });
+    assert.equal(buildPrompt({ ...run, reference: loaded, process }), before, String(process));
+  }
+
+  // With a process, the same prompt with the fit text after the guide and the line after the description.
+  const printed = buildPrompt({ ...run, reference: loadReference({ fs, toolDir, fit: true }), process: 'fdm' });
+  assert.equal(
+    printed,
+    before
+      .replace('</guide>\n\n', '</guide>\n\n<fit_guide>\n# Fits\n\nOne part keeps its size.\n</fit_guide>\n\n')
+      .replace('show.\n\n', `show.\n\n${MADE_BY_LINES.fdm}\n\n`),
+  );
+});
+
+test('a missing fit text is a clear exit 1 that names the file, and only a run that sends it needs it', (t) => {
+  const { toolDir } = sampleRepository(t);
+  const file = path.join(toolDir, 'prompts', FIT_TEXT_FILE);
+  fs.rmSync(file);
+  assert.throws(
+    () => loadReference({ fs, toolDir, fit: true }),
+    (error) => {
+      assert.ok(error instanceof ToolError);
+      assert.equal(error.exitCode, EXIT.failed);
+      assert.equal(
+        error.message,
+        `The text on fits and fasteners was not found: ${file}\n` +
+          'listModeling reads it from the repository it is part of. Run the tool from a complete copy of the repository.',
+      );
+      return true;
+    },
+  );
+  assert.doesNotThrow(() => loadReference({ fs, toolDir }));
 });

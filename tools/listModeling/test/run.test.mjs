@@ -286,6 +286,8 @@ test('the dry run shows what was resolved and where each value came from', async
       `List:     ${path.join(work, 'lists', 'plate.md')}`,
       'Timeout:  900 seconds (the default)',
       'Check:    on, 1 repair round',
+      'Process:  none (the default)',
+      'Fit text: no',
       'Description from the person:',
       '  An "L-shaped" plate, 5 thick.',
       '',

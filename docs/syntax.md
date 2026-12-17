@@ -1530,6 +1530,9 @@ rounded end, fillets its top edges edge by edge, cuts a row of holes from one
 part, and inlays a label strip in its face.
 [examples/assembly.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/assembly.md) imports two of the lists above
 as blocks, a plate with feet and two brackets, and builds a spacer between them.
+[examples/fit-coupon.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/fit-coupon.md) is a test print for 3D printed
+fits: a plate with five holes, each a little larger than a 10 mm peg, and the
+peg, in millimeters.
 
 A longer walk-through of writing a parts list, with small standalone scripts
 that build one in Rhino and in FreeCAD:

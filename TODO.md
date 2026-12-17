@@ -65,11 +65,15 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
-- [ ] Try the build of 0.0.0-alpha.3.1.0 on the branch `feature`, then commit, merge into `main`, push and release it
+- [ ] Try the build of 0.0.0-alpha.3.2.0 on the branch `main`, then commit, push and release it
 - [ ] Try `listModeling --assemble` with a real AI tool, once for each `type` (`tests/listModeling/configFiles/assemble-model`, `assemble-assembly` and `assemble-both`), and build the three lists in Rhino
 - [ ] Look at an imported part beside its file in Rhino: the size, the place of its center, each `orientation`, and `rotation`
 - [ ] Verify by hand that one undo takes back a run that imported files, with the blocks it made
 - [ ] Look at the site's top bar with nine links, once the pages are pushed
+- [ ] Try `process: fdm` with a real AI tool on `ideation` and `assemble-model`, and build the two lists in Rhino
+- [ ] Print the fit coupon (`examples/fit-coupon.md`) in PLA and PETG and write down which hole gives the snug, removable and sliding fits; change `tools/listModeling/prompts/fit.md` and the skill together if the numbers move
+- [ ] Run the three evals of the modeling skill (`.claude/skills/rhino3d-modeling/evals/`) with and without the skill, and keep the report
+- [ ] Decide after a try: whether `--process` stays beside the `process` line, whether the fit text goes with every Assemble run of `type: model` and `both`, whether a run without a process uses the FDM sizes, and whether the fit text wins over the 0.2 mm of `prompts/assemble.md`
 
 ## Found Issues
 
@@ -90,6 +94,7 @@ Next version: patch.
 - [ ] An object that is hidden by itself in a Rhino model comes along when the model is imported: a link does not carry that state, so the object is in the block and moves the center the file is placed by; only an object on a hidden layer is left out
 - [ ] Assemble measures a Rhino model that has blocks in it without what the blocks hold, so the AI is told a box that is too small, while the plugin places the file by its whole box
 - [ ] The shapes inside the block of an imported STEP file lie on the layer that was current when the list ran, not on the layer of the part that imports the file
+- [ ] The UI case "the line numbers stand level with their lines when scrolled and wrapped" fails now and then in a run of every suite (`expected [1, 2, 3], got [1, 2]`: line 3 is out of view), and passes when the `ui` suite runs alone
 
 ## Improvements
 
@@ -160,6 +165,8 @@ Next version: minor.
 - [ ] Non-uniform `scale` and a rail revolve, for sculpted parts
 - [ ] A report of the parts that run into each other after an assembly list ran
 - [ ] `position` of an import measured from another import (`on: Shelf`, `beside: Bracket`), so an assembly needs fewer typed numbers
+- [ ] A `clearance` property that grows a cutter by a gap on each side, so a fit is written once (`clearance: 0.2mm`)
+- [ ] A teardrop shape for holes that run along the width or height axis
 
 ## List From Image
 
@@ -199,6 +206,7 @@ Next version: minor.
 - [ ] `--run` that saves a picture of what was built, for a check without opening Rhino
 - [ ] `--new` with a template of the person's own (`--from <folder>`)
 - [ ] Stop reading the settings folder of the old name `list-from-image`, once a release note has said so
+- [ ] A second fit text for machined parts (`process: machined`), from ISO 286 hole and shaft fits
 
 ## Documentation
 
@@ -283,3 +291,11 @@ queued with `- From: version.control = null`.
   - From: Packaging and Release
 - [x] Push the repository to a GitHub remote
   - From: Packaging and Release
+- [x] The modeling skill `rhino3d-modeling` tracked in the repository, with its fit calculator exporting its numbers
+  - From: List From Image
+- [x] `process` in `prompt.md` and `--process`: `fdm`, `resin` or `none`
+  - From: List From Image
+- [x] The fit text for the AI (`prompts/fit.md`), sent with Assemble `model` and `both` and with any run that names a process; a test keeps its numbers equal to the skill's
+  - From: List From Image
+- [x] `examples/fit-coupon.md`: a fit test coupon, with golden files
+  - From: List From Image

@@ -26,6 +26,29 @@ export const ASSEMBLE_TEXTS = Object.freeze({
   both: Object.freeze(['assemble.md', 'assemble-type-both.md', 'assemble-new-part.md', 'assemble-placing.md']),
 });
 
+/** The text on fits and fasteners. It follows the texts of an assembly run, or the guide. */
+export const FIT_TEXT_FILE = 'fit.md';
+
+/** The line after the description that says how the parts are made, by `process`. */
+export const MADE_BY_LINES = Object.freeze({
+  fdm: 'Made by: FDM printing',
+  resin: 'Made by: resin printing',
+});
+
+/**
+ * Whether a run sends the text on fits and fasteners: always when an assembly run designs
+ * a part (`type` model or both), and in any run that says the parts are printed.
+ *
+ * @param {object} run
+ * @param {boolean} [run.assemble] true for an assembly run
+ * @param {'model' | 'assembly' | 'both'} [run.type] the `type` of an assembly run
+ * @param {'fdm' | 'resin' | 'none'} [run.process] how the parts are made
+ */
+export function sendsFitText({ assemble, type, process }) {
+  if (assemble === true && (type === 'model' || type === 'both')) return true;
+  return process === 'fdm' || process === 'resin';
+}
+
 /** The last line of every prompt. It repeats the rule for the answer. */
 export const CLOSING_LINE =
   'Return the list and nothing else: no sentence before it, no sentence after it, no code fence around it.';
@@ -70,16 +93,18 @@ const HOW_FILES_ARRIVE = {
  * kept, so there is one source and no copy to keep in step.
  *
  * An assembly run reads more: the texts of its `type`, which follow the guide, and for a
- * run that places parts the example list that imports. Any other run reads what it
- * always read, and its reference has no `assemble`.
+ * run that places parts the example list that imports. A run that sends the text on fits
+ * and fasteners (see `sendsFitText`) reads it as `fit`. Any other run reads what it always
+ * read, and its reference has neither `assemble` nor `fit`.
  *
  * @param {object} machine
  * @param {{ readFileSync: Function }} machine.fs
  * @param {string} [machine.toolDir] the tool's folder; the repository is two folders up
  * @param {'model' | 'assembly' | 'both'} [machine.assemble] the `type` of an assembly run
- * @returns {{ guide: string, syntax: string, examples: Array<{ name: string, text: string }>, assemble?: string }}
+ * @param {boolean} [machine.fit] true to read the text on fits and fasteners
+ * @returns {{ guide: string, syntax: string, examples: Array<{ name: string, text: string }>, assemble?: string, fit?: string }}
  */
-export function loadReference({ fs, toolDir = TOOL_DIR, assemble }) {
+export function loadReference({ fs, toolDir = TOOL_DIR, assemble, fit = false }) {
   const repository = path.resolve(toolDir, '..', '..');
   const read = (file, what) => {
     try {
@@ -101,6 +126,7 @@ export function loadReference({ fs, toolDir = TOOL_DIR, assemble }) {
             .map((name) => read(path.join(toolDir, 'prompts', name), `The text for an assembly run ${name}`).replace(/\s+$/, ''))
             .join('\n\n'),
         }),
+    ...(fit ? { fit: read(path.join(toolDir, 'prompts', FIT_TEXT_FILE), 'The text on fits and fasteners').replace(/\s+$/, '') } : {}),
     syntax: read(path.join(repository, 'docs', 'syntax.md'), 'The syntax reference'),
     examples: examples.map((name) => ({
       name,
@@ -114,7 +140,8 @@ export function loadReference({ fs, toolDir = TOOL_DIR, assemble }) {
  *
  * Its parts, in order: the guide, the whole syntax reference, the example lists, the
  * inputs with the files to open and the text made from them, the person's description
- * word for word, and the closing line.
+ * word for word, the line that says how the parts are made when they are printed, and the
+ * closing line.
  *
  * @param {object} parts
  * @param {ReturnType<typeof loadReference>} parts.reference
@@ -124,13 +151,15 @@ export function loadReference({ fs, toolDir = TOOL_DIR, assemble }) {
  *   by its path in the staging folder with its own file tool. "attached": the AI tool
  *   attaches the files to the message, and the prompt names them only. "at-names": each
  *   file is written as `@name`, which the AI tool reads from its working folder.
+ * @param {'fdm' | 'resin' | 'none'} [parts.process] how the parts are made; fdm and resin
+ *   add a line after the description
  * @returns {string}
  */
-export function buildPrompt({ reference, staging, description, files = 'open' }) {
+export function buildPrompt({ reference, staging, description, files = 'open', process = 'none' }) {
   const sections = [
     referenceSections(reference),
     filesSection(reference, staging, files),
-    descriptionSection(description),
+    descriptionSection(description, process),
     CLOSING_LINE,
   ];
   return `${sections.join('\n\n')}\n`;
@@ -146,12 +175,13 @@ export function buildPrompt({ reference, staging, description, files = 'open' })
  * @param {{ folder: string, inputs: Array<object> }} parts.staging
  * @param {string} parts.description
  * @param {'open' | 'attached' | 'at-names'} [parts.files]
+ * @param {'fdm' | 'resin' | 'none'} [parts.process]
  * @param {string} parts.list the list to correct
  * @param {string[]} parts.report what the parser reports, one line each, such as
  *   `error, line 16: Cannot read width 'wide'.`
  * @returns {string}
  */
-export function buildRepairPrompt({ reference, staging, description, files = 'open', list, report }) {
+export function buildRepairPrompt({ reference, staging, description, files = 'open', process = 'none', list, report }) {
   const lines = tidy(list).replace(/\s+$/, '').split('\n');
   const width = String(lines.length).length;
   const numbered = lines.map((line, index) => `${String(index + 1).padStart(width)} | ${line}`.trimEnd());
@@ -159,7 +189,7 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
   const sections = [
     referenceSections(reference),
     filesSection(reference, staging, files),
-    descriptionSection(description),
+    descriptionSection(description, process),
     wrap(
       'list_to_correct',
       'List to correct\n\n' +
@@ -175,7 +205,8 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
 /**
  * The parts of a prompt that are the same in every run: the guide, the reference and the
  * examples, each inside a tag of its own. In an assembly run the texts of its `type`
- * stand between the guide and the reference.
+ * stand between the guide and the reference, and the text on fits and fasteners, when it
+ * is sent, comes after them, so that its numbers are the last ones read.
  *
  * @param {ReturnType<typeof loadReference>} reference
  * @returns {string}
@@ -184,6 +215,7 @@ export function referenceSections(reference) {
   return [
     wrap('guide', reference.guide),
     ...(reference.assemble === undefined ? [] : [wrap('assemble_guide', reference.assemble)]),
+    ...(reference.fit === undefined ? [] : [wrap('fit_guide', reference.fit)]),
     wrap('syntax_reference', reference.syntax),
     ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
   ].join('\n\n');
@@ -319,15 +351,20 @@ function describeInput(input) {
   return `${what}.`;
 }
 
-function descriptionSection(description) {
+// The description, and after it the line that says how the parts are made when they are
+// printed. Without a process the section is what it always was.
+function descriptionSection(description, process) {
+  const madeBy = MADE_BY_LINES[process];
   const text = tidy(description).trim();
-  if (text === '') {
-    return wrap('description_from_the_person', 'Description from the person\n\nThe person gave no description. Work from the inputs alone.');
-  }
-  return [
-    wrap('description_from_the_person', `Description from the person\n\n${text}`),
-    'The sizes and facts in that description win over what a picture seems to show.',
-  ].join('\n\n');
+  const sections =
+    text === ''
+      ? [wrap('description_from_the_person', 'Description from the person\n\nThe person gave no description. Work from the inputs alone.')]
+      : [
+          wrap('description_from_the_person', `Description from the person\n\n${text}`),
+          'The sizes and facts in that description win over what a picture seems to show.',
+        ];
+  if (madeBy !== undefined) sections.push(madeBy);
+  return sections.join('\n\n');
 }
 
 function wrap(tag, text, attributes = '') {

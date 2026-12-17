@@ -34,6 +34,7 @@ node tools/listModeling --run C:\Projects\sample\shelf\shelf-assembly.md
 | `assemble` | `true`, `yes`, `on`; `false`, `no`, `off` | `false` |
 | `type` | `model`, `assembly`, `both` | `model` |
 | `sketch` | files, patterns and folders, as for `image` | none |
+| `process` | `fdm`, `resin`, `none`; also `--process` | `none`. `type: model` and `both` send the text on fits and fasteners anyway; `assembly` only with `fdm` or `resin`. |
 
 - `--assemble` on the command line means `assemble: true`, also when the
   `prompt.md` says `false`.

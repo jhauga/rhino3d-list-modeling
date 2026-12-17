@@ -137,6 +137,22 @@ test('--timeout fills the timeout line, as seconds or as none, and it reads back
   }
 });
 
+test('--process beside --new gives a warning, writes no process line, and the folder is made all the same', async (t) => {
+  const work = tempDir(t);
+  for (const [name, given] of [['a', 'fdm'], ['b', 'sla']]) {
+    const result = await runTool(t, ['-n', name, '--process', given], { cwd: work });
+    assert.equal(result.code, 0, result.err);
+    assert.equal(
+      result.err,
+      'Warning: --process has no place in a new prompt.md and is left out. Add a line such as "- process: fdm" by hand when the parts must fit.\n',
+      given,
+    );
+    const text = promptFile(path.join(work, name));
+    assert.doesNotMatch(text, /process/, given);
+    assert.equal('process' in parsePromptFile(text).values, false, given);
+  }
+});
+
 test('images without a flag come first, then the --image ones, as typed', async (t) => {
   const work = tempDir(t);
   const full = path.join(work, 'drawings', 'front view.png');

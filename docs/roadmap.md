@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.1.0
+## Current state: 0.0.0-alpha.3.2.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -87,6 +87,17 @@ the AI writes the list of a new part that fits them, of the parts put
 together, or of both. The texts the AI gets for an assembly have not been
 tried with a real AI tool yet, so its lists are first drafts in the fullest
 sense. See [assemble.md](assemble.md) and [syntax.md](syntax.md#import).
+
+The ninth alpha is about parts that must fit. A `process` line in a
+`prompt.md`, or `--process`, says how the parts are made, and with `fdm` or
+`resin` the AI also gets a short text on fits and fasteners: the clearance
+per side for each kind of fit, and the hole, nut pocket and insert sizes for
+metric screws. An Assemble run that designs a part always gets it. Its
+numbers come from the modeling skill for AI agents that is now part of the
+repository, and a test keeps the two equal. `examples/fit-coupon.md` is a
+test print that shows the clearance a printer needs. The text has not been
+tried with a real AI tool yet. See
+[list-from-image.md](list-from-image.md#parts-that-must-fit).
 
 ## Expanding the syntax
 

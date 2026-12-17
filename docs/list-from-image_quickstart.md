@@ -17,6 +17,7 @@ folder of this repository. It always starts with `node tools/listModeling`.
 | `-l <path>` | Writes the list to this file. Without it, the list is printed. |
 | `-p "<text>"` | What the picture shows, and its sizes. |
 | `-a <name>` | The AI tool to ask: `claude`, `copilot`, `codex` or `gemini`. |
+| `--process fdm` | Says the part is 3D printed, so the AI also gets the sizes for parts that fit and for screws. `resin` works too. See [Parts that must fit](list-from-image.md#parts-that-must-fit). |
 | `--dry-run` | Shows what would be sent. Nothing is sent, so it costs nothing. |
 | `--help` | Shows every option and your saved settings. |
 

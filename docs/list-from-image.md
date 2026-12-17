@@ -44,7 +44,9 @@ Read this before the first run, because your files leave your computer.
 - The files you name go to the AI service behind the AI tool you chose, under
   your own account with that service. They go nowhere else.
 - With them go the syntax reference, three example lists from this
-  repository, and your description.
+  repository, and your description. When the part must fit something, a
+  short text on fits and fasteners goes too (see
+  [Parts that must fit](#parts-that-must-fit)).
 - For a Rhino model, a mesh, a STEP file or a G-code file, the file itself
   stays on your computer. What is sent is a written summary of it and, for a
   model or a mesh, four pictures drawn from it.
@@ -63,6 +65,7 @@ Every call uses your own plan or credit with the AI service. The tool adds
 nothing to that and has no account of its own.
 
 - Each call sends about 75,000 characters of reference text, plus your files.
+  The text on fits and fasteners adds about 3,000.
 - A small, quick model answers in seconds. A large model at a high effort can
   take five to ten minutes for a part with several features.
 - When the check finds an error, the list goes back to the AI once. That is a
@@ -324,8 +327,8 @@ folder one of an [assembly](assemble.md).
 How the file is read:
 
 - Every setting is a bullet of the form `key: value`. The keys are
-  `ai-tool`, `model`, `effort`, `timeout`, `image`, `output` and `prompt`.
-  Each one can be left out.
+  `ai-tool`, `model`, `effort`, `timeout`, `process`, `image`, `output` and
+  `prompt`. Each one can be left out.
 - Three more keys belong to [Assemble](assemble.md): `assemble`, `type` and
   `sketch`. Without `assemble: true`, the lines `type` and `sketch` are
   skipped, with a note.
@@ -338,6 +341,9 @@ How the file is read:
 - `timeout` is how long the AI call may take, in seconds, as `--timeout`
   sets it: `- timeout: 1800` gives it 30 minutes. `- timeout: none` sets no
   limit. Left out or empty, the limit is 900 seconds (15 minutes).
+- `process` says how the part is made: `fdm`, `resin` or `none`. See
+  [Parts that must fit](#parts-that-must-fit). `--new` does not write this
+  line; add it by hand.
 - A path that does not start at a drive is taken **from the config folder**,
   not from the folder you are in. So the folder can be moved or shared with
   its drawings inside. A full path is used as it is, and `~` stands for your
@@ -351,6 +357,71 @@ How the file is read:
 A flag on the command line wins over the same setting in `prompt.md`, for
 that run. This is the whole order, value by value: the command line first,
 then `prompt.md`, then the saved settings, then the AI tool's own default.
+
+## Parts that must fit
+
+A part often has to fit something else: another printed part, or a screw, a
+nut or an insert that you buy. Two printed parts of exactly the same size do
+not go together, so the opening needs a small gap. That gap is the
+clearance.
+
+Say how the part is made, and the AI gets a short text on fits and fasteners
+with its question. In `prompt.md`:
+
+```text
+- process: fdm
+```
+
+| `process` | Means |
+| --- | --- |
+| `fdm` | FDM printing: a printer that lays down melted plastic, layer by layer. |
+| `resin` | Resin printing: a printer that hardens liquid resin with light. |
+| `none` | Nothing is said about how the part is made. The same as leaving the line out. |
+
+- `--process fdm` on the command line does the same for one run, and wins
+  over the line. Nothing is saved.
+- With `fdm` or `resin`, the text tells the AI how much clearance each kind
+  of fit needs, and the sizes of the holes, nut pockets and insert holes for
+  metric screws from M2 to M8. A line after your description says how the
+  part is made.
+- With `none`, or without the line, the AI gets neither.
+- `--dry-run` shows `Process:` and `Fit text: yes` or `Fit text: no`.
+- Any other value, such as `sla`, stops the run with exit code 2.
+
+What you write in the description matters more than the line. Say:
+
+1. The units, and one overall size.
+2. Which parts fit together, and how: a press fit (pushed in with force), a
+   snug fit (in by hand, with no play), a fit you can take apart by hand, or
+   a sliding fit.
+3. The clearance, when you know it, and which part gets it. Give it per side:
+   the gap between one face of the part and the opening. The opening is wider
+   than the part by twice that.
+4. Every screw, nut or insert by its name and size, such as "M3 heat-set
+   insert" or "M4 nut".
+
+An example description:
+
+```text
+A lid that slides into a groove in a box, PETG on a 0.4 mm nozzle. The lid
+keeps its size; the groove gets 0.3 mm on each side. Four M3 screws hold the
+lid down, into heat-set inserts in the box.
+```
+
+Good to know:
+
+- When your description names no fit, the text tells the AI to use one you
+  can take apart by hand: 0.2 mm on each side for FDM.
+- The sizes are starting points, and printers differ. The example list
+  [examples/fit-coupon.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/fit-coupon.md)
+  is a test print: a plate with five holes, 0.10 to 0.30 mm larger on each
+  side than a 10 mm peg. Print it, try the peg in each hole, and write the
+  clearance of the hole you like into your descriptions.
+- `--run` saves the model beside the list. Copy the coupon to a folder of
+  your own before you build it, so the model is not saved into the
+  repository.
+- A list never changes the units of the model. Before you export a part for
+  the printer, check that the model is in millimeters.
 
 ## What can be given as an image
 
@@ -539,6 +610,9 @@ Two more things help when a run fails outright:
 - It cannot go past the list syntax. A freely sculpted surface comes back as
   the nearest simple shape, and the comment at the top says what was left
   out.
+- It does not know your printer. The fit sizes it gives the AI are starting
+  points; [Parts that must fit](#parts-that-must-fit) shows how to find your
+  own.
 
 ## Options
 
@@ -577,6 +651,7 @@ tools/
     rhino/run_list.py       --run: the script that runs inside Rhino
     prompts/guide.md        what the AI is told about writing a list
     prompts/assemble*.md    what the AI is told in an assembly run, by its type
+    prompts/fit.md          what the AI is told about fits and fasteners
     test/                   node --test files, a fake AI tool, a fake Rhino, the live runner
   listCheck/                console program that compiles Core/Syntax
 ```
@@ -590,13 +665,27 @@ folders into files, classify the inputs, stage them, build the prompt, start
 the AI tool with the prompt on standard input, take the list out of the
 answer, check, repair, write.
 
-The prompt is `prompts/guide.md`, then `docs/syntax.md` whole, then
-`examples/bracket.md`, `examples/plate-with-feet.md` and
-`examples/knob-and-spring.md`, then the inputs and the description. The
-reference and the examples are read from the repository at run time, found
-from the script's own location. The guide is where modeling advice for the
-AI belongs; `test/prompt.test.mjs` fails when the guide puts a term in
-backticks that `docs/syntax.md` does not hold.
+The prompt is `prompts/guide.md`, then `prompts/fit.md` when the run sends
+it, then `docs/syntax.md` whole, then `examples/bracket.md`,
+`examples/plate-with-feet.md` and `examples/knob-and-spring.md`, then the
+inputs and the description. With `process` `fdm` or `resin`, the line
+`Made by: FDM printing` or `Made by: resin printing` follows the
+description, in a repair round too. The reference and the examples are read
+from the repository at run time, found from the script's own location. The
+guide is where modeling advice for the AI belongs; `test/prompt.test.mjs`
+fails when the guide puts a term in backticks that `docs/syntax.md` does not
+hold.
+
+`prompts/fit.md` is sent when `sendsFitText` in `src/prompt.mjs` says so:
+with `process` `fdm` or `resin`, and in an assembly run of type `model` or
+`both` whatever the process. `process` is read by `readProcess` in
+`src/resolve.mjs`, from `--process` first and then from the `prompt.md`, and
+is never saved. The two tables of `fit.md` come from the modeling skill's
+`scripts/fit-calc.mjs` (see
+[Skills for AI agents](development.md#skills-for-ai-agents)).
+`test/fit.test.mjs` fails on any number of them that differs from the
+skill's, and `test/prompt.test.mjs` checks the terms of `fit.md` in backticks
+as it does the guide's.
 
 An assembly run ([Assemble](assemble.md)) is the same run with these
 differences, all of them in `src/assemble.mjs` and `src/prompt.mjs`:
@@ -609,7 +698,8 @@ differences, all of them in `src/assemble.mjs` and `src/prompt.mjs`:
 - The texts of `prompts/assemble*.md` for the run's `type` stand between the
   guide and the syntax reference: `assemble.md` for every type, then
   `assemble-type-<type>.md`, `assemble-new-part.md` for `model` and `both`,
-  and `assemble-placing.md` for `assembly` and `both`.
+  and `assemble-placing.md` for `assembly` and `both`. `prompts/fit.md`,
+  which `model` and `both` always send, follows them.
 - `examples/assembly.md` is a fourth example for `assembly` and `both`.
 - The summary of a model or a mesh has one more line, `Whole model:`, with
   the box around everything the plugin would place and its center.

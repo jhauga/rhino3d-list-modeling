@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { usageError } from './errors.mjs';
-import { DEFAULTS, GETTING_STARTED, TIME_LIMIT_WORDS, readTimeLimit } from './resolve.mjs';
+import { DEFAULTS, GETTING_STARTED, PROCESS_WORDS, TIME_LIMIT_WORDS, readProcess, readTimeLimit } from './resolve.mjs';
 
 const OPTIONS = {
   image: { type: 'string', short: 'i', multiple: true },
@@ -18,6 +18,7 @@ const OPTIONS = {
   model: { type: 'string', short: 'm' },
   effort: { type: 'string', short: 'e' },
   timeout: { type: 'string' },
+  process: { type: 'string' },
   'no-check': { type: 'boolean' },
   'repair-rounds': { type: 'string' },
   'dry-run': { type: 'boolean' },
@@ -62,6 +63,7 @@ export const USAGE = Object.freeze({
  *   aiTool?: string, model?: string, effort?: string,
  *   timeoutSeconds?: number (NO_TIME_LIMIT for none), repairRounds?: number,
  *   run?: string, close: boolean, newFolders: string[], assemble?: string,
+ *   process?: 'fdm' | 'resin' | 'none',
  *   problems: Array<{ option: string, message: string }>,
  * }}
  */
@@ -99,6 +101,8 @@ export function parseCommandLine(argv) {
   if (timeout.problem) problems.push({ option: 'timeout', message: timeout.problem });
   const repairRounds = wholeNumber(values['repair-rounds'], '--repair-rounds');
   if (repairRounds.problem) problems.push({ option: 'repair-rounds', message: repairRounds.problem });
+  const how = processOption(values.process);
+  if (how.problem) problems.push({ option: 'process', message: how.problem });
 
   return {
     help: values.help === true,
@@ -119,6 +123,8 @@ export function parseCommandLine(argv) {
     newFolders: (values.new ?? []).map((written) => written.trim()),
     // Only there when the option is: a call without it reads as it always did.
     ...(values.assemble === undefined ? {} : { assemble: values.assemble.trim() }),
+    // The same for --process: fdm, resin or none, in lower case.
+    ...(how.value === undefined ? {} : { process: how.value }),
     problems,
   };
 }
@@ -184,6 +190,9 @@ Usage: listModeling [options] [image ...]
       --close              with --run: close Rhino when the model is saved
       --timeout <seconds>  how long one AI call may take (default ${DEFAULTS.timeoutSeconds}), or none for
                            no limit; with --run, how long Rhino may take (default ${DEFAULTS.runTimeoutSeconds})
+      --process <how>      how the parts are made: fdm, resin or none; with fdm or resin
+                           the AI also gets the text on fits and fasteners, which an
+                           assembly run whose type is model or both always gets
       --no-check           do not check the list with the parser
       --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds})
       --dry-run            print what would be sent and the command that would run; call nothing
@@ -277,6 +286,14 @@ function timeLimit(value) {
   if (value === undefined) return {};
   const seconds = readTimeLimit(value);
   return seconds === null ? { problem: `--timeout takes ${TIME_LIMIT_WORDS}, not "${value}".` } : { value: seconds };
+}
+
+// How the parts are made, from --process: `{ value }`, with nothing in it when the option
+// was not given, or `{ problem }` with the sentence that names the three it takes.
+function processOption(value) {
+  if (value === undefined) return {};
+  const name = readProcess(value);
+  return name === null ? { problem: `--process takes ${PROCESS_WORDS}, not "${value}".` } : { value: name };
 }
 
 function wholeNumber(value, option) {

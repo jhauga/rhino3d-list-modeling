@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: sliding-lid-assemble-prompt
+expected_outcome: |
+  prompt.md is an Assemble config with assemble: true, type: model and
+  parts/case.3dm as the image, and a description in millimeters that asks
+  for a sliding fit with a stated per side clearance of 0.3 to 0.4 mm
+  carried by the lid. expected.md computes the lid edge thickness (2 minus
+  twice the clearance) and the lid width across the grooves (63 minus twice
+  the clearance).

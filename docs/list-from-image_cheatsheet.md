@@ -70,6 +70,9 @@ Every file is a view of one part. Files that are different parts, and a list
   `img` folder and the `prompt.md`.
 - `timeout` is the seconds one AI call may take, or `none` for no limit.
   Left out or empty: 900.
+- `process` is `fdm`, `resin` or `none`: how the part is made. With `fdm` or
+  `resin` the AI also gets the text on fits and fasteners. `--process` does
+  the same for one run. See [Parts that must fit](list-from-image.md#parts-that-must-fit).
 - The `prompt.md` of `--new` also holds `- assemble: false`. It can stay or
   go. `true` makes the folder one of an assembly.
 - A path that does not start at a drive is taken from the config folder.

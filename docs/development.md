@@ -18,7 +18,7 @@ src/ListModeling/             Plugin source (RhinoCommon, Eto panel)
   ListModelingScriptObject.cs Object returned by GetPlugInObject
 tools/listModeling/           Command line tool (Node.js): a list from a picture or from the parts of an assembly, a model from a list, a new config folder
   src/assemble.mjs            An assembly run: parts and sketches, the list parts, the paths in the list
-  prompts/                    What the AI is told: the guide, and the texts of an assembly run
+  prompts/                    What the AI is told: the guide, the texts of an assembly run, and the text on fits and fasteners
   rhino/run_list.py           The script that builds a list inside Rhino for --run
 tools/listCheck/              Console program that checks a list with the plugin's parser
 tests/                        Unit, tool, smoke, regression, UI and run suites, and two that run on request
@@ -34,6 +34,7 @@ docs/                         The documentation site: install, usage, syntax, co
   assets/                     Images, the top bar's stylesheet and other files the site links to
 .github/workflows/pages.yml   Builds docs/ and deploys it to GitHub Pages on every push to main
 examples/                     Ready-to-run lists
+.claude/skills/rhino3d-modeling/  The modeling skill for AI agents; the one folder of .claude/ that git tracks
 manifest.yml                  yak package manifest
 ```
 
@@ -64,6 +65,41 @@ them in Rhino. See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
 for the layout, the golden file workflow and the two checks that have to be
 done by hand.
+
+## Skills for AI agents
+
+`.claude/skills/rhino3d-modeling/` is a skill: instructions and reference
+files that an AI coding agent, such as Claude Code, loads when a task matches
+its description. It holds the modeling knowledge that List From Image and
+Assemble rest on: Rhino object types and commands, fits for 3D printed parts,
+fastener sizes, and list recipes that cut those features.
+
+```text
+.claude/skills/rhino3d-modeling/
+  SKILL.md                    When to use it, the method, fits, fasteners, the two AI features
+  references/                 Fits, fasteners, Rhino objects and commands, this repository
+  scripts/fit-calc.mjs        Sizes for a fit or a screw, with the list lines; no dependencies
+  scripts/fit-calc.test.mjs   Its own node --test file
+  evals/                      Three test cases: prompt.md, case.yaml and graders/ each
+```
+
+- Git tracks this folder only. The rest of `.claude/` is local working
+  material and stays ignored: `.gitignore` ignores `.claude/*` and
+  `.claude/skills/*`, and brings the one folder back with `!` rules.
+- `scripts/fit-calc.mjs` is the one source of the fit and fastener numbers.
+  It prints them (`node .claude/skills/rhino3d-modeling/scripts/fit-calc.mjs screw M3`)
+  and exports `FITS`, `METRIC`, `INCH` and `screwSizes(name, process)`.
+- `tools/listModeling/prompts/fit.md`, the text on fits and fasteners that
+  the AI gets, takes its two tables from that script.
+  `tools/listModeling/test/fit.test.mjs` fails on any number that differs,
+  with the row and both values, so the tool suite needs the skill folder.
+  Change a number in the skill and in `fit.md` together.
+- The skill's own test is not part of a suite:
+  `node --test .claude/skills/rhino3d-modeling/scripts/fit-calc.test.mjs`.
+  Name the file: with Node.js 24, a folder after `--test` is read as a file.
+- The AI tool that List From Image and Assemble start does not read the
+  skill. It works in a temporary folder that holds copies of the inputs and
+  nothing else; what it needs from the skill reaches it as `fit.md`.
 
 ## Imports in Rhino
 

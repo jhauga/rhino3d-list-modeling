@@ -39,8 +39,13 @@ tests/listModeling/outputFiles/
 .github/*
 !.github/workflows/
 
-# Local working material of AI tooling. Never committed.
-.claude/
+# Local working material of AI tooling. Never committed, except the
+# modeling skill, which the List Modeling features are built on.
+!.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/rhino3d-modeling/
 
 # The documentation site's build output
 _site/

@@ -27,6 +27,11 @@ These lines of the `prompt.md` belong to Assemble:
 | `- type: assembly` | The list puts the parts together. `model` gives a new part that fits them, and `both` gives both. |
 | `- sketch: <picture>` | A rough picture of how the parts sit together. You can leave it out. |
 
+When the parts are 3D printed, add `- process: fdm` (or `- process: resin`).
+A new part always gets the sizes for parts that fit and for screws; this
+line says which kind of printing they are for. See
+[Parts that must fit](assemble.md#parts-that-must-fit).
+
 ## Before you start
 
 - You need Node.js 20 or later and this repository on your computer. Reading

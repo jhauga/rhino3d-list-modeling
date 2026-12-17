@@ -289,6 +289,7 @@ function refuseOtherOptions(flags) {
   if (flags.aiTool !== undefined) others.push('--ai-tool');
   if (flags.model !== undefined) others.push('--model');
   if (flags.effort !== undefined) others.push('--effort');
+  if (flags.process !== undefined) others.push('--process');
   if (!flags.check) others.push('--no-check');
   if (flags.repairRounds !== undefined) others.push('--repair-rounds');
   if (others.length === 0) return;

@@ -98,6 +98,31 @@ test('a value an option cannot take is kept for the job to decide, in the order 
   assert.doesNotThrow(() => checkValues(parseCommandLine(['plate.png', '--timeout', '60'])));
 });
 
+test('--process takes fdm, resin or none in any case, and is there only when it is given', () => {
+  for (const [written, read] of [['fdm', 'fdm'], ['FDM', 'fdm'], [' Resin ', 'resin'], ['none', 'none'], ['NONE', 'none']]) {
+    const flags = parseCommandLine(['plate.png', '--process', written]);
+    assert.equal(flags.process, read, written);
+    assert.deepEqual(flags.problems, [], written);
+  }
+  assert.equal(parseCommandLine(['plate.png', '--process=resin']).process, 'resin');
+  assert.equal('process' in parseCommandLine(['plate.png']), false);
+});
+
+test('a --process that is not fdm, resin or none is a wrong call that names the three', () => {
+  for (const word of ['sla', 'fff', 'FDM printing', 'printed', '']) {
+    const flags = parseCommandLine(['plate.png', '--process', word]);
+    assert.equal('process' in flags, false, word);
+    assert.deepEqual(flags.problems, [{ option: 'process', message: `--process takes fdm, resin or none, not "${word}".` }], word);
+    usageFailure(['plate.png', '--process', word], /^--process takes fdm, resin or none, not ".*"\.$/);
+  }
+  usageFailure(['plate.png', '--process'], /--process/);
+});
+
+test('the help names --process and the three it takes', () => {
+  const text = helpText('1.2.3');
+  assert.match(text, /^ {6}--process <how> {6}how the parts are made: fdm, resin or none;/m);
+});
+
 test('--new and -n take the folder name, and a second one is kept so that it can be told', () => {
   assert.deepEqual(parseCommandLine(['--new', ' steel bracket ']).newFolders, ['steel bracket']);
   assert.deepEqual(parseCommandLine(['-n', 'bracket', '-i', 'top.png']).newFolders, ['bracket']);

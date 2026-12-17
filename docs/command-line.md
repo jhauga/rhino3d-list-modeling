@@ -101,7 +101,7 @@ What you see in the terminal:
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.1.0):
+Rhino built the list (List Modeling 0.0.0-alpha.3.2.0):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
@@ -244,7 +244,7 @@ a list like any other.
   A list without a `units` line is read in the units of that template.
 - It takes a list file and nothing from the other jobs: an image, `--config`,
   `--assemble`, `--list-file`, `--prompt`, `--ai-tool`, `--model`, `--effort`,
-  `--no-check` and `--repair-rounds` do not go with it.
+  `--process`, `--no-check` and `--repair-rounds` do not go with it.
 - It does not make the list. To go from a picture to a model, make the list
   first, read it, and then run it.
 
@@ -308,6 +308,9 @@ command knows a value for are filled in:
   hand, and add the lines `type` and `sketch` when you want them:
   [Assemble](assemble.md#the-config-folder-and-its-promptmd) explains the
   three.
+- There is no `process` line. When the parts must fit each other or a
+  screw, add `- process: fdm` or `- process: resin` by hand:
+  [Parts that must fit](list-from-image.md#parts-that-must-fit) explains it.
 - Nothing is sent to an AI and nothing is saved. `--new` only writes the
   folder.
 
@@ -380,6 +383,7 @@ is 0:
 | A `--timeout` that is not a number of seconds above 0, or `none` | The `timeout` line is left empty. |
 | `--config`, `--run`, `--close`, `--no-check`, `--repair-rounds` or `--dry-run` | It has no place in a `prompt.md` and is left out. |
 | `--assemble` | The line stays `assemble: false`. A new folder is never one of an assembly until you change the line. |
+| `--process`, with any value | It is left out. Add the line `process` by hand when the parts must fit. |
 | A value that would not read back the way it was given | The file is written, and the warning names the line to look at. |
 
 An option the command does not know is a wrong call with `--new`, as
@@ -401,6 +405,7 @@ everywhere.
 | `-r`, `--run <list-file>` | Build the list in Rhino and save the model beside the list. |
 | `--close` | With `--run`: close Rhino when the model is saved. |
 | `--timeout <seconds>` | How long one AI call may take. The default is 900, and `none` sets no limit. A `prompt.md` can set it with `timeout`. With `--run`: how long Rhino may take. The default is 300. |
+| `--process <how>` | How the parts are made: `fdm`, `resin` or `none`. With `fdm` or `resin` the AI also gets a text on fits and fasteners. A `prompt.md` can set it with `process`. |
 | `--no-check` | Do not check the list with the parser. |
 | `--repair-rounds <n>` | How often a list with errors goes back to the AI. The default is 1. |
 | `--dry-run` | Print what would be sent and the command that would run. Call nothing. |
@@ -452,9 +457,18 @@ tested without Rhino and without an AI tool.
 page has the tree of the tool and the run that makes a list.
 
 A value an option cannot take (an empty image path, `-l` and `-o` that differ,
-an empty `--config`, a bad `--timeout` or `--repair-rounds`) is collected
-while the arguments are read, in `flags.problems`. Every job but `--new` stops
-at the first one through `checkValues`; `--new` turns each into a warning.
+an empty `--config`, a bad `--timeout`, `--repair-rounds` or `--process`) is
+collected while the arguments are read, in `flags.problems`. Every job but
+`--new` stops at the first one through `checkValues`; `--new` turns each into
+a warning.
+
+`--process` is read by `readProcess` of `src/resolve.mjs`, which takes `fdm`,
+`resin` or `none` in any case; `flags.process` is there only when the option
+was given. `resolveRequest` puts the option over the `process` line of the
+`prompt.md` and returns `process` (`none` by default) with `processSource`.
+Whether the run sends `prompts/fit.md` is decided by `sendsFitText` of
+`src/prompt.mjs`; [For developers](list-from-image.md#for-developers) on the
+List From Image page has the prompt order.
 
 `--assemble` is no job of its own: it is the run that makes a list, with
 `src/assemble.mjs` deciding what each file is. The option names a folder or
@@ -550,7 +564,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.1.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.2.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended
