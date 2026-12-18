@@ -21,6 +21,9 @@ export const DEFAULTS = Object.freeze({
   runTimeoutSeconds: 300,
   // How often a list with errors goes back to the AI.
   repairRounds: 1,
+  // How often a script of a resolve run that failed goes back to the AI. A script fails
+  // more often than a list does.
+  resolveRepairRounds: 2,
 });
 
 /** The time limit "none": the run waits for as long as it takes. */

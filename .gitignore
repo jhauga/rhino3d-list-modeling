@@ -32,6 +32,11 @@ tools/listModeling/test/fixtures/*-done.txt
 # Lists the image suite makes from the test images; they differ on every run
 tests/listModeling/outputFiles/
 
+# Models of the resolve suite: the stand-ins it builds from its lists, and a working
+# example ported from outside the repository. Both hold models as Rhino saves them
+tests/resolve/built/
+tests/resolve/ported/
+
 # A global excludes file can ignore every dotfile. These rules outrank it, so
 # the workflow is added by a plain `git add <path>` on any machine.
 !.gitignore

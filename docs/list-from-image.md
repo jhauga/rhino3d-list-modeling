@@ -1,6 +1,8 @@
 <!-- explain-like-i-am-5 -->
 # List From Image
 
+![A hand-drawn sketch of a housing and a slide, the start of the list made from it, and the model Rhino builds from that list part by part](assets/list-from-image.gif)
+
 List From Image turns a picture of a part into a List Modeling list. You give
 it a sketch, a drawing, a screenshot or a model file. It asks an AI tool you
 already have, and gives you back the list: the Markdown text the plugin turns
@@ -15,8 +17,9 @@ usually quicker than writing a list from an empty page.
 
 It is one job of `listModeling`, the command line tool of this repository (a
 program you start by typing in a terminal such as PowerShell). The tool is in
-the folder `tools/listModeling`. Its other two jobs, building a list in Rhino
-and making a config folder, are on the [Command Line](command-line.md) page.
+the folder `tools/listModeling`. Its other jobs, such as building a list in
+Rhino and making a config folder, are on the [Command Line](command-line.md)
+page.
 
 Here every file you name is a view of **one** part. When your files are
 several parts that belong together, use [Assemble](assemble.md): the same
@@ -645,20 +648,29 @@ tools/
       tools/                one adapter for each AI tool, and the name rules
       newFolder.mjs         --new: the config folder and its prefilled prompt.md
       runList.mjs           --run: the checker, the name of the model, the outcome
-      rhino.mjs             --run: finds Rhino, starts it, waits for its report
+      rhino.mjs             --run and --resolve: finds Rhino, starts it, waits for its report
       ask.mjs               --run: the questions at the terminal
+      newReport.mjs         --assembly-report: the prefilled assembly-report.md
+      assemblyReport.mjs    --resolve: reads a report, finds its paths, judges what may be written
+      resolveReport.mjs     --resolve: the flow, entry by entry
+      resolvePrompt.mjs     --resolve: the prompt of an entry and of a repair round
+      script.mjs            --resolve: takes the script out of an answer; the guard
+      rhinoSession.mjs      --resolve: one Rhino for the run, its requests and replies
+      resolveRecord.mjs     --resolve: the record of a run, the marker in the report
       run.mjs               the whole flow; every side effect is passed in
     rhino/run_list.py       --run: the script that runs inside Rhino
+    rhino/resolve_report.py --resolve: the script that runs inside Rhino
     prompts/guide.md        what the AI is told about writing a list
     prompts/assemble*.md    what the AI is told in an assembly run, by its type
     prompts/fit.md          what the AI is told about fits and fasteners
-    test/                   node --test files, a fake AI tool, a fake Rhino, the live runner
+    prompts/resolve.md      what the AI is told about writing a script for a resolve run
+    test/                   node --test files, a fake AI tool, two fake Rhinos, the live runner
   listCheck/                console program that compiles Core/Syntax
 ```
 
-`--new` and `--run` are described for developers on the
-[Command Line](command-line.md#for-developers) page. What follows is the run
-that makes a list.
+`--new`, `--run`, `--assembly-report` and `--resolve` are described for
+developers on the [Command Line](command-line.md#for-developers) page. What
+follows is the run that makes a list.
 
 One run: arguments, settings, config folder, resolve, turn patterns and
 folders into files, classify the inputs, stage them, build the prompt, start

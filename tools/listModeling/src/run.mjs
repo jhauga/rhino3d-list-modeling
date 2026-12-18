@@ -16,9 +16,11 @@ import { EXIT, ToolError, runError, usageError } from './errors.mjs';
 import { expandImages } from './expandImages.mjs';
 import { classifyInputs, describeStaging, stageInputs } from './inputs.mjs';
 import { newFolder } from './newFolder.mjs';
+import { newReport } from './newReport.mjs';
 import { loadRhino3dm } from './prepare/model3dm.mjs';
 import { TOOL_DIR, buildPrompt, buildRepairPrompt, loadReference, sendsFitText } from './prompt.mjs';
 import { AI_TOOL_NAMES, parseAiTool, parseEffort, resolvePath, resolveRequest, sourceText, timeLimitText } from './resolve.mjs';
+import { resolveReport } from './resolveReport.mjs';
 import { runList } from './runList.mjs';
 import { describeSettings, oldSettingsPath, readSavedSettings, saveSettings, settingsPath } from './settings.mjs';
 import { findProgram, runProgramSync, startProgram } from './spawn.mjs';
@@ -118,8 +120,23 @@ async function main(argv, io) {
   }
   checkValues(flags);
 
+  // A new report is filled in from the saved settings, as a new config folder is.
+  if (flags.assemblyReport !== undefined) {
+    const saved = readSavedSettings(where, io.fs);
+    noteCarriedOver(saved, where, note);
+    if (saved.problem) note(`the settings file is ignored (${saved.file}): ${saved.problem}.`);
+    return newReport(flags, saved.settings, io);
+  }
   if (flags.run !== undefined) return runList(flags, io);
-  if (flags.close) throw usageError(`--close goes with --run and with nothing else.\nUsage: ${USAGE.run}`);
+  // A resolve run takes the AI tool, the model and the effort from the saved settings
+  // when neither the command line nor the report says.
+  if (flags.resolve !== undefined) {
+    const saved = readSavedSettings(where, io.fs);
+    noteCarriedOver(saved, where, note);
+    if (saved.problem) note(`the settings file is ignored (${saved.file}): ${saved.problem}.`);
+    return resolveReport(flags, { settings: saved.settings, file: saved.file }, io);
+  }
+  if (flags.close) throw usageError(`--close goes with --run or --resolve and with nothing else.\nUsage: ${USAGE.run}`);
 
   // The config folder: the one --config names, or the one --assemble names or means.
   const configWritten = configFolderOf(flags, io);

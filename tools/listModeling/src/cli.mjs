@@ -12,8 +12,11 @@ const OPTIONS = {
   output: { type: 'string', short: 'o' },
   prompt: { type: 'string', short: 'p' },
   config: { type: 'string', short: 'c' },
-  // Names the config folder, or stands alone: see `withBareAssemble`.
+  // Names the config folder, or stands alone: see `withBareOptions`.
   assemble: { type: 'string' },
+  // Each names a folder or stands alone for the current one.
+  'assembly-report': { type: 'string' },
+  resolve: { type: 'string' },
   'ai-tool': { type: 'string', short: 'a' },
   model: { type: 'string', short: 'm' },
   effort: { type: 'string', short: 'e' },
@@ -40,6 +43,8 @@ export const USAGE = Object.freeze({
   new: 'listModeling --new <folder-name> [options]',
   run: 'listModeling --run <list-file> [--close]',
   assemble: 'listModeling --assemble <folder>',
+  assemblyReport: 'listModeling --assembly-report [folder]',
+  resolve: 'listModeling --resolve [folder]',
 });
 
 /**
@@ -50,6 +55,8 @@ export const USAGE = Object.freeze({
  *
  * `--assemble` names the config folder or stands alone, so `assemble` is the folder as
  * written, an empty string for a bare one, and is left out when the option is not given.
+ * `--assembly-report` and `--resolve` are read the same way, as `assemblyReport` and
+ * `resolve`.
  *
  * An option the command does not know, and an option without its value, are thrown as a
  * wrong call. A value that an option cannot take is not: it is kept in `problems`, and the
@@ -63,6 +70,7 @@ export const USAGE = Object.freeze({
  *   aiTool?: string, model?: string, effort?: string,
  *   timeoutSeconds?: number (NO_TIME_LIMIT for none), repairRounds?: number,
  *   run?: string, close: boolean, newFolders: string[], assemble?: string,
+ *   assemblyReport?: string, resolve?: string,
  *   process?: 'fdm' | 'resin' | 'none',
  *   problems: Array<{ option: string, message: string }>,
  * }}
@@ -70,7 +78,7 @@ export const USAGE = Object.freeze({
 export function parseCommandLine(argv) {
   let parsed;
   try {
-    parsed = parseArgs({ args: withBareAssemble(argv), options: OPTIONS, allowPositionals: true, strict: true });
+    parsed = parseArgs({ args: withBareOptions(argv), options: OPTIONS, allowPositionals: true, strict: true });
   } catch (error) {
     if (typeof error.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS')) {
       const missing = missingValue(error);
@@ -123,21 +131,27 @@ export function parseCommandLine(argv) {
     newFolders: (values.new ?? []).map((written) => written.trim()),
     // Only there when the option is: a call without it reads as it always did.
     ...(values.assemble === undefined ? {} : { assemble: values.assemble.trim() }),
+    ...(values['assembly-report'] === undefined ? {} : { assemblyReport: values['assembly-report'].trim() }),
+    ...(values.resolve === undefined ? {} : { resolve: values.resolve.trim() }),
     // The same for --process: fdm, resin or none, in lower case.
     ...(how.value === undefined ? {} : { process: how.value }),
     problems,
   };
 }
 
-// parseArgs has no option that takes a value only sometimes. A bare --assemble, the last
-// word or one whose next word starts with a dash, is given an empty value before the
-// arguments are parsed. What follows a lone "--" is left as it is.
-function withBareAssemble(argv) {
+// The options that name a folder or stand alone.
+const MAY_STAND_ALONE = new Set(['--assemble', '--assembly-report', '--resolve']);
+
+// parseArgs has no option that takes a value only sometimes. A bare --assemble,
+// --assembly-report or --resolve, the last word or one whose next word starts with a dash,
+// is given an empty value before the arguments are parsed. What follows a lone "--" is
+// left as it is.
+function withBareOptions(argv) {
   const end = argv.indexOf('--');
   return argv.map((word, index) => {
-    if (word !== '--assemble' || (end !== -1 && index > end)) return word;
+    if (!MAY_STAND_ALONE.has(word) || (end !== -1 && index > end)) return word;
     const next = argv[index + 1];
-    return next === undefined || next.startsWith('-') ? '--assemble=' : word;
+    return next === undefined || next.startsWith('-') ? `${word}=` : word;
   });
 }
 
@@ -161,7 +175,7 @@ export function toolVersion() {
 export function helpText(version) {
   return `listModeling ${version}
 
-The command line of List Modeling. It does three jobs:
+The command line of List Modeling. It does five jobs:
   a list from a picture   gives pictures, drawings or model files to an AI command line
                           tool you already have and gets back a List Modeling list: the
                           Markdown the plugin turns into geometry. With --assemble the
@@ -169,11 +183,17 @@ The command line of List Modeling. It does three jobs:
                           that fits them, the parts put together, or both
   a model from a list     --run has Rhino build a list and save the model
   a new config folder     --new makes a folder with a prompt.md to fill in
+  a report of changes     --assembly-report writes an assembly-report.md to fill in:
+                          one entry for each change an assembly needs
+  an assembly resolved    --resolve carries the entries of a report out: the AI tool
+                          writes a script for each, and Rhino runs it on the parts
 
 Usage: listModeling [options] [image ...]
        ${USAGE.new}
        ${USAGE.run}
        ${USAGE.assemble}
+       ${USAGE.assemblyReport}
+       ${USAGE.resolve}
 
   -i, --image <path>       a picture, drawing or model file, a pattern such as img/*.png,
                            or a folder of such files; may be repeated
@@ -187,14 +207,23 @@ Usage: listModeling [options] [image ...]
   -e, --effort <level>     low, medium, high, extra or max
   -n, --new <folder-name>  make a config folder: an empty img folder and a prefilled prompt.md
   -r, --run <list-file>    build the list in Rhino and save the model beside the list
-      --close              with --run: close Rhino when the model is saved
+      --assembly-report [folder]
+                           write a prefilled assembly-report.md into the folder, or into
+                           the current folder
+      --resolve [folder]   carry out the entries of the folder's assembly-report.md in a
+                           Rhino the command starts; also takes the report file itself
+      --close              with --run: close Rhino when the model is saved; with
+                           --resolve: close Rhino when the last entry is done
       --timeout <seconds>  how long one AI call may take (default ${DEFAULTS.timeoutSeconds}), or none for
-                           no limit; with --run, how long Rhino may take (default ${DEFAULTS.runTimeoutSeconds})
+                           no limit; with --run, how long Rhino may take (default ${DEFAULTS.runTimeoutSeconds});
+                           with --resolve the default is none, for the AI and for Rhino
       --process <how>      how the parts are made: fdm, resin or none; with fdm or resin
                            the AI also gets the text on fits and fasteners, which an
-                           assembly run whose type is model or both always gets
+                           assembly run whose type is model or both, and every resolve
+                           run, always gets
       --no-check           do not check the list with the parser
-      --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds})
+      --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds});
+                           with --resolve, how often a script that failed does (default ${DEFAULTS.resolveRepairRounds})
       --dry-run            print what would be sent and the command that would run; call nothing
   -h, --help               this text and the saved settings
   -v, --version
@@ -212,6 +241,8 @@ Examples:
   listModeling -a claude -m opus5.5 -e extra       saves which AI tool, model and effort to use
   listModeling --new bracket                       makes the folder bracket, ready for --config
   listModeling --run bracket.md                    Rhino builds the list and saves bracket.3dm
+  listModeling --assembly-report shelf             writes shelf/assembly-report.md to fill in
+  listModeling --resolve shelf --dry-run           shows what resolving shelf's report would do
 
 Given without an image, -a, -m and -e are saved for later runs; an empty value, as in
 --model=, removes one (PowerShell drops the empty value of -m ""). Given with an image
@@ -235,12 +266,28 @@ saves the model under the name the list gives in its "# Document" block (FileNam
 A list without that line is named after the list file, after a question at the terminal.
 The model's path is printed. Rhino stays open with the model unless --close is given.
 
+--assembly-report writes an assembly-report.md, filled in from the saved settings and
+from -a, -m, -e and --timeout. A report lists changes to an assembly of linked parts.
+Each entry names the part a change starts in (master), what changed (issue), what to
+do (do), and the parts that must follow (affected parts): paths, "add: <a new part>",
+none, or unknown. A report that is there is never written over.
+
+--resolve carries a report out, entry by entry. The AI tool answers each entry with a
+Python script, and the command runs that script in a Rhino it starts. A script runs
+with your rights; a guard turns down one that reaches for files, programs or the
+network, and every script is kept. A script that fails goes back to the AI. Each part
+that changes is backed up in a folder .backup beside it and then replaced, and a run
+writes only inside the folder of the report. The record of a run is in the folder
+resolved beside the report, and a finished entry gets a line "resolved" in the report.
+
 Without "npm link", write "node" and the path of this tool's folder in place of
 listModeling.
 
-Exit codes: 0 done (a list was produced, a folder was made, or a model was saved),
-1 the run failed or was cancelled, 2 the call was wrong, 3 the list has errors (a list
-that was written still has them, or --run was given one that has them).
+Exit codes: 0 done (a list was produced, a folder or a report was made, a model was
+saved, or every entry of a report was resolved), 1 the run failed or was cancelled, or
+an entry of a report was not resolved, 2 the call was wrong or the report has a
+problem, 3 the list has errors (a list that was written still has them, or --run was
+given one that has them).
 
 ${GETTING_STARTED}
 `;

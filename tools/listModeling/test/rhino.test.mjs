@@ -347,8 +347,8 @@ test('the help names --run and --close, the second usage line and the time Rhino
   const text = helpText('1.2.3');
   assert.match(text, /^Usage: listModeling \[options\] \[image \.\.\.\]\n {7}listModeling --new <folder-name> \[options\]\n {7}listModeling --run <list-file> \[--close\]\n/m);
   assert.match(text, /^ {2}-r, --run <list-file> {4}build the list in Rhino and save the model beside the list$/m);
-  assert.match(text, /^ {6}--close {14}with --run: close Rhino when the model is saved$/m);
+  assert.match(text, /^ {6}--close {14}with --run: close Rhino when the model is saved; with$/m);
   assert.match(text, /with --run, how long Rhino may take \(default 300\)/);
   assert.match(text, /^ {2}listModeling --run bracket\.md /m);
-  assert.match(text, /Exit codes: 0 done \(a list was produced, a folder was made, or a model was saved\),\n1 the run failed or was cancelled, 2 the call was wrong, 3 the list has errors/);
+  assert.match(text, /Exit codes: 0 done \(a list was produced, a folder or a report was made, a model was\nsaved, or every entry of a report was resolved\), 1 the run failed or was cancelled, or\nan entry of a report was not resolved, 2 the call was wrong or the report has a\nproblem, 3 the list has errors/);
 });

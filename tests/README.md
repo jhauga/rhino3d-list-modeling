@@ -1,7 +1,7 @@
 # Tests
 
 Six everyday suites, ordered by how much they need to run and by how early they
-should fail, and two that run on request.
+should fail, and three that run on request.
 
 | Suite | Runs in | Needs Rhino | What it proves |
 | --- | --- | --- | --- |
@@ -13,6 +13,7 @@ should fail, and two that run on request.
 | `run` | `listModeling --run`, in a Rhino it starts | yes | The command line tool builds a list in Rhino and saves the model under its name |
 | `progress` | Rhino, on request | yes | `tests/progress.md` builds the module that `tests/progress.3dm` holds, graded object by object to an accuracy |
 | `image` | a real AI tool, then Rhino, on request | yes | Lists that List From Image makes from the test images parse, and the ones marked for it build what the image shows |
+| `resolve` | `listModeling --resolve`, in a Rhino it starts, on request | yes | The command line tool carries a report of six changes out on an assembly of stand-in parts: scripts run in Rhino, parts are backed up and replaced, and the record and the report say so |
 
 ## Running them
 
@@ -25,6 +26,8 @@ powershell -File tests\run-tests.ps1 -Suite run         # listModeling --run, in
 powershell -File tests\run-tests.ps1 -Suite ui -SkipBuild
 powershell -File tests\run-tests.ps1 -Suite progress    # only when named
 powershell -File tests\run-tests.ps1 -Suite image       # only when named; calls a real AI tool
+powershell -File tests\run-tests.ps1 -Suite resolve     # only when named; starts Rhino eleven times, calls no AI
+powershell -File tests\run-tests.ps1 -Suite resolve -SkipGenerate   # the stand-ins of the last run again, in one Rhino
 ```
 
 The unit suite also runs on its own through the normal .NET tooling, and the
@@ -61,6 +64,11 @@ tests/
     images/                     the test images
     configFiles/                one folder with a prompt.md for each config folder case, three of them of an assembly
     outputFiles/                lists the suite writes to a file (ignored)
+  resolve/                      what the resolve suite reads and writes
+    electronics/                the example: lists/ of nine stand-in parts, assembly.md, assembly-report.md, answers/ of the stand-in AI
+    check.mjs                   reads what a resolve run left, one PASS or FAIL line for each check
+    built/                      the models the suite builds and resolves (ignored)
+    ported/                     a place for a copy of a real assembly, to try the command by hand (ignored)
   artifacts/                    reports, screenshots, generated lists (ignored)
 tools/listModeling/test/        the tool suite, beside the tool it tests
 ```
@@ -202,8 +210,11 @@ a pipe, or a solid, this close to the tolerance warns when it is built at 0.01.
 
 `-Suite tool` tests `listModeling`, the command line tool in
 `tools/listModeling`, without Rhino, without the network and without an AI
-tool. All three of its jobs are covered: a list from a picture, a model from a
-list (`--run`) and a new config folder (`--new`). So is the second form of the
+tool. All five of its jobs are covered: a list from a picture, a model from a
+list (`--run`), a new config folder (`--new`), an assembly report
+(`--assembly-report`) and a report carried out (`--resolve`, against a
+stand-in for Rhino that answers the way the script inside Rhino does). So is
+the second form of the
 first job, a list from the parts of an assembly (`test/assemble.test.mjs`): the
 switch, what counts as a part, a part that is a list, the texts the AI gets
 for each `type`, and the paths the command writes into the list. It does three
@@ -238,6 +249,16 @@ How it stays offline and harmless:
   at all, or no answer until the time is up. It records its process id, its
   arguments and the request, and it always ends by itself, so no test leaves
   a process behind.
+- `test/fakes/fake-rhino-resolve.mjs` stands in for Rhino in the tests of
+  `--resolve`, put in the same way. It reads the files the command and the
+  script inside Rhino share, says it is ready, and answers one request after
+  the other. `_LIST_MODELING_FAKE_RHINO` gives it one word for each request:
+  a survey, a script that worked, one that left a step for a person, one
+  that failed, one that says the entry cannot be done, a part the entry may
+  not change, an error of the script inside Rhino itself, no answer, an end
+  without an answer, or an answer that cannot be read. For a script that
+  worked it copies each part to its backup name and writes the part again,
+  so the tests see what a real run leaves.
 - The questions `--run` asks at the terminal are answered by the tests
   through `overrides.ask`, with `overrides.interactive` saying whether a
   person is there.
@@ -245,7 +266,7 @@ How it stays offline and harmless:
   `_LIST_MODELING_HOME` and its own temporary folder, so no test reads or
   changes a person's saved settings and none leaves a folder behind.
 - `node --test` starts every `.mjs` file under a `test` folder, whatever its
-  name. The helpers, the two fakes and the live runner of the image suite
+  name. The helpers, the three fakes and the live runner of the image suite
   therefore do nothing unless they are told to, and four tests pin that the
   live runner calls nothing when it is started that way.
 
@@ -424,6 +445,62 @@ Everything is written to `tests/artifacts/list-modeling/`:
 | `cases.json` | what the in-Rhino part reads: each case of the run, its list, and what to test of it |
 | `lists/<case>.md` | the list of a case that prints to standard output |
 | `rhino.txt` | what each list built in Rhino: every solid with its layer, size, volume and face count, the numbers each test compared, and the plugin's warnings |
+
+## The resolve suite
+
+`-Suite resolve` calls `listModeling --resolve` for real, with a real Rhino
+behind it and a stand-in in place of the AI tool. It runs only when it is
+named, because it starts Rhino eleven times. It calls no AI. It does this:
+
+1. builds the list checker and, unless `-SkipBuild` is given, the plugin;
+2. empties `tests/resolve/built/` and copies the lists of
+   `tests/resolve/electronics/` into it: the nine parts into `parts/`, and
+   `assembly.md`;
+3. builds each part and then the assembly with
+   `node tools/listModeling --run <list> --close`, one Rhino for each, and
+   keeps a copy of the ten models in `tests/artifacts/resolve/built-models/`;
+4. copies `assembly-report.md` beside the built assembly;
+5. runs `node tools/listModeling --resolve tests/resolve/built --close` with
+   the stand-in AI of the tool suite, which gives the seven answers of
+   `tests/resolve/electronics/answers/` in the order of their numbers, and
+   with a settings folder of its own, so the settings you saved are neither
+   read nor changed;
+6. runs `node tests/resolve/check.mjs tests/resolve/built`, which reads what
+   the run left.
+
+With `-SkipGenerate`, steps 2 and 3 build nothing. The models an earlier run
+kept are put back as they were built, so a change to the command or to the
+script inside Rhino is tried in one Rhino, in about half a minute.
+
+The example is an assembly of stand-in parts: simple solids with the names,
+the sizes and the places of the parts of an electronics assembly, and only
+the features the report changes. The answers are whole answers as an AI tool
+gives them, each with one Python script, written by hand. Each script finds
+what it changes by layer, shape and size. The first answer fails on purpose,
+so the run has to send it back.
+
+| Entry | What its script does | What the checker looks at |
+| --- | --- | --- |
+| 1 | The first try raises an error. The second stretches the mount so that its outside walls stand 0.015 further out on each side, lifts everything from its arch up by 0.015, and moves the outside walls of the housing out by the same. | The mount is 0.030 wider and 0.015 taller, the housing 0.030 wider, each within 0.002; two tries, and the error of the first in the record. |
+| 2 | Takes the tab with its hole off the mount and makes the arch whole. | The top of the mount is lower by the height of the tab; its three solids stay closed. |
+| 3 | Makes two holes the pilot holes of a thread-forming M2 screw, and leaves the modeled thread as a step for a person. | The housing lost volume; one step is left; the marker says `(hand steps left)`. |
+| 4 | Joins a block with a screw hole into each bottom corner of both shells. | The housing gained volume and its solids stay closed. |
+| 5 | Cuts a slot and a pocket for a slide switch, swaps the switch in for the button in the assembly, makes a new small circuit board and places it, and lays two mock wires on the circuit board. | No button and one switch in the assembly; the new part is there and placed once; the circuit board has two more objects. |
+| 6 | Makes the four standoffs 0.05 longer and moves the motherboard and the two boards on it in the assembly. | The standoffs end 0.05 further on; the two boards moved by 0.05 and the display did not. |
+
+The checker also looks at the run as a whole: six lines `resolved` in the
+report, a record with six entries and every script, a backup for every
+replaced model, seven calls of the AI tool, and no half-written model or lock
+file left behind. It reads the saved models with the tool's optional package
+for Rhino models; without that package those checks are skipped and said so.
+The suite passes when the command ends with exit code 0 and no line of the
+checker says FAIL.
+
+The models are saved by Rhino and hold details of the machine, which is why
+`tests/resolve/built/` is ignored. The log of the run and the calls of the
+stand-in AI are in `tests/artifacts/resolve/`. `tests/resolve/ported/` is
+ignored too: it is the place for a copy of a real assembly to try
+`--resolve` on by hand, and no suite reads it.
 
 ## Why the in-Rhino suites are written this way
 

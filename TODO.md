@@ -65,15 +65,19 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
-- [ ] Try the build of 0.0.0-alpha.3.2.0 on the branch `main`, then commit, push and release it
+- [ ] Try the build of 0.0.0-alpha.3.3.0 on the branch `main`, then commit, push and release it
 - [ ] Try `listModeling --assemble` with a real AI tool, once for each `type` (`tests/listModeling/configFiles/assemble-model`, `assemble-assembly` and `assemble-both`), and build the three lists in Rhino
 - [ ] Look at an imported part beside its file in Rhino: the size, the place of its center, each `orientation`, and `rotation`
 - [ ] Verify by hand that one undo takes back a run that imported files, with the blocks it made
-- [ ] Look at the site's top bar with nine links, once the pages are pushed
+- [ ] Look at the site's top bar with ten links, on a wide and on a narrow window, once the pages are pushed
 - [ ] Try `process: fdm` with a real AI tool on `ideation` and `assemble-model`, and build the two lists in Rhino
 - [ ] Print the fit coupon (`examples/fit-coupon.md`) in PLA and PETG and write down which hole gives the snug, removable and sliding fits; change `tools/listModeling/prompts/fit.md` and the skill together if the numbers move
 - [ ] Run the three evals of the modeling skill (`.claude/skills/rhino3d-modeling/evals/`) with and without the skill, and keep the report
 - [ ] Decide after a try: whether `--process` stays beside the `process` line, whether the fit text goes with every Assemble run of `type: model` and `both`, whether a run without a process uses the FDM sizes, and whether the fit text wins over the 0.2 mm of `prompts/assemble.md`
+- [ ] Try `listModeling --resolve` with a real AI tool on a real assembly, in a copy of its folder such as the one ported into `tests/resolve/ported/` (ignored, so it is only on the machine it was ported on): `--dry-run` first, then without, with the AI tool, model and effort of your choice. Each entry is one call or more; a list call with `opus5.5` at `extra` cost about one dollar and took six to nine minutes. Look at each replaced part beside its backup in `.backup/`, and read `resolved/<stamp>/resolution.md`
+- [ ] Do by hand the steps a resolve run leaves for a person, such as a thread that needs a plug-in with a window
+- [ ] Look at the three GIFs on the site (Resolve, List From Image, Assemble), and replace any with your own
+- [ ] Decide after a try: whether a resolve run should ask before each script runs, whether a command that opens a window should wait for a person, whether an entry that fails should stop the run, whether the time limit of a resolve run stays `none`, and whether the `resolve` suite belongs in the everyday run
 
 ## Found Issues
 
@@ -172,8 +176,9 @@ Next version: minor.
 
 Work on the `listModeling` command line tool in `tools/listModeling`: List
 From Image, the job that writes the first draft of a list from a picture or a
-model file, Assemble, which writes a list from the parts of an assembly, and
-the jobs beside them, `--run` and `--new`.
+model file, Assemble, which writes a list from the parts of an assembly,
+Resolve, which carries out changes to an assembly from a report, and the jobs
+beside them, `--run` and `--new`.
 
 Next version: minor.
 
@@ -207,6 +212,16 @@ Next version: minor.
 - [ ] `--new` with a template of the person's own (`--from <folder>`)
 - [ ] Stop reading the settings folder of the old name `list-from-image`, once a release note has said so
 - [ ] A second fit text for machined parts (`process: machined`), from ISO 286 hole and shaft fits
+- [ ] Resolve: a short inventory for a part that an entry neither starts in nor names; an entry whose affected parts are `unknown` sends every listed object of every part, about 122,000 characters for an assembly of seven parts, most of it the objects of three bought components
+- [ ] Resolve: zoom the views of the assembly to the master and the affected parts; one long wire in an assembly makes everything else small in them
+- [ ] `--run`: give the model it makes the `tolerance` of its list; the model keeps the tolerance of its template, which a resolve run reads later
+- [ ] With `claude`, name each file in a prompt by its name alone; the prompt gives the full path in the temporary folder, which on Windows holds the user name, and the AI tool is started in that folder already
+- [ ] Resolve: carry out one entry of a report (`--entry <n>`)
+- [ ] Resolve: show each script and ask before it runs (`--review`)
+- [ ] Resolve: send the modeling skill's reference on Rhino objects and commands with the prompt
+- [ ] Resolve: change a part that was built from a list by changing its list, so the list and the model stay one
+- [ ] Resolve: one command that copies an assembly and its linked parts into a folder and points the links at the copies
+- [ ] Resolve: try the texts the AI gets with a real AI tool and teach them from what its scripts get wrong; they were written without one
 
 ## Documentation
 
@@ -299,3 +314,15 @@ queued with `- From: version.control = null`.
   - From: List From Image
 - [x] `examples/fit-coupon.md`: a fit test coupon, with golden files
   - From: List From Image
+- [x] `--resolve`: a report of changes to an assembly carried out in Rhino, with one script by the AI for each entry, repair rounds, a backup of each changed part, a record of the run and a marker in the report
+  - From: List From Image
+- [x] `--assembly-report`: a prefilled `assembly-report.md`
+  - From: List From Image
+- [x] The guard for the scripts of a resolve run, and the checks after a script: valid objects, closed solids, loose edges, units, and models that were only read
+  - From: List From Image
+- [x] `prompts/resolve.md`: what the AI is told about writing a script for a resolve run
+  - From: List From Image
+- [x] An on-request `resolve` suite: stand-in parts of an electronics assembly built from lists, a report of six changes resolved in Rhino with scripts kept in the repository, and a checker of what the run left
+  - From: Testing `->` Done
+- [x] The Resolve page with a quickstart and a cheatsheet, and GIFs on the Resolve, List From Image and Assemble pages
+  - From: Documentation

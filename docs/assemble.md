@@ -1,6 +1,8 @@
 <!-- explain-like-i-am-5 -->
 # Assemble
 
+![Eight parts of a stand-in assembly placed one after the other: each part by itself with the lines of the list that place it, then the assembly with that part in orange](assets/assemble.gif)
+
 Assemble makes a list from the parts of an assembly (several parts that are
 put together). You give it the parts you already have, as model files, and
 say what you want. It asks an AI tool you already have, and gives you back a
@@ -357,6 +359,9 @@ brings in although you asked for a new part only.
   `assemble: false`. Change that line, and add `type`, `sketch` and
   `process`, by hand.
 - **It runs nothing in Rhino.** `--run` does, as for any list.
+- **It does not change parts you have.** It writes a list. To change the
+  parts of an assembly that is built, such as a wall that has to be thicker
+  with the part beside it following, use [Resolve](resolve.md).
 
 ## Options
 

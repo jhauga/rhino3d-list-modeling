@@ -702,11 +702,11 @@ test('--run does not go with --process', async (t) => {
   }
 });
 
-test('--close without --run is a wrong call', async (t) => {
+test('--close without --run or --resolve is a wrong call', async (t) => {
   for (const argv of [['--close'], ['plate.png', '--close'], ['--close', '-a', 'claude']]) {
     const result = await runTool(t, argv, { samples: ['plate.png'] });
     assert.equal(result.code, 2, argv.join(' '));
-    assert.equal(result.err, 'listModeling: --close goes with --run and with nothing else.\nUsage: listModeling --run <list-file> [--close]\n');
+    assert.equal(result.err, 'listModeling: --close goes with --run or --resolve and with nothing else.\nUsage: listModeling --run <list-file> [--close]\n');
   }
 });
 

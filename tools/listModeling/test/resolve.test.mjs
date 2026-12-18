@@ -266,7 +266,7 @@ test('--prompt replaces the prompt of the prompt.md', () => {
 });
 
 test('the timeout, the repair rounds and the switches come from the command line or the defaults', () => {
-  assert.deepEqual(DEFAULTS, { timeoutSeconds: 900, runTimeoutSeconds: 300, repairRounds: 1 });
+  assert.deepEqual(DEFAULTS, { timeoutSeconds: 900, runTimeoutSeconds: 300, repairRounds: 1, resolveRepairRounds: 2 });
 
   const plain = resolve(['plate.png', '-a', 'claude']);
   assert.equal(plain.timeoutSeconds, 900);

@@ -175,6 +175,43 @@ export function makePdf(pages) {
   return Buffer.from(lines.join(String.fromCharCode(LINE_FEED)), 'latin1');
 }
 
+/**
+ * The bytes of an assembly made in memory with the package that reads Rhino models: each
+ * part is a linked block placed once, moved by the offset given. The package keeps the
+ * path of a link with forward slashes and without a drive letter.
+ *
+ * @param {object} rhino the module from `loadRhino3dm`
+ * @param {Array<{ block: string, file: string, description?: string, layer?: string, name?: string, move?: number[] }>} parts
+ * @param {{ embedded?: number, loose?: number }} [others] how many placed blocks that are
+ *   not linked, and how many objects that are no block, the assembly also holds
+ * @returns {Uint8Array}
+ */
+export function makeAssembly(rhino, parts, { embedded = 0, loose = 0 } = {}) {
+  const doc = new rhino.File3dm();
+  doc.settings.modelUnitSystem = rhino.UnitSystem.Inches;
+  const layers = new Map();
+  const layerOf = (name) => {
+    if (!layers.has(name)) layers.set(name, doc.layers.addLayer(name, { r: 40, g: 80, b: 120, a: 255 }));
+    return layers.get(name);
+  };
+  const place = (index, { layer = 'Assembly', name = '', move = [0, 0, 0] }) => {
+    const attributes = new rhino.ObjectAttributes();
+    attributes.layerIndex = layerOf(layer);
+    attributes.name = name;
+    doc.objects.add(new rhino.InstanceReferenceGeometry(doc.instanceDefinitions.get(index).id, rhino.Transform.translation(...move)), attributes);
+  };
+
+  for (const part of parts) place(doc.instanceDefinitions.addLinked(part.file, part.block, part.description ?? ''), part);
+  for (let count = 0; count < embedded; count += 1) {
+    const index = doc.instanceDefinitions.add(`inner-${count}`, '', { X: 0, Y: 0, Z: 0 }, [new rhino.Point({ X: 1, Y: 2, Z: 3 })], [new rhino.ObjectAttributes()]);
+    place(index, { name: `inner-${count}` });
+  }
+  for (let count = 0; count < loose; count += 1) doc.objects.add(new rhino.Point({ X: count, Y: 0, Z: 0 }), new rhino.ObjectAttributes());
+  const bytes = doc.toByteArray();
+  doc.delete();
+  return bytes;
+}
+
 /** Reads a JSON file. */
 export function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));

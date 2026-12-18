@@ -34,11 +34,57 @@ const KEYS = new Map([
   ['type', 'type'],
 ]);
 
-// What a key may look like. A bullet whose text before the colon is anything else, a
-// sentence or a path with a drive letter, is not a property line.
-const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9 _-]{0,31}$/;
+/**
+ * What a key may look like. A bullet whose text before the colon is anything else, a
+ * sentence or a path with a drive letter, is not a property line.
+ */
+export const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9 _-]{0,31}$/;
 
 const QUOTES = ['"', "'", '`'];
+
+/**
+ * A key as it is compared: in lower case, with its spaces, hyphens and underscores taken
+ * out. "AI Tool", "ai-tool" and "ai_tool" are one key.
+ *
+ * @param {string} written
+ * @returns {string}
+ */
+export function keyName(written) {
+  return written.toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+/**
+ * One line as these files are read: a tab counts as four spaces, a bullet is -, * or +,
+ * and `lineText` is the text after the bullet, or the whole line when it has none.
+ *
+ * @param {string} raw the line as written
+ * @returns {{ trimmed: string, indent: number, bullet: string | null, lineText: string }}
+ */
+export function splitLine(raw) {
+  const expanded = raw.replace(/\t/g, '    ');
+  const trimmed = expanded.trim();
+  const indent = expanded.length - expanded.trimStart().length;
+  // A bullet mark with nothing after it is an empty bullet, not text.
+  const bullet = /^([-*+])(?:\s+(.*))?$/.exec(trimmed);
+  return { trimmed, indent, bullet: bullet ? bullet[1] : null, lineText: bullet ? (bullet[2] ?? '').trim() : trimmed };
+}
+
+/** Whether the text of a line is a note: it starts with ()-> or ()=>. */
+export function isNoteLine(lineText) {
+  return lineText.startsWith('()->') || lineText.startsWith('()=>');
+}
+
+/**
+ * Whether the text of a line opens an HTML comment, and whether the comment goes on
+ * after the line.
+ *
+ * @param {string} lineText
+ * @returns {{ opens: boolean, goesOn: boolean }}
+ */
+export function htmlComment(lineText) {
+  if (!lineText.startsWith('<!--')) return { opens: false, goesOn: false };
+  return { opens: true, goesOn: !lineText.includes('-->', 4) };
+}
 
 /**
  * Reads the text of a prompt.md.
@@ -86,25 +132,21 @@ export function parsePromptFile(text) {
       return;
     }
 
-    const expanded = raw.replace(/\t/g, '    ');
-    const trimmed = expanded.trim();
+    const { trimmed, indent, bullet, lineText } = splitLine(raw);
     if (trimmed === '') {
       if (current?.name === 'prompt') current.blankLines += 1;
       return;
     }
-    const indent = expanded.length - expanded.trimStart().length;
-    // A bullet mark with nothing after it is an empty bullet, not text.
-    const bullet = /^([-*+])(?:\s+(.*))?$/.exec(trimmed);
-    const lineText = bullet ? (bullet[2] ?? '').trim() : trimmed;
 
-    if (lineText.startsWith('()->') || lineText.startsWith('()=>')) return;
-    if (lineText.startsWith('<!--')) {
-      if (!lineText.includes('-->', 4)) insideHtmlComment = true;
+    if (isNoteLine(lineText)) return;
+    const comment = htmlComment(lineText);
+    if (comment.opens) {
+      if (comment.goesOn) insideHtmlComment = true;
       return;
     }
 
     if (current !== null && indent > current.indent) {
-      addNestedLine(current, bullet ? `${bullet[1]} ${lineText}`.trim() : trimmed, lineText, lineNumber, notes);
+      addNestedLine(current, bullet ? `${bullet} ${lineText}`.trim() : trimmed, lineText, lineNumber, notes);
       return;
     }
     current = null;
@@ -116,7 +158,7 @@ export function parsePromptFile(text) {
     const keyText = lineText.slice(0, colon).trim();
     if (!KEY_PATTERN.test(keyText)) return;
 
-    const name = KEYS.get(keyText.toLowerCase().replace(/[\s_-]+/g, ''));
+    const name = KEYS.get(keyName(keyText));
     if (name === undefined) {
       if (bullet) notes.push(`line ${lineNumber}: the key "${keyText}" is not known and is skipped.`);
       return;
@@ -244,8 +286,8 @@ function addNestedLine(entry, withBullet, lineText, lineNumber, notes) {
   }
 }
 
-// Headers, block quotes, rules and code fences.
-function isStructureLine(trimmed) {
+/** Whether a line without a bullet is a header, a block quote, a rule or a code fence line. */
+export function isStructureLine(trimmed) {
   return (
     /^#{1,6}(\s|$)/.test(trimmed) ||
     trimmed.startsWith('>') ||
@@ -255,9 +297,14 @@ function isStructureLine(trimmed) {
   );
 }
 
-// Takes one pair of wrapping quotes off a value. A value that opens with a quote and does
-// not end with it loses the opening quote.
-function unquote(value) {
+/**
+ * Takes one pair of wrapping quotes off a value. A value that opens with a quote and does
+ * not end with it loses the opening quote.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function unquote(value) {
   const text = value.trim();
   const quote = text[0];
   if (!QUOTES.includes(quote)) return text;

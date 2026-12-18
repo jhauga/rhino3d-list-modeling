@@ -174,6 +174,75 @@ export function describeModel(model, fileName, { whole = false } = {}) {
   return `${lines.join('\n')}\n`;
 }
 
+/**
+ * Reads what an assembly links: each block that stands for a file, with the places it is
+ * put at. Only the assembly itself is read; a linked file is named, never opened.
+ *
+ * What the package returns here, as tried with version 9.2.0: the transform of a placed
+ * block is a plain object with the keys M00 to M33, row by row, and a placed block names
+ * its definition by `parentIdefId`.
+ *
+ * @param {Uint8Array | Buffer} bytes the .3dm file of the assembly
+ * @param {object} rhino the module from `loadRhino3dm`
+ * @returns {{ units: string | null, tolerance: number,
+ *   links: Array<{ block: string, file: string, description: string,
+ *     placements: Array<{ layer: string, name: string, xform: number[][] }> }>,
+ *   others: number }} `file` is the path as the model holds it. `xform` is the first three
+ *   rows of a placement, which takes the part's coordinates to the assembly's. `others`
+ *   counts the placed objects that are no linked block
+ */
+export function readAssemblyLinks(bytes, rhino) {
+  const doc = rhino.File3dm.fromByteArray(new Uint8Array(bytes));
+  if (!doc) throw new Error('the file could not be read as a Rhino model');
+  try {
+    const layers = readLayers(doc);
+    const reference = rhino.ObjectType.InstanceReference.value;
+    // A block is linked when its file is read anew each time: linked, or linked and embedded.
+    const kinds = rhino.InstanceDefinitionUpdateType;
+    const linkedKinds = new Set([kinds?.Linked?.value ?? 3, kinds?.LinkedAndEmbedded?.value ?? 2]);
+
+    const byId = new Map();
+    const links = [];
+    const table = doc.instanceDefinitions;
+    for (let index = 0; index < table.count; index += 1) {
+      const definition = table.get(index);
+      const file = definition.sourceArchive ?? '';
+      if (file === '' || !linkedKinds.has(definition.updateType?.value)) continue;
+      const link = { block: definition.name ?? '', file, description: definition.description ?? '', placements: [] };
+      byId.set(definition.id, link);
+      links.push(link);
+    }
+
+    let others = 0;
+    for (const entry of doc.objects) {
+      const attributes = entry.attributes;
+      // Mode 3 is the geometry of a block definition: it is placed nowhere by itself.
+      if ((attributes.mode?.value ?? 0) === 3) continue;
+      const geometry = entry.geometry;
+      const link = geometry.objectType.value === reference ? byId.get(geometry.parentIdefId) : undefined;
+      if (!link) {
+        others += 1;
+        continue;
+      }
+      const m = geometry.xform ?? {};
+      link.placements.push({
+        layer: layers[attributes.layerIndex]?.path ?? '',
+        name: attributes.name ?? '',
+        xform: [0, 1, 2].map((row) => [0, 1, 2, 3].map((column) => Number(m[`M${row}${column}`] ?? (row === column ? 1 : 0)))),
+      });
+    }
+
+    return {
+      units: unitName(doc.settings.modelUnitSystem, rhino),
+      tolerance: doc.settings.modelAbsoluteTolerance > 0 ? doc.settings.modelAbsoluteTolerance : 0.001,
+      links,
+      others,
+    };
+  } finally {
+    doc.delete();
+  }
+}
+
 // ---- reading -------------------------------------------------------------------
 
 function objectTypes(rhino) {

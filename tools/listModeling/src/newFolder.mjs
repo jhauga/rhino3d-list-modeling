@@ -244,6 +244,8 @@ function noPlaceInAPromptFile(flags, problems) {
   const options = [];
   if (flags.config !== undefined) options.push('--config');
   if (flags.run !== undefined) options.push('--run');
+  if (flags.assemblyReport !== undefined) options.push('--assembly-report');
+  if (flags.resolve !== undefined) options.push('--resolve');
   if (flags.close) options.push('--close');
   if (!flags.check) options.push('--no-check');
   if (flags.repairRounds !== undefined || problems.has('repair-rounds')) options.push('--repair-rounds');

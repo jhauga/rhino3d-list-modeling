@@ -3,7 +3,7 @@
     Runs the List Modeling test suites.
 
 .DESCRIPTION
-    Six everyday suites, in the order they should fail in, and two on request:
+    Six everyday suites, in the order they should fail in, and three on request:
 
       unit        xUnit over the syntax layer, no Rhino needed
       tool        the listModeling command line tool, no Rhino and no AI needed
@@ -13,6 +13,7 @@
       run         listModeling --run builds a list in a Rhino of its own and saves the model
       progress    tests/progress.md against the model in tests/progress.3dm
       image       lists made from the test images by a real AI tool, built in Rhino
+      resolve     listModeling --resolve carries a report out on stand-in models
 
     The unit suite runs with dotnet test. The tool suite builds the list checker
     in tools/listCheck and runs node --test in tools/listModeling; it starts no
@@ -37,17 +38,31 @@
     list is checked with the parser, and the lists marked for it are then built
     in Rhino and tested. Its reports are in tests/artifacts/list-modeling.
 
+    The resolve suite runs only when it is named as well, because it starts
+    Rhino eleven times. It builds the stand-in parts and the assembly of
+    tests/resolve/electronics from their lists into tests/resolve/built, each
+    with listModeling --run, then runs listModeling --resolve on that folder
+    for real. No AI is called: a stand-in gives the answers kept in
+    tests/resolve/electronics/answers, the first of which fails on purpose.
+    tests/resolve/check.mjs then reads the report, the record, the backups and
+    the models. It needs Node.js, the built checker and the built plugin. The
+    models are in tests/resolve/built, which git ignores; the log of the run is
+    in tests/artifacts/resolve.
+
 .PARAMETER Suite
-    all (default), unit, tool, rhino, smoke, regression, ui, run, progress or
-    image. Comma separated values are accepted, for example "unit,ui". rhino is
-    smoke, regression, ui and run. Neither all nor rhino includes progress or
-    image. On a machine without Node.js, "unit,smoke,regression,ui" is
-    everything but the tool suite and the run suite.
+    all (default), unit, tool, rhino, smoke, regression, ui, run, progress,
+    image or resolve. Comma separated values are accepted, for example
+    "unit,ui". rhino is smoke, regression, ui and run. Neither all nor rhino
+    includes progress, image or resolve. On a machine without Node.js,
+    "unit,smoke,regression,ui" is everything but the tool suite and the run
+    suite.
 
 .PARAMETER SkipGenerate
     For the image suite: calls no AI tool. The lists an earlier run left are
     checked and built again, which is how a change to the in-Rhino tests is tried
     without paying for new lists.
+    For the resolve suite: builds no stand-in. The models an earlier run built
+    are put back as they were built and resolved again, in one Rhino.
 
 .PARAMETER Case
     For the image suite: the cases to run, comma separated, for example
@@ -73,6 +88,8 @@
     powershell -File tests\run-tests.ps1 -Suite image
     powershell -File tests\run-tests.ps1 -Suite image -SkipGenerate
     powershell -File tests\run-tests.ps1 -Suite image -Case cube-3dm,plate-views
+    powershell -File tests\run-tests.ps1 -Suite resolve
+    powershell -File tests\run-tests.ps1 -Suite resolve -SkipGenerate
 #>
 [CmdletBinding()]
 param(
@@ -107,8 +124,8 @@ foreach ($name in $Suite.Split(",")) { $requested += $name.Trim().ToLower() }
 
 function Wants([string] $name) {
     if ($requested -contains $name) { return $true }
-    # Only a request by name runs the progress suite or the image suite.
-    if ($name -eq "progress" -or $name -eq "image") { return $false }
+    # Only a request by name runs the progress suite, the image suite or the resolve suite.
+    if ($name -eq "progress" -or $name -eq "image" -or $name -eq "resolve") { return $false }
     if ($requested -contains "all") { return $true }
     if ($requested -contains "rhino") {
         if ($name -eq "smoke" -or $name -eq "regression" -or $name -eq "ui" -or $name -eq "run") { return $true }
@@ -125,6 +142,7 @@ $imageOk = $true
 $imageInRhino = $false
 $rhinoOk = $true
 $runOk = $true
+$resolveOk = $true
 $pluginBuilt = $false
 $ranAnything = $false
 
@@ -440,14 +458,165 @@ if (Wants "run") {
     }
 }
 
+# ---- resolve: a report carried out on stand-in models, by a stand-in AI -------
+
+# Starts the command line tool with nobody at the terminal, and returns its exit code,
+# what it wrote to standard output and what it wrote to standard error.
+function Invoke-ListModeling([string] $arguments) {
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = (Get-Command node).Source
+    $start.Arguments = "`"$toolDir`" " + $arguments
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $started = [System.Diagnostics.Process]::Start($start)
+    $started.StandardInput.Close()
+    $reading = $started.StandardError.ReadToEndAsync()
+    $output = $started.StandardOutput.ReadToEnd()
+    $started.WaitForExit()
+    return @{ Code = $started.ExitCode; Out = ("" + $output).Trim(); Err = ("" + $reading.Result).TrimEnd() }
+}
+
+if (Wants "resolve") {
+    $ranAnything = $true
+    Write-Host ""
+    if ($SkipGenerate) {
+        Write-Host "== resolve suite: the stand-in models an earlier run built are resolved again ==" -ForegroundColor Cyan
+    }
+    else {
+        Write-Host "== resolve suite (listModeling --resolve on stand-in models it builds first; no AI is called) ==" -ForegroundColor Cyan
+    }
+
+    $exampleDir = Join-Path $testsDir "resolve\electronics"
+    $builtDir = Join-Path $testsDir "resolve\built"
+    $partsDir = Join-Path $builtDir "parts"
+    $keptDir = Join-Path $artifacts "resolve"
+    $pristineDir = Join-Path $keptDir "built-models"
+    $resolveLog = Join-Path $keptDir "resolve-run.log"
+    $callsFile = Join-Path $keptDir "calls.json"
+
+    $ready = $true
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        Write-Host "node was not found on PATH. The resolve suite needs Node.js 20 or later." -ForegroundColor Red
+        $ready = $false
+    }
+    if ($ready -and -not (Test-Path $RhinoExe)) {
+        Write-Host "Rhino was not found at $RhinoExe" -ForegroundColor Red
+        $ready = $false
+    }
+    if ($ready -and $SkipGenerate -and -not (Test-Path (Join-Path $pristineDir "assembly.3dm"))) {
+        Write-Host "No stand-in models are kept in tests/artifacts/resolve/built-models. Run the suite once without -SkipGenerate." -ForegroundColor Red
+        $ready = $false
+    }
+    if ($ready -and -not $SkipGenerate) {
+        # --run reads each list with the checker, and Rhino builds it with the plugin.
+        dotnet build $checkProject -c Release --nologo -v q
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "The list checker did not build; the resolve suite cannot run." -ForegroundColor Red
+            $ready = $false
+        }
+    }
+    if ($ready -and -not $SkipBuild -and -not $pluginBuilt) {
+        dotnet build $project -c Release --nologo -v q
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "The plugin did not build; the resolve suite cannot run." -ForegroundColor Red
+            $ready = $false
+        }
+    }
+
+    if (-not $ready) {
+        $resolveOk = $false
+    }
+    else {
+        $env:RHINO_PACKAGE_DIRS = $binDir + "\"
+        $env:_LIST_MODELING_RHINO = $RhinoExe
+        if (-not (Test-Path $keptDir)) { New-Item -ItemType Directory -Path $keptDir | Out-Null }
+
+        # The folder of the run is made anew: the lists, then the models, then the report.
+        if (Test-Path $builtDir) { Remove-Item -LiteralPath $builtDir -Recurse -Force }
+        New-Item -ItemType Directory -Path $partsDir | Out-Null
+        Copy-Item (Join-Path $exampleDir "lists\*.md") $partsDir
+        Copy-Item (Join-Path $exampleDir "assembly.md") $builtDir
+
+        $resolveProblems = @()
+        if ($SkipGenerate) {
+            Copy-Item (Join-Path $pristineDir "parts\*.3dm") $partsDir
+            Copy-Item (Join-Path $pristineDir "assembly.3dm") $builtDir
+            Write-Host "The stand-in models of an earlier run were put back as they were built."
+        }
+        else {
+            # Every part first: the assembly links the models of the parts.
+            $lists = @(Get-ChildItem (Join-Path $partsDir "*.md") | Sort-Object Name | ForEach-Object { $_.FullName })
+            $lists += (Join-Path $builtDir "assembly.md")
+            foreach ($list in $lists) {
+                $model = [System.IO.Path]::ChangeExtension($list, ".3dm")
+                $built = Invoke-ListModeling ("--run `"$list`" --close --timeout $TimeoutSeconds")
+                if ($built.Code -eq 0 -and (Test-Path -LiteralPath $model)) {
+                    Write-Host ("built " + (Split-Path -Leaf $model))
+                }
+                else {
+                    if ($built.Err) { Write-Host $built.Err }
+                    $resolveProblems += ("the stand-in " + (Split-Path -Leaf $list) + " was not built (exit code " + $built.Code + ")")
+                }
+            }
+            if ($resolveProblems.Count -eq 0) {
+                # Kept outside the folder of the run, so that -SkipGenerate starts from the same models.
+                if (Test-Path $pristineDir) { Remove-Item -LiteralPath $pristineDir -Recurse -Force }
+                New-Item -ItemType Directory -Path (Join-Path $pristineDir "parts") | Out-Null
+                Copy-Item (Join-Path $partsDir "*.3dm") (Join-Path $pristineDir "parts")
+                Copy-Item (Join-Path $builtDir "assembly.3dm") $pristineDir
+            }
+        }
+
+        if ($resolveProblems.Count -eq 0) {
+            Copy-Item (Join-Path $exampleDir "assembly-report.md") $builtDir
+
+            # The stand-in AI gives the answers of the example in the order of their numbers:
+            # one for each entry, after a first one for entry 1 whose script fails on purpose.
+            # The settings folder is one of the suite, so a person's own choices are not read
+            # and not changed.
+            $answers = @(Get-ChildItem (Join-Path $exampleDir "answers\*.md") | Sort-Object { [int] ($_.Name -replace '-.*$', '') } | ForEach-Object { "@" + $_.FullName })
+            if (Test-Path $callsFile) { Remove-Item $callsFile -Force }
+            $kept = @{}
+            foreach ($name in @("_LIST_MODELING_BIN_CLAUDE", "_LIST_MODELING_FAKE_ANSWER", "_LIST_MODELING_FAKE_RECORD", "_LIST_MODELING_HOME")) {
+                $kept[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+            $env:_LIST_MODELING_BIN_CLAUDE = Join-Path $toolDir "test\fakes\fake-ai.mjs"
+            $env:_LIST_MODELING_FAKE_ANSWER = ($answers -join ",")
+            $env:_LIST_MODELING_FAKE_RECORD = $callsFile
+            $env:_LIST_MODELING_HOME = Join-Path $keptDir "home"
+            try {
+                $resolved = Invoke-ListModeling ("--resolve `"$builtDir`" --close --ai-tool claude --timeout $TimeoutSeconds")
+            }
+            finally {
+                foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
+            }
+            if ($resolved.Err) { Write-Host $resolved.Err }
+            [System.IO.File]::WriteAllText($resolveLog, $resolved.Err + "`n", (New-Object System.Text.UTF8Encoding($false)))
+            if ($resolved.Code -ne 0) { $resolveProblems += ("listModeling --resolve ended with exit code " + $resolved.Code + ", not 0") }
+
+            Write-Host ""
+            node (Join-Path $testsDir "resolve\check.mjs") $builtDir --calls $callsFile
+            if ($LASTEXITCODE -ne 0) { $resolveProblems += "the checks of what the run left behind did not all pass" }
+        }
+
+        Write-Host ""
+        foreach ($problem in $resolveProblems) { Write-Host ("FAIL  resolve / " + $problem) -ForegroundColor Red }
+        if ($resolveProblems.Count -eq 0) { Write-Host "resolve: the report was carried out and every check passed" }
+        else { $resolveOk = $false }
+        Write-Host "models: tests/resolve/built   log and calls: tests/artifacts/resolve"
+    }
+}
+
 # ---- summary ----------------------------------------------------------------
 
 Write-Host ""
 if (-not $ranAnything) {
-    Write-Host "No suite matched -Suite '$Suite'. Use all, unit, tool, rhino, smoke, regression, ui, run, progress or image." -ForegroundColor Yellow
+    Write-Host "No suite matched -Suite '$Suite'. Use all, unit, tool, rhino, smoke, regression, ui, run, progress, image or resolve." -ForegroundColor Yellow
     exit 1
 }
-if ($unitOk -and $toolOk -and $imageOk -and $rhinoOk -and $runOk) {
+if ($unitOk -and $toolOk -and $imageOk -and $rhinoOk -and $runOk -and $resolveOk) {
     Write-Host "All requested suites passed." -ForegroundColor Green
     exit 0
 }

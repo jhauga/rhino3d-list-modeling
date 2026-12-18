@@ -16,14 +16,20 @@ src/ListModeling/             Plugin source (RhinoCommon, Eto panel)
   Commands/                   ListModeling and ListModelingPanel commands
   Views/                      Eto panel with the embedded list editor
   ListModelingScriptObject.cs Object returned by GetPlugInObject
-tools/listModeling/           Command line tool (Node.js): a list from a picture or from the parts of an assembly, a model from a list, a new config folder
+tools/listModeling/           Command line tool (Node.js): a list from a picture or from the parts of an assembly, a model from a list, a new config folder, an assembly report, and a report carried out in Rhino
   src/assemble.mjs            An assembly run: parts and sketches, the list parts, the paths in the list
-  prompts/                    What the AI is told: the guide, the texts of an assembly run, and the text on fits and fasteners
+  src/assemblyReport.mjs      A report of changes to an assembly: its entries, its paths, what a run may write
+  src/resolveReport.mjs       A resolve run: one entry after the other, with the AI tool and one Rhino
+  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and how to write a script for a resolve run
   rhino/run_list.py           The script that builds a list inside Rhino for --run
+  rhino/resolve_report.py     The script that measures, runs scripts, checks and saves inside Rhino for --resolve
 tools/listCheck/              Console program that checks a list with the plugin's parser
-tests/                        Unit, tool, smoke, regression, UI and run suites, and two that run on request
+tests/                        Unit, tool, smoke, regression, UI and run suites, and three that run on request
   fixtures/imports/           The files the fixture imports.md brings in: a list and a STEP file
-docs/                         The documentation site: install, usage, syntax, command line, List From Image, Assemble, development, roadmap and sibling compatibility
+  resolve/electronics/        The resolve suite's example: lists of stand-in parts, the list of their assembly, a report, and the answers of a stand-in AI
+  resolve/check.mjs           Reads what a resolve run left and says what holds
+  resolve/built/, ported/     Models of the resolve suite and of a working example; git ignores both
+docs/                         The documentation site: install, usage, syntax, command line, List From Image, Assemble, Resolve, development, roadmap and sibling compatibility
   _config.yml                 The site's title, description and theme
   _layouts/default.html       The page layout: the theme's own, with the top bar in it
   _includes/                  The top bar, and what is added to the head of every page
@@ -45,6 +51,7 @@ powershell -File tests\run-tests.ps1                 # all six everyday suites
 powershell -File tests\run-tests.ps1 -Suite unit     # fast, no Rhino needed
 powershell -File tests\run-tests.ps1 -Suite tool     # the command line tool, no Rhino and no AI
 powershell -File tests\run-tests.ps1 -Suite run      # listModeling --run in a Rhino it starts and closes
+powershell -File tests\run-tests.ps1 -Suite resolve  # on request: listModeling --resolve on stand-in models
 ```
 
 The unit suite runs the syntax layer through xUnit without Rhino. The tool
@@ -58,10 +65,15 @@ real: the command starts a Rhino of its own, the plugin builds a list in a new
 model, and the model is saved under `tests/artifacts/`. It does so for three
 lists, one of which imports a mesh file.
 
-Two more suites run only when they are named. `progress` grades the list in
+Three more suites run only when they are named. `progress` grades the list in
 `tests/progress.md` against the model it is meant to build. `image` has a
 real AI tool make lists from the test images, which costs usage, and builds
-them in Rhino. See
+them in Rhino. `resolve` builds the stand-in parts of
+`tests/resolve/electronics` and their assembly from lists, then calls
+`listModeling --resolve` on them for real: Rhino runs six scripts that a
+stand-in AI gives from the repository, and `tests/resolve/check.mjs` reads
+the report, the record, the backups and the models that are left. It calls
+no AI and starts Rhino eleven times. See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
 for the layout, the golden file workflow and the two checks that have to be
 done by hand.
@@ -100,6 +112,48 @@ fastener sizes, and list recipes that cut those features.
 - The AI tool that List From Image and Assemble start does not read the
   skill. It works in a temporary folder that holds copies of the inputs and
   nothing else; what it needs from the skill reaches it as `fit.md`.
+
+## A resolve run in Rhino
+
+`listModeling --resolve` runs scripts an AI wrote, inside one Rhino, with
+nobody at the screen. `rhino/resolve_report.py` does that work, under Python
+3.9 (`#! python3` on its first line) and with RhinoCommon only.
+[How `--resolve` talks to Rhino](command-line.md#how---resolve-talks-to-rhino)
+on the Command Line page has the files the command and the script share.
+These calls were tried in Rhino 8 and open no window:
+
+| For | Call |
+| --- | --- |
+| A model with no window | `RhinoDoc.OpenHeadless(path)`. It does not become the active document, several can be open at once, and an assembly opened this way loads its linked blocks. |
+| Saving it | `doc.Write3dmFile(path, FileWriteOptions())`. With the List Modeling plugin loaded, the list a model carries is written back. |
+| A new part | `RhinoDoc.CreateHeadless(None)`, then `Write3dmFile`. |
+| A linked block brought up to date | `UpdateLinkedInstanceDefinition(index, path, True, True)` in the open assembly, after the part's file was replaced. |
+| A command in a part | `RhinoApp.RunScript(doc.RuntimeSerialNumber, macro, False)`. It runs in that document and leaves the active one alone. A command that needs picked objects does nothing there. |
+| Every object | `doc.Objects.GetObjectList(settings)` with normal, locked and hidden objects on. A plain loop over `doc.Objects` leaves out the hidden ones. |
+| A shaded picture | `_-Open` the model in the window, set the projection and the display mode `Shaded` on the active viewport, `ZoomExtents`, `Redraw`, then `ViewCapture` with the grid and the axes off. `_-New _None` afterwards lets go of the model. |
+
+What to know before changing the script:
+
+- A script error inside `exec` is caught and becomes a reply. An error
+  outside `try` ends in a window that waits for a person.
+- The four commands of the BoltGen plug-in open a window, so
+  `context.command` refuses them, together with the commands that open,
+  save or leave a model.
+- `Replace` and `Delete` return False for a hidden or a locked object until
+  it is shown or unlocked.
+- `Brep.TransformComponent` moves a face and keeps a solid closed, and it is
+  exact only beside flat faces. Beside a round face it can leave an edge
+  that no longer lies on its faces, while `IsValid` and `IsSolid` stay True.
+  Rhino records it in `edge.Tolerance`, which is what the check after a
+  script reads.
+- `BrepFace.NormalAt` points out of the solid. The normal of the plane from
+  `TryGetPlane` does not until `OrientationIsReversed` is taken into
+  account.
+- A model that Rhino shows keeps a lock file, `<name>.3dm.rhl`, for a moment
+  after it is let go. The script waits for it to go before it writes.
+- A Rhino model that Rhino saved holds details of the machine it was saved
+  on. The models of the resolve suite are built from lists on each machine
+  and are never added to the repository.
 
 ## Imports in Rhino
 

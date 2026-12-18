@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.3.0] - 2026-12-18
+
+### Added
+
+- Resolve, in the command line tool: `--resolve [folder]` reads an
+  `assembly-report.md` of changes to an assembly of linked parts and carries
+  them out in Rhino. For each entry the AI tool writes a Python script; the
+  command runs it in a Rhino it starts, checks the result, sends a script
+  that failed back for repair rounds, backs each changed part up in
+  `.backup/` and replaces it, brings the assembly's linked parts up to date,
+  keeps a record in `resolved/`, and marks the entry resolved in the report.
+- `--assembly-report [folder]` writes a prefilled `assembly-report.md`.
+- A report entry names its master part, the issue, what to do, and the
+  affected parts: paths, `add`, `none` or `unknown`.
+- A guard reads each script before it runs and refuses one that reaches for
+  files, programs or the network. A run saves only inside the folder of the
+  report, and every script is kept in the record.
+- `prompts/resolve.md`, the text that tells the AI how to write a script.
+- The `resolve` suite, on request: lists build stand-in parts of an
+  electronics assembly, and a report of six changes is resolved against them
+  with scripts kept in the repository.
+- The Resolve page, with a quickstart and a cheatsheet, and "Resolve" in the
+  top bar of the site.
+- GIFs on the Resolve, List From Image and Assemble pages.
+
+### Changed
+
+- The time limit of a resolve run is `none` unless one is given, and a
+  script that failed goes back to the AI twice.
+- `--close` also goes with `--resolve`: it closes Rhino when the last entry
+  is done.
+
 ## [0.0.0-alpha.3.2.0] - 2026-12-17
 
 ### Added

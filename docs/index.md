@@ -45,6 +45,15 @@ file or another list into the model as a block and places it.
    `Objects added: 2`: the board with its two mount holes on the layer
    `Circuit_Board`, and a box on the layer `Shipping_Box`.
 
+## See it work
+
+- [List From Image](list-from-image.md): a hand-drawn sketch becomes a list,
+  and Rhino builds the list part by part.
+- [Assemble](assemble.md): a list places the parts of an assembly, one after
+  the other.
+- [Resolve](resolve.md): six changes from a report are carried out on an
+  assembly, each shown before and after.
+
 ## Pages
 
 - [Build and Install](install.md): building the plugin from source, and the
@@ -57,9 +66,10 @@ file or another list into the model as a block and places it.
   as a [quickstart](syntax_quickstart.md) and a [cheatsheet](syntax_cheatsheet.md).
 - [Command Line](command-line.md): the `listModeling` command, typed in a
   terminal. It writes a list from a picture or from the parts of an assembly,
-  has Rhino build a list and save the model, and makes a config folder for a
-  run you want to repeat. Also as a [quickstart](command-line_quickstart.md)
-  and a [cheatsheet](command-line_cheatsheet.md).
+  has Rhino build a list and save the model, makes a config folder for a run
+  you want to repeat, and carries out changes to an assembly from a report.
+  Also as a [quickstart](command-line_quickstart.md) and a
+  [cheatsheet](command-line_cheatsheet.md).
 - [List From Image](list-from-image.md): the first of those jobs in full. The
   command writes the first draft of a list from a sketch, a drawing, a
   screenshot or a model file. Also as a
@@ -70,6 +80,11 @@ file or another list into the model as a block and places it.
   that fits them, of the parts put together, or of both. Also as a
   [quickstart](assemble_quickstart.md) and a
   [cheatsheet](assemble_cheatsheet.md).
+- [Resolve](resolve.md): the same command for changes to an assembly that is
+  built. You list the changes in a report; for each one an AI tool writes a
+  script, and the command runs it in Rhino, backs each changed part up and
+  replaces it. Also as a [quickstart](resolve_quickstart.md) and a
+  [cheatsheet](resolve_cheatsheet.md).
 - [Development](development.md): how the repository is laid out, and how its
   test suites run.
 - [Roadmap](roadmap.md): the goal, the current state, and what is planned, in

@@ -273,6 +273,53 @@ test('an empty image path or config folder is a wrong call', () => {
   usageFailure(['-c', ' '], /--config folder is empty/);
 });
 
+test('--assembly-report and --resolve name a folder or stand alone, and are there only when they are given', () => {
+  for (const [option, key] of [['--assembly-report', 'assemblyReport'], ['--resolve', 'resolve']]) {
+    assert.equal(key in parseCommandLine(['plate.png']), false, option);
+
+    // Named: the next word, or what follows the equals sign.
+    assert.equal(parseCommandLine([option, 'shelf'])[key], 'shelf', option);
+    assert.equal(parseCommandLine([option, ' desk display '])[key], 'desk display', option);
+    assert.equal(parseCommandLine([option, '.'])[key], '.', option);
+    assert.equal(parseCommandLine([`${option}=jobs/shelf`])[key], 'jobs/shelf', option);
+    assert.equal(parseCommandLine(['-a', 'claude', option, 'shelf', '--dry-run'])[key], 'shelf', option);
+
+    // Alone: the last word, or one before a word that starts with a dash.
+    assert.equal(parseCommandLine([option])[key], '', option);
+    assert.equal(parseCommandLine([`${option}=`])[key], '', option);
+    assert.equal(parseCommandLine(['-m', 'sonnet', option])[key], '', option);
+    const before = parseCommandLine([option, '--dry-run', '-a', 'claude']);
+    assert.deepEqual([before[key], before.dryRun, before.aiTool], ['', true, 'claude'], option);
+
+    // A word after a named folder is an image, as after any option with its value.
+    assert.deepEqual(parseCommandLine([option, 'shelf', 'plate.png']).images, ['plate.png'], option);
+    assert.deepEqual(parseCommandLine([option]).problems, [], option);
+  }
+
+  // What follows a lone "--" is left as it is: it is an image there, not an option.
+  assert.deepEqual(parseCommandLine(['--', '--resolve']).images, ['--resolve']);
+  assert.equal('resolve' in parseCommandLine(['--', '--resolve']), false);
+
+  const both = parseCommandLine(['--assembly-report', '--resolve', 'shelf', '--assemble']);
+  assert.deepEqual([both.assemblyReport, both.resolve, both.assemble], ['', 'shelf', '']);
+});
+
+test('the help names five jobs, the two usage lines of a report, and what a resolve run does by default', () => {
+  const text = helpText('1.2.3');
+  assert.match(text, /^The command line of List Modeling\. It does five jobs:$/m);
+  assert.match(text, /^ {2}a report of changes {5}--assembly-report writes an assembly-report\.md to fill in:$/m);
+  assert.match(text, /^ {2}an assembly resolved {4}--resolve carries the entries of a report out: the AI tool$/m);
+  assert.match(text, /^ {7}listModeling --assemble <folder>\n {7}listModeling --assembly-report \[folder\]\n {7}listModeling --resolve \[folder\]\n/m);
+  assert.match(text, /^ {6}--assembly-report \[folder\]\n {27}write a prefilled assembly-report\.md into the folder, or into$/m);
+  assert.match(text, /^ {6}--resolve \[folder\] {3}carry out the entries of the folder's assembly-report\.md in a$/m);
+  assert.match(text, /with --resolve the default is none, for the AI and for Rhino/);
+  assert.match(text, /with --resolve, how often a script that failed does \(default 2\)/);
+  assert.match(text, /^ {2}listModeling --assembly-report shelf {13}writes shelf\/assembly-report\.md to fill in$/m);
+  assert.match(text, /^ {2}listModeling --resolve shelf --dry-run {11}shows what resolving shelf's report would do$/m);
+  // No line of the help is wider than a terminal of 100 columns.
+  for (const line of text.split('\n')) assert.ok(line.length <= 100, `this line of the help is ${line.length} wide: ${line}`);
+});
+
 test('the version is the one in package.json', () => {
   const pack = JSON.parse(fs.readFileSync(path.join(TOOL_DIR, 'package.json'), 'utf8'));
   assert.equal(toolVersion(), pack.version);
@@ -286,6 +333,7 @@ test('the help names every option and is plain ASCII', () => {
     '-i, --image', '-l, --list-file', '-o, --output', '-p, --prompt', '-c, --config',
     '-a, --ai-tool', '-m, --model', '-e, --effort', '--timeout', '--no-check',
     '--repair-rounds', '--dry-run', '-n, --new', '-r, --run', '--close', '-h, --help', '-v, --version',
+    '--assembly-report [folder]', '--resolve [folder]',
   ]) {
     assert.ok(text.includes(option), `the help does not name ${option}`);
   }

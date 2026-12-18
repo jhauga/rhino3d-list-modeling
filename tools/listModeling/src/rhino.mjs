@@ -5,6 +5,10 @@
 // file, whose path it gets through an environment variable, and it answers with a report
 // file. Rhino's own exit code says nothing about a run, and Rhino may stay open after it,
 // so the report file is the only thing the command waits for.
+//
+// --resolve starts Rhino the same way with another script (rhino/resolve_report.py), which
+// stays in Rhino for a whole run and answers one request file after the other. What is
+// shared is here; the talking is in rhinoSession.mjs.
 
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -17,6 +21,9 @@ export const RHINO_VARIABLE = '_LIST_MODELING_RHINO';
 
 /** The variable that tells the script in Rhino where its request file is. */
 export const REQUEST_VARIABLE = '_LIST_MODELING_RUN_REQUEST';
+
+/** The variable that tells the script of a resolve run where its folder of requests is. */
+export const SESSION_VARIABLE = '_LIST_MODELING_RESOLVE_SESSION';
 
 /**
  * What the script reports as its problem when the plugin in Rhino has no SaveModelAs. The
@@ -42,6 +49,15 @@ export function driverPath(toolDir = TOOL_DIR) {
 }
 
 /**
+ * The script that runs inside Rhino for a resolve run.
+ *
+ * @param {string} [toolDir]
+ */
+export function resolveDriverPath(toolDir = TOOL_DIR) {
+  return path.join(toolDir, 'rhino', 'resolve_report.py');
+}
+
+/**
  * Finds the Rhino program. The variable wins; then, on Windows, the path Rhino wrote into
  * the registry when it was installed, then the usual path. On another system only the
  * variable names it: --run has been tried on Windows only.
@@ -52,9 +68,10 @@ export function driverPath(toolDir = TOOL_DIR) {
  * @param {string} machine.cwd the folder a relative path in the variable starts at
  * @param {{ statSync: Function }} machine.fs
  * @param {(key: string, value: string) => string | null} [machine.queryRegistry]
+ * @param {string} [machine.option] the option that needs Rhino, for a message: --run or --resolve
  * @returns {{ program: string, source: 'variable' | 'registry' | 'default' } | { program: null, message: string }}
  */
-export function findRhino({ env, platform, cwd, fs, queryRegistry = queryWindowsRegistry }) {
+export function findRhino({ env, platform, cwd, fs, queryRegistry = queryWindowsRegistry, option = '--run' }) {
   const isFile = (file) => {
     try {
       return fs.statSync(file).isFile();
@@ -74,7 +91,7 @@ export function findRhino({ env, platform, cwd, fs, queryRegistry = queryWindows
     return {
       program: null,
       message:
-        '--run has been tried on Windows only.\n' +
+        `${option} has been tried on Windows only.\n` +
         `To try it on this system, name the Rhino program with ${RHINO_VARIABLE}.`,
     };
   }

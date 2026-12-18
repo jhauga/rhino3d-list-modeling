@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.2.0
+## Current state: 0.0.0-alpha.3.3.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -98,6 +98,20 @@ repository, and a test keeps the two equal. `examples/fit-coupon.md` is a
 test print that shows the clearance a printer needs. The text has not been
 tried with a real AI tool yet. See
 [list-from-image.md](list-from-image.md#parts-that-must-fit).
+
+The tenth alpha is about changes after an assembly exists. A report,
+`assembly-report.md`, lists them: the part a change starts in, what changed,
+what to do, and the parts that have to follow. With `--resolve`, the command
+starts Rhino once and works through the report. For each entry an AI tool
+writes a Python script from Rhino's measurements and pictures of the parts,
+the script runs in Rhino, the result is checked, and each changed part is
+backed up and replaced, with the assembly brought up to date. A script that
+fails goes back to the AI. This is the first job that runs what an AI wrote,
+so a guard reads each script first, a run saves only inside the folder of the
+report, and every script is kept. `--assembly-report` writes a report to
+fill in. The texts the AI gets have not been tried with a real AI tool yet:
+the scripts the test suite runs were written by hand, for stand-in parts.
+See [resolve.md](resolve.md).
 
 ## Expanding the syntax
 
@@ -191,8 +205,9 @@ panel stays open. The contract is written down in
    progress suite. What is left there is sculpted by hand.
 5. The `listModeling` command: try List From Image on real sketches and
    drawings by eye, try the `codex` and `gemini` adapters on live installs,
-   try `--run` and the Save As offer by hand, then start the command from
-   inside Rhino with a panel button or a command.
+   try `--run` and the Save As offer by hand, try `--resolve` on a real
+   assembly with a real AI tool, then start the command from inside Rhino
+   with a panel button or a command.
 6. Surface elements, starting with `Loft` via `offset`.
 7. Tooling: `blendEdge` on the `filletEdge` pattern (`chamferEdge` is done).
 8. Sibling integration with `rhino3d-markdown-notes`.

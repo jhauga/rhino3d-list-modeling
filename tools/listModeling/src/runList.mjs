@@ -292,6 +292,7 @@ function refuseOtherOptions(flags) {
   if (flags.process !== undefined) others.push('--process');
   if (!flags.check) others.push('--no-check');
   if (flags.repairRounds !== undefined) others.push('--repair-rounds');
+  if (flags.resolve !== undefined) others.push('--resolve');
   if (others.length === 0) return;
 
   const named = others.length === 1 ? others[0] : `${others.slice(0, -1).join(', ')} and ${others.at(-1)}`;

@@ -22,7 +22,8 @@ folder of this repository. It always starts with `node tools/listModeling`.
 To make a list from a picture, see the
 [List From Image quickstart](list-from-image_quickstart.md). To make one from
 the parts of an assembly, see the
-[Assemble quickstart](assemble_quickstart.md).
+[Assemble quickstart](assemble_quickstart.md). To change the parts of an
+assembly that is built, see the [Resolve quickstart](resolve_quickstart.md).
 
 ## Before you start
 

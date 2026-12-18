@@ -1,5 +1,6 @@
 // Takes the list out of what the AI answered. The answer is treated as text and nothing
-// in it is ever run.
+// in it is ever run. (A resolve run is the one place where an answer is run: script.mjs
+// takes its script out and judges it first.)
 
 import path from 'node:path';
 
@@ -72,9 +73,15 @@ export function takeList(answer, { fs, tmpdir }) {
   throw runError(`The AI answered, but what it wrote is not a list: it holds no header line and no "key: value" line.\n${where}`);
 }
 
-// The fenced blocks of a text, each with its content. A fence that is never closed runs
-// to the end. `whole` says the block is the entire text.
-function fencedBlocks(text) {
+/**
+ * The fenced blocks of a text, each with its content. A fence that is never closed runs
+ * to the end.
+ *
+ * @param {string} text with plain line ends
+ * @returns {Array<{ body: string, info: string, whole: boolean }>} `info` is what follows
+ *   the opening fence, such as "python"; `whole` says the block is the entire text
+ */
+export function fencedBlocks(text) {
   const lines = text.split('\n');
   const blocks = [];
   let open = null;
@@ -82,7 +89,7 @@ function fencedBlocks(text) {
   lines.forEach((line, index) => {
     const fence = FENCE_LINE.exec(line);
     if (open === null) {
-      if (fence) open = { mark: fence[1], first: index };
+      if (fence) open = { mark: fence[1], first: index, info: fence[2].trim() };
       return;
     }
     // A closing fence is made of the same character, is at least as long, and stands alone.
@@ -90,13 +97,14 @@ function fencedBlocks(text) {
     if (!closes) return;
     blocks.push({
       body: lines.slice(open.first + 1, index).join('\n'),
+      info: open.info,
       whole: open.first === 0 && index === lines.length - 1,
     });
     open = null;
   });
 
   if (open !== null) {
-    blocks.push({ body: lines.slice(open.first + 1).join('\n'), whole: open.first === 0 });
+    blocks.push({ body: lines.slice(open.first + 1).join('\n'), info: open.info, whole: open.first === 0 });
   }
   return blocks;
 }
@@ -107,7 +115,8 @@ function fromFirstListLine(text) {
   return first === -1 ? null : lines.slice(first).join('\n');
 }
 
-function plainLines(text) {
+/** A text without a byte order mark and with plain line ends. */
+export function plainLines(text) {
   const start = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   return text.slice(start).replace(/\r\n?/g, '\n');
 }

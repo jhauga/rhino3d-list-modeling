@@ -77,8 +77,8 @@ const ASSEMBLY_TEXT_FORMS = {
 };
 const OTHER_ASSEMBLY_TEXT = { tag: 'input_text', title: (what, input) => `Text made from ${what}, ${quoted(input.name)}:` };
 
-// The sentence that tells the AI how the files reach it, by the way its tool takes them.
-const HOW_FILES_ARRIVE = {
+/** The sentence that tells the AI how the files reach it, by the way its tool takes them. */
+export const HOW_FILES_ARRIVE = {
   // The AI opens each file itself, by the full path the prompt gives.
   open: (one) => `Open ${one ? 'the file' : 'every file'} named below with your file reading tool before you answer.`,
   // The AI tool attaches the files to the message.
@@ -367,17 +367,18 @@ function descriptionSection(description, process) {
   return sections.join('\n\n');
 }
 
-function wrap(tag, text, attributes = '') {
+/** A text inside a tag of its own, which is how every part of a prompt is told apart. */
+export function wrap(tag, text, attributes = '') {
   return `<${tag}${attributes}>\n${text.replace(/\s+$/, '')}\n</${tag}>`;
 }
 
-// A name as the person wrote it, safe to put on one line.
-function quoted(name) {
+/** A name as the person wrote it, safe to put on one line. */
+export function quoted(name) {
   return `"${name.replace(/[\u0000-\u001f"]+/g, ' ').replace(/ {2,}/g, ' ').trim()}"`;
 }
 
-// One form for every text that goes into a prompt: no byte order mark, plain line ends.
-function tidy(text) {
+/** One form for every text that goes into a prompt: no byte order mark, plain line ends. */
+export function tidy(text) {
   const start = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   return text.slice(start).replace(/\r\n?/g, '\n');
 }
