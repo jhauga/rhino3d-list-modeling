@@ -116,7 +116,8 @@ You need:
 - **Node.js 20 or later** and this repository on your computer, as for every
   job of the command.
 - **One AI command line tool that is installed and signed in**: `claude`,
-  `copilot`, `codex` or `gemini`.
+  `copilot`, `codex` or `gemini`. For Claude Code the command asks
+  whether it is signed in before it starts Rhino.
 - **An assembly of linked parts**: one Rhino model that shows the other
   models as linked blocks (objects that show a file and follow it when the
   file changes). An assembly that
@@ -281,11 +282,17 @@ Without a folder it uses the folder you are in.
    node tools/listModeling --resolve C:\Projects\sample\shelf
    ```
 
-   Rhino opens. For each entry you see lines such as
+   The first line names the folder of the record. Then Rhino opens. Its
+   window stays empty while the run works: the models are opened out of
+   sight, and Rhino's command line says which entry the run waits for. For
+   each entry you see lines such as
    `Entry 1 of 2: parts/bracket.3dm, "the arm is too short for the new shelf".`,
    `Asking claude for a script (try 1 of 3).` and
    `Rhino ran the script: done.`, then what the script says it changed and a
-   line `Replaced` for each file. An entry can take several minutes.
+   line `Replaced` for each file. An entry can take several minutes. While
+   the AI tool works, a line such as
+   `claude is still working (5 minutes so far; no time limit is set). Ctrl+C stops the run.`
+   comes after 1, 2 and 5 minutes, and then every 5 minutes.
 5. The run ends with a line such as
    `Done: 2 of 2 entries; 0 with steps left for a person; 0 not done.` and
    the path of the record. Rhino stays open and shows the assembly.
@@ -307,9 +314,10 @@ Everything a run writes is in the folder of the report.
 | The record | `resolved/2026-01-15-143000/`: the day and time the run started | During the run. |
 | The line `resolved` | In `assembly-report.md`, under the entry | When the entry is done. |
 
-The record holds `resolution.md`, a copy of the report as it was, and every
-script: `entry-1.py` for the one that ran last, `entry-1.try-1.py` for one
-that failed. `resolution.md` says for each entry what came of it, what the
+The record holds `resolution.md`, a copy of the report as it was, every
+prompt and every script: `entry-1.try-1.prompt.md` for what the AI tool was
+asked in the first try, written before it was asked, `entry-1.py` for the
+script that ran last, and `entry-1.try-1.py` for one that failed. `resolution.md` says for each entry what came of it, what the
 script says it changed, each file that was replaced with its backup, its
 size before and after, how many tries it took, and what the AI tool reports
 of its time and cost.
@@ -360,6 +368,22 @@ The entry counts as done, and its line in the report ends with
   higher number allows more.
 - When a limit runs out, the run stops. With `--close` the Rhino it started
   is closed. Without, Rhino stays open so you can see what it waited for.
+- **Ctrl+C stops a run at any time.** An AI call is stopped, and Rhino is
+  asked to show the assembly. If Rhino is at work, the run stops waiting for
+  it and leaves it to finish; with `--close` it is closed. Either way the
+  record is written, and the entries that were done keep their `resolved`
+  line, so running the command again goes on with the rest. A second Ctrl+C
+  ends the command at once.
+
+## When nothing seems to happen
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| `claude is still working (12 minutes so far, about 40,000 tokens of thinking, 6 files read; ...)` | The AI tool is at work, and the numbers grow while it thinks. A hard entry, a large part or a high effort can take a long time. | Wait, or press Ctrl+C. What the AI tool was asked is in the record, as `entry-1.try-1.prompt.md`. |
+| `claude: its service sent nothing for 5 minutes. It asks again ...` | Claude Code got no answer from its service and makes the request again, up to 10 times. Each time can cost 5 minutes. | Wait, or press Ctrl+C and run again later. A lower `effort` gives the service less to do in one go. |
+| `claude wrote nothing for 10 minutes, so the call has stalled` | Not even Claude Code reported anything. The call is stopped and made once more; a second stall stops the run. | Run again later. For Claude Code, `claude auth status` in a terminal says whether you are signed in, and `claude auth login` signs in again. |
+| `claude is not signed in, so it cannot write the scripts. Nothing was started.` | Claude Code's sign-in has run out. The command asked before it started Rhino. | Run `claude auth login` in a terminal, then run the command again. |
+| Rhino's window is empty | The run opens the models out of sight. | Look at Rhino's command line: it says which entry the run waits for. The window shows the assembly when the run ends. |
 
 ## When an entry fails
 

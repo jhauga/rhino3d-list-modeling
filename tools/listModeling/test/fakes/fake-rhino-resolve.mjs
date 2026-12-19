@@ -10,8 +10,8 @@
 //   _LIST_MODELING_FAKE_RHINO          how to answer, as words with commas between them. A
 //                                      word is used up by each survey or entry request, in
 //                                      order; when they are used up, a survey gets "survey"
-//                                      and an entry gets "done". A request to stop is
-//                                      always answered and uses no word.
+//                                      and an entry gets "done". A request to stop or a
+//                                      note is always answered and uses no word.
 //       survey          describes the assembly and the parts the request names, and writes
 //                       a small file for each view that is asked for
 //       done            the script ran and its changes were written: the master, the
@@ -28,8 +28,11 @@
 //     Two words are used before any request, as the first word:
 //       not-ready       never says it is ready; ends by itself after a while
 //       end-at-start    ends without saying it is ready
-//   _LIST_MODELING_FAKE_RHINO_RECORD   a JSON file that gets what this was started with
-//                                      and every request it read, written anew after each
+//   _LIST_MODELING_FAKE_RHINO_RECORD   a JSON file that gets what this was started with,
+//                                      every request it read and, apart, the text of every
+//                                      note; written anew after each
+//   _LIST_MODELING_FAKE_RHINO_NOTES    "ignore": a note is read but never answered, as a
+//                                      Rhino that is busy would leave it
 //   _LIST_MODELING_FAKE_RHINO_LINGER   how many milliseconds to stay "open" after a request
 //                                      to stop that does not ask to close
 //
@@ -51,9 +54,10 @@ function main(folder) {
   const words = (process.env._LIST_MODELING_FAKE_RHINO || '').split(',').map((word) => word.trim()).filter((word) => word !== '');
   const recordFile = process.env._LIST_MODELING_FAKE_RHINO_RECORD;
   const linger = Number(process.env._LIST_MODELING_FAKE_RHINO_LINGER || 0);
+  const ignoreNotes = process.env._LIST_MODELING_FAKE_RHINO_NOTES === 'ignore';
 
   const session = JSON.parse(fs.readFileSync(path.join(folder, 'session.json'), 'utf8'));
-  const record = { pid: process.pid, argv: process.argv.slice(2), mailbox: folder, session, words: [...words], requests: [] };
+  const record = { pid: process.pid, argv: process.argv.slice(2), mailbox: folder, session, words: [...words], requests: [], notes: [] };
   const keepRecord = () => {
     if (recordFile) fs.writeFileSync(recordFile, JSON.stringify(record, null, 1));
   };
@@ -81,6 +85,13 @@ function main(folder) {
     const request = JSON.parse(fs.readFileSync(file, 'utf8'));
     const replyFile = path.join(folder, `reply-${count}.json`);
     count += 1;
+
+    if (request.kind === 'note') {
+      record.notes.push(request.text);
+      keepRecord();
+      if (!ignoreNotes) writeWhole(replyFile, JSON.stringify({ kind: 'note', ok: true, problem: '', seconds: 0 }, null, 1));
+      return;
+    }
 
     if (request.kind === 'stop') {
       record.requests.push({ request, word: 'stop' });

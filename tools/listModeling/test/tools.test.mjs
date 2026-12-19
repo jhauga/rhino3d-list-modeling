@@ -7,7 +7,7 @@ import { LAST_ANSWER_FILE } from '../src/answer.mjs';
 import { CLOSING_LINE } from '../src/prompt.mjs';
 import { AI_TOOL_NAMES } from '../src/resolve.mjs';
 import { startProgram } from '../src/spawn.mjs';
-import { adapterFor, commandLine, extraArguments, locateProgram, programVariable } from '../src/tools/index.mjs';
+import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable, startWaitNotes } from '../src/tools/index.mjs';
 import { claudeVersion, effortWord, hyphenAfterVendor } from '../src/tools/names.mjs';
 import { FAILURE_EXIT_CODE, FAILURE_LINES, GOOD_LIST, IS_ERROR_TEXT, PROSE_ANSWER } from './fakes/answers.mjs';
 import { FAKE, SYSTEM, readJson, runTool, runWithFake, stagingFolders, tempDir, writeSample } from './helpers.mjs';
@@ -177,7 +177,7 @@ test('claude: the exact arguments, the staging folder as working folder, the pro
   const [call] = result.calls;
 
   assert.deepEqual(call.args, [
-    '-p', '--tools', 'Read', '--output-format', 'json', '--no-session-persistence', '--safe-mode',
+    '-p', '--tools', 'Read', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--safe-mode',
     '--model', 'claude-opus-5-5', '--effort', 'xhigh',
   ]);
 
@@ -221,7 +221,7 @@ test('no AI tool is ever given a flag that lets it write or run commands unasked
 
 test('without a model and an effort, their flags are left out', async (t) => {
   const expected = {
-    claude: ['-p', '--tools', 'Read', '--output-format', 'json', '--no-session-persistence', '--safe-mode'],
+    claude: ['-p', '--tools', 'Read', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--safe-mode'],
     gemini: [],
   };
   for (const [tool, args] of Object.entries(expected)) {
@@ -426,7 +426,7 @@ test('a dry run still shows the command of an AI tool that is not installed, and
   assert.equal(result.err, '');
   assert.ok(
     result.out.includes(
-      'Command:  claude -p --tools Read --output-format json --no-session-persistence --safe-mode --model claude-opus-5-5 --effort xhigh\n' +
+      'Command:  claude -p --tools Read --output-format stream-json --verbose --no-session-persistence --safe-mode --model claude-opus-5-5 --effort xhigh\n' +
         '          It is started in the staging folder and gets the prompt on standard input.\n' +
         '          claude was not found on PATH: a real run would stop before this.\n',
     ),
@@ -548,6 +548,208 @@ test('an AI tool that takes longer than the timeout is stopped, and the run fail
   const { pid } = result.calls[0];
   assert.throws(() => process.kill(pid, 0), `the process ${pid} is still there`);
   assert.deepEqual(stagingFolders(result.tmpdir), []);
+});
+
+// ---- while the AI tool works -------------------------------------------------------------
+
+test('a line says the AI tool still works after 1, 2 and 5 minutes, then every 5 minutes, until it is stopped', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const lines = [];
+  const stop = startWaitNotes({ say: (line) => lines.push(line), name: 'claude', timeoutSeconds: 0 });
+  t.mock.timers.tick(59999);
+  assert.deepEqual(lines, []);
+  for (const ms of [1, 60000, 180000, 300000, 300000]) t.mock.timers.tick(ms);
+  const shown = (time) => `claude is still working (${time} so far; no time limit is set). Ctrl+C stops the run.`;
+  assert.deepEqual(lines, [shown('1 minute'), shown('2 minutes'), shown('5 minutes'), shown('10 minutes'), shown('15 minutes')]);
+  stop();
+  t.mock.timers.tick(3600000);
+  assert.equal(lines.length, 5);
+});
+
+test('with a time limit, the line says when the AI tool is stopped', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const lines = [];
+  const stop = startWaitNotes({ say: (line) => lines.push(line), name: 'codex', timeoutSeconds: 900 });
+  t.mock.timers.tick(60000);
+  stop();
+  assert.deepEqual(lines, ['codex is still working (1 minute so far; it is stopped after 15 minutes). Ctrl+C stops the run.']);
+});
+
+test('askAiTool says the tool still works while it waits, and nothing more once it has answered', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const lines = [];
+  const stdout = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: GOOD_LIST, permission_denials: [] });
+  const startProgram = () =>
+    new Promise((resolve) => {
+      setTimeout(() => resolve({ status: 0, stdout, stderr: '', timedOut: false, interrupted: false, durationMs: 150000 }), 150000);
+    });
+  const asked = askAiTool(
+    { adapter: adapterFor('claude'), program: 'claude', command: { args: [], input: '', cwd: '.' }, timeoutSeconds: 0 },
+    { env: {}, platform: process.platform, startProgram, fs, say: (line) => lines.push(line) },
+  );
+  t.mock.timers.tick(150000);
+  const answer = await asked;
+  assert.equal(answer.text, GOOD_LIST);
+  assert.equal(lines.length, 2);
+  t.mock.timers.tick(3600000);
+  assert.equal(lines.length, 2);
+});
+
+test('a run that makes a list says that the AI tool still works while it waits', async (t) => {
+  const slow = async (job) => {
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    return startProgram(job);
+  };
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude'], { overrides: { startProgram: slow, waitNotes: { firstMs: [1000], everyMs: 600000 } } });
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.err, /\nclaude is still working \(1 second so far; it is stopped after 15 minutes\)\. Ctrl\+C stops the run\.\n/);
+});
+
+// ---- following Claude Code while it works ---------------------------------------------------
+
+const event = (value) => `${JSON.stringify(value)}\n`;
+const RESULT = { type: 'result', subtype: 'success', is_error: false, result: GOOD_LIST, permission_denials: [], total_cost_usd: 0.5, num_turns: 3 };
+
+test('Claude Code: the answer is the last result among the events of stream-json, and a line that is no event is passed over', () => {
+  const claude = adapterFor('claude');
+  const stdout = event({ type: 'system', subtype: 'init' }) + 'not an event\n' + event({ type: 'assistant', message: { content: [] } }) + event(RESULT);
+  assert.deepEqual(claude.parse({ stdout }), { ok: true, text: GOOD_LIST, details: { costUsd: 0.5, turns: 3, models: [] } });
+  // The json format, one object, is still read.
+  assert.equal(claude.parse({ stdout: JSON.stringify(RESULT) }).text, GOOD_LIST);
+  // Events that end before a result say so.
+  assert.deepEqual(claude.parse({ stdout: event({ type: 'system', subtype: 'init' }) }), { ok: false, message: 'it ended before it gave its result' });
+  assert.deepEqual(claude.parse({ stdout: event({ type: 'system', subtype: 'init' }) + event({ type: 'assistant', message: { content: [] } }) }), {
+    ok: false,
+    message: 'it ended before it gave its result',
+  });
+  assert.deepEqual(claude.parse({ stdout: 'Error: something else\nand more' }), { ok: false, message: 'its answer is not the JSON it was asked for: Error: something else' });
+});
+
+test('Claude Code: the follower adds up the thinking and the files read, across pieces that split a line, and hands back each retry', () => {
+  const watcher = adapterFor('claude').watch();
+  assert.equal(watcher.summary(), '');
+  const text =
+    event({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 1500, estimated_tokens_delta: 1500 }) +
+    event({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }, { type: 'text', text: 'x' }] } }) +
+    event({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 1700, estimated_tokens_delta: 200 });
+  assert.deepEqual(watcher.feed(text.slice(0, 40)), []);
+  assert.deepEqual(watcher.feed(text.slice(40)), []);
+  assert.equal(watcher.summary(), 'about 1,700 tokens of thinking, 1 file read');
+
+  const retry = { type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 2000, error_status: null, error: 'unknown', no_response: { waited_ms: 300000 } };
+  assert.deepEqual(watcher.feed(event(retry)), [
+    { kind: 'retry', attempt: 1, maxRetries: 10, delayMs: 2000, noResponse: true, waitedMs: 300000, usageLimit: false, error: 'unknown', status: undefined },
+  ]);
+});
+
+test('askAiTool says how far a followed call has come, and each request the tool makes again, as it happens', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const lines = [];
+  const early =
+    event({ type: 'system', subtype: 'init' }) +
+    event({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 1500, estimated_tokens_delta: 1500 }) +
+    event({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }, { type: 'tool_use', name: 'Read', input: {} }] } }) +
+    event({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 10850, estimated_tokens_delta: 10850 });
+  const retry = event({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 4000, error_status: 529, error: 'overloaded' });
+  const startProgram = (job) =>
+    new Promise((resolve) => {
+      job.onOutput(Buffer.from(early.slice(0, 50)));
+      job.onOutput(Buffer.from(early.slice(50)));
+      setTimeout(() => job.onOutput(Buffer.from(retry)), 90000);
+      setTimeout(() => {
+        job.onOutput(Buffer.from(event(RESULT)));
+        resolve({ status: 0, stdout: early + retry + event(RESULT), stderr: '', timedOut: false, interrupted: false, aborted: false, durationMs: 130000 });
+      }, 130000);
+    });
+  const asked = askAiTool(
+    { adapter: adapterFor('claude'), program: 'claude', command: { args: [], input: '', cwd: '.' }, timeoutSeconds: 0 },
+    { env: {}, platform: process.platform, startProgram, fs, say: (line) => lines.push(line) },
+  );
+  t.mock.timers.tick(130000);
+  const answer = await asked;
+  assert.equal(answer.text, GOOD_LIST);
+  assert.deepEqual(lines, [
+    'claude is still working (1 minute so far, about 12,350 tokens of thinking, 2 files read; no time limit is set). Ctrl+C stops the run.',
+    'claude: its service answered with an error (overloaded, 529). It asks again in 4 seconds (retry 2 of 10).',
+    'claude is still working (2 minutes so far, about 12,350 tokens of thinking, 2 files read; no time limit is set). Ctrl+C stops the run.',
+  ]);
+});
+
+test('a request Claude Code makes again because its service sent nothing is said in the run', async (t) => {
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude'], { answer: 'retry' });
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.err, /\nclaude: its service sent nothing for 5 minutes\. It asks again in 2 seconds \(retry 1 of 10\)\.\n/);
+  assert.ok(result.out.includes('# Document'), result.out);
+});
+
+test('a call that writes nothing for the stall time is stopped and made once more', async (t) => {
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude'], { answer: 'stall,list', overrides: { stallMs: 1000 } });
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.err, /\nclaude wrote nothing for 1 second, so the call has stalled\. It was stopped and is made once more\.\n/);
+  assert.equal(result.calls.length, 2);
+  // The call that stalled is gone, not left to run on.
+  assert.throws(() => process.kill(result.calls[0].pid, 0));
+  assert.ok(result.out.includes('# Document'), result.out);
+});
+
+test('a call that stalls twice fails the run, and says so', async (t) => {
+  const result = await runWithFake(t, ['plate.png', '-a', 'claude'], { answer: 'stall', overrides: { stallMs: 1000 } });
+  assert.equal(result.code, 1);
+  assert.equal(result.out, '');
+  assert.ok(
+    result.err.includes('listModeling: claude failed: it wrote nothing for 1 second, in two calls one after the other, so it was stopped. Its service may be having trouble; try again later.'),
+    result.err,
+  );
+  assert.equal(result.calls.length, 2);
+  for (const call of result.calls) assert.throws(() => process.kill(call.pid, 0), `the process ${call.pid} is still there`);
+  assert.deepEqual(stagingFolders(result.tmpdir), []);
+});
+
+// ---- signed in -------------------------------------------------------------------------------
+
+test('Claude Code: the sign-in check reads claude auth status, and only a login that is gone counts as signed out', () => {
+  const { signIn } = adapterFor('claude');
+  assert.deepEqual(signIn.args, ['auth', 'status']);
+  assert.deepEqual(signIn.parse(JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' })), {
+    known: true,
+    signedIn: false,
+    help: 'Run claude auth login in a terminal to sign in, then start the run again.',
+  });
+  assert.deepEqual(signIn.parse(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' })), { known: true, signedIn: true });
+  // A key or a token in the environment is another way in.
+  assert.deepEqual(signIn.parse(JSON.stringify({ loggedIn: false, authMethod: 'api_key' })), { known: true, signedIn: true });
+  for (const text of ['', 'not json', 'null', '[]', '{"authMethod":"none"}']) assert.deepEqual(signIn.parse(text), { known: false }, text);
+  for (const name of ['codex', 'copilot', 'gemini']) assert.equal(adapterFor(name).signIn, undefined, name);
+});
+
+test('checkSignIn: a check that cannot be run or read lets the run go on, and a run stopped meanwhile stops', async () => {
+  const claude = adapterFor('claude');
+  const jobs = [];
+  const machine = (result) => ({
+    env: {},
+    platform: process.platform,
+    startProgram: async (job) => {
+      jobs.push(job);
+      return { status: 0, stdout: '', stderr: '', timedOut: false, interrupted: false, durationMs: 1, ...result };
+    },
+  });
+  const check = (result) => checkSignIn({ adapter: claude, program: 'claude' }, machine(result));
+
+  assert.deepEqual(await check({ error: new Error('spawn ENOENT') }), { known: false });
+  assert.deepEqual(await check({ timedOut: true }), { known: false });
+  assert.deepEqual(await check({ status: 1, stdout: '{"loggedIn": false, "authMethod": "none"}' }), {
+    known: true,
+    signedIn: false,
+    help: 'Run claude auth login in a terminal to sign in, then start the run again.',
+  });
+  await assert.rejects(check({ interrupted: true }), /The run was stopped while claude was asked whether it is signed in\./);
+  assert.deepEqual(jobs[0].args, ['auth', 'status']);
+  assert.equal(jobs[0].timeoutMs, 30000);
+
+  // A tool that has no such check is not started for it.
+  const before = jobs.length;
+  assert.deepEqual(await checkSignIn({ adapter: adapterFor('copilot'), program: 'copilot' }, machine({})), { known: false });
+  assert.equal(jobs.length, before);
 });
 
 test('a program that cannot be started fails the run with the reason', async (t) => {

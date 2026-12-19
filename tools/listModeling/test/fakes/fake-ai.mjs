@@ -5,7 +5,10 @@
 //
 //   _LIST_MODELING_FAKE_ANSWER   which answer to give: list, fenced, list-with-error,
 //                                  list-with-more-errors, list-with-warning, prose, empty,
-//                                  exit, sleep, is-error, denied, not-json.
+//                                  exit, sleep, is-error, denied, not-json, and for
+//                                  Claude Code's stream-json: stall (one event, then
+//                                  nothing for a minute) and retry (a request made again,
+//                                  then the list).
 //                                  A name that starts with "@" is the path of a file whose
 //                                  text is the answer, for a list a test writes itself.
 //                                  Several names with commas between them are given call
@@ -13,10 +16,13 @@
 //   _LIST_MODELING_FAKE_RECORD   a JSON file that gets one entry for each call: the
 //                                  arguments, the working folder, the files in it,
 //                                  standard input and the process id.
+//   _LIST_MODELING_FAKE_SIGNED_IN  "no": `auth status` says the login is gone. It says
+//                                  signed in otherwise. That question is not an AI call,
+//                                  so it is not recorded and uses up no answer.
 //
 // The answer takes the form of the tool the arguments belong to: one JSON object for
-// `--output-format json` (Claude Code), a file for `exec ... -o <file>` (Codex), plain
-// text otherwise.
+// `--output-format json` and one JSON event a line for `--output-format stream-json`
+// (Claude Code), a file for `exec ... -o <file>` (Codex), plain text otherwise.
 
 import fs from 'node:fs';
 
@@ -42,24 +48,55 @@ const TEXTS = {
   empty: '',
 };
 
+// What Claude Code reports when its service sent nothing for 5 minutes and it asks again.
+const RETRY_EVENT = {
+  type: 'system',
+  subtype: 'api_retry',
+  attempt: 1,
+  max_retries: 10,
+  retry_delay_ms: 2000,
+  error_status: null,
+  error: 'unknown',
+  no_response: { waited_ms: 300000, retry_wait_ms: 2000 },
+  session_id: 'fake',
+};
+
 if (process.env._LIST_MODELING_FAKE_ANSWER !== undefined) {
   process.exitCode = await main(process.env._LIST_MODELING_FAKE_ANSWER, process.argv.slice(2));
 }
 
 async function main(wanted, args) {
+  if (args[0] === 'auth' && args[1] === 'status') {
+    const signedIn = process.env._LIST_MODELING_FAKE_SIGNED_IN !== 'no';
+    const status = signedIn
+      ? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }
+      : { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty', loginExpiresAt: null };
+    process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+    return 0;
+  }
   const stdin = await readAll(process.stdin);
   const calls = record({ args, cwd: process.cwd(), files: fs.readdirSync(process.cwd()).sort(), stdin, pid: process.pid });
 
   const names = wanted.split(',').map((name) => name.trim());
   const name = names[Math.min(Math.max(calls - 1, 0), names.length - 1)];
 
-  const asClaude = args.includes('--output-format') && args[args.indexOf('--output-format') + 1] === 'json';
-  const say = (text) => deliver(text, args, asClaude);
+  const format = args.includes('--output-format') ? args[args.indexOf('--output-format') + 1] : null;
+  const say = (text) => deliver(text, args, format);
 
   switch (name) {
     case 'exit':
       process.stderr.write(`${FAILURE_LINES.join('\n')}\n`);
       return FAILURE_EXIT_CODE;
+    case 'stall':
+      // Claude Code starts, and then nothing more comes.
+      writeEvent({ type: 'system', subtype: 'init', session_id: 'fake' });
+      await new Promise((resolve) => setTimeout(resolve, 60000));
+      return 0;
+    case 'retry':
+      writeEvent({ type: 'system', subtype: 'init', session_id: 'fake' });
+      writeEvent(RETRY_EVENT);
+      say(GOOD_LIST);
+      return 0;
     case 'sleep':
       await new Promise((resolve) => setTimeout(resolve, 60000));
       say(GOOD_LIST);
@@ -95,22 +132,34 @@ async function main(wanted, args) {
   }
 }
 
+function writeEvent(event) {
+  process.stdout.write(`${JSON.stringify(event)}\n`);
+}
+
 // Gives an answer in the form the arguments ask for.
-function deliver(text, args, asClaude) {
-  if (asClaude) {
-    process.stdout.write(
-      `${JSON.stringify({
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        result: text,
-        permission_denials: [],
-        total_cost_usd: 0.0123,
-        num_turns: 2,
-        duration_ms: 1234,
-        modelUsage: { 'fake-model-1-0': {} },
-      })}\n`,
-    );
+function deliver(text, args, format) {
+  const result = {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: text,
+    permission_denials: [],
+    total_cost_usd: 0.0123,
+    num_turns: 2,
+    duration_ms: 1234,
+    modelUsage: { 'fake-model-1-0': {} },
+  };
+  if (format === 'json') {
+    writeEvent(result);
+    return;
+  }
+  if (format === 'stream-json') {
+    // Claude Code's events, as it writes them while it works, then the result.
+    writeEvent({ type: 'system', subtype: 'init', session_id: 'fake' });
+    writeEvent({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 1200, estimated_tokens_delta: 1200, session_id: 'fake' });
+    writeEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'input-1.png' } }] }, session_id: 'fake' });
+    writeEvent({ type: 'assistant', message: { content: [{ type: 'text', text }] }, session_id: 'fake' });
+    writeEvent(result);
     return;
   }
   const lastMessage = args[0] === 'exec' ? args.indexOf('-o') : -1;

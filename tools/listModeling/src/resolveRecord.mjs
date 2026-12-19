@@ -1,6 +1,6 @@
 // What a resolve run keeps of itself: the folder resolved/<date and time>/ beside the
-// report, with resolution.md, a copy of the report as it was, and every script; and the
-// line that marks an entry of the report as resolved.
+// report, with resolution.md, a copy of the report as it was, and every prompt and
+// script; and the line that marks an entry of the report as resolved.
 
 /** The folder beside a report that holds the records of its runs. */
 export const RECORD_FOLDER_NAME = 'resolved';
@@ -109,6 +109,7 @@ export function resolutionText({ reportName, started, settings, rhino, stopped =
     }
     list(lines, 'placed in the assembly', entry.placed);
     list(lines, 'swapped in the assembly', entry.replaced);
+    if (entry.prompts?.length > 0) lines.push(`- prompts: ${entry.prompts.join(', ')}`);
     if (entry.scripts?.length > 0) lines.push(`- scripts: ${entry.scripts.join(', ')}`);
 
     for (const failure of entry.failures ?? []) {
@@ -167,6 +168,7 @@ function number(value) {
  * @property {Array<{ path: string, backup: string, before?: object, after?: object }>} [written]
  * @property {string[]} [placed]
  * @property {string[]} [replaced]
+ * @property {string[]} [prompts] the files of the record that hold the prompts, kept before each was sent
  * @property {string[]} [scripts] the files of the record that hold the scripts
  * @property {Array<{ try: number, text: string }>} [failures]
  */

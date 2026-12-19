@@ -53,18 +53,20 @@ export function sessionCommand(program, { toolDir, platform }) {
  * @param {string} start.record the folder the run keeps its record in
  * @param {string} start.stamp the date in the names of backups, from `backupStamp`
  * @param {number} start.timeoutMs how long Rhino may take to get ready; 0 for no limit
+ * @param {() => boolean} [start.isStopped] true once the person has stopped the run
  * @param {object} io the machine of the run: `fs`, `env`, `platform`, `tmpdir`, and the
  *   optional `toolDir`, `startRhino`, `pollMs` and `closeWaitMs`
  * @returns {Promise<Session>} `ready` holds what the script wrote when it started; when it
- *   never did, `problem` says why: `notStarted`, `ended`, `timedOut` or `unreadable`
+ *   never did, `problem` says why: `notStarted`, `ended`, `timedOut`, `unreadable` or
+ *   `interrupted`
  */
-export async function startSession({ program, root, record, stamp, timeoutMs }, io) {
+export async function startSession({ program, root, record, stamp, timeoutMs, isStopped }, io) {
   const folder = io.fs.mkdtempSync(path.join(io.tmpdir, 'list-modeling-resolve-'));
   writeWhole(path.join(folder, 'session.json'), { root, record, stamp, viewSize: [...VIEW_SIZE], pluginId: PLUGIN_ID }, io.fs);
 
   const command = sessionCommand(program, io);
   const rhino = (io.startRhino ?? startRhino)(command, { env: { ...io.env, [SESSION_VARIABLE]: folder } });
-  const started = await waitForReport({ reportFile: path.join(folder, 'ready.json'), rhino, timeoutMs, fs: io.fs, pollMs: io.pollMs });
+  const started = await waitForReport({ reportFile: path.join(folder, 'ready.json'), rhino, timeoutMs, fs: io.fs, pollMs: io.pollMs, isStopped });
 
   let count = 0;
   let over = false;
@@ -81,12 +83,21 @@ export async function startSession({ program, root, record, stamp, timeoutMs }, 
      *
      * @param {object} request with its `kind`: survey, entry or stop
      * @param {number} limitMs how long the reply may take; 0 for no limit
-     * @returns {Promise<{ reply: object } | { ended: true } | { timedOut: true } | { unreadable: string }>}
+     * @param {{ isStopped?: () => boolean }} [how] `isStopped` ends the wait once the
+     *   person has stopped the run
+     * @returns {Promise<{ reply: object } | { ended: true } | { timedOut: true } | { unreadable: string } | { interrupted: true }>}
      */
-    async send(request, limitMs) {
+    async send(request, limitMs, { isStopped } = {}) {
       count += 1;
       writeWhole(path.join(folder, `request-${count}.json`), request, io.fs);
-      const answer = await waitForReport({ reportFile: path.join(folder, `reply-${count}.json`), rhino, timeoutMs: limitMs, fs: io.fs, pollMs: io.pollMs });
+      const answer = await waitForReport({
+        reportFile: path.join(folder, `reply-${count}.json`),
+        rhino,
+        timeoutMs: limitMs,
+        fs: io.fs,
+        pollMs: io.pollMs,
+        isStopped,
+      });
       if (answer.report) return { reply: answer.report };
       if (answer.notStarted) return { ended: true };
       return answer;

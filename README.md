@@ -16,7 +16,7 @@ you. A part can also be a file you already have: an `Import` line brings a
 Rhino model, a mesh, a STEP file or another list into the model as a block and
 places it.
 
-Current version: `0.0.0-alpha.3.3.0` (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: `0.0.0-alpha.3.3.1` (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Getting Started
 

@@ -107,7 +107,7 @@ What you see in the terminal:
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.3.0):
+Rhino built the list (List Modeling 0.0.0-alpha.3.3.1):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
@@ -480,7 +480,7 @@ read it.
 | Code | Meaning |
 | --- | --- |
 | `0` | A list was produced. With `--new`: the folder was made. With `--run`: the model was saved. With `--assembly-report`: the report was written. With `--resolve`: every entry left to do was done, also when steps are left for a person, or no entry was left to do. |
-| `1` | The run failed: the AI tool failed, took too long, or answered with something that is not a list. With `--run`: Rhino did not build or save the model, or you cancelled the call. With `--resolve`: an entry was not done or could not be done, or Rhino or the AI tool failed. |
+| `1` | The run failed: the AI tool failed, took too long, or answered with something that is not a list. With `--run`: Rhino did not build or save the model, or you cancelled the call. With `--resolve`: an entry was not done or could not be done, Rhino or the AI tool failed, the AI tool is not signed in, or you stopped the run with Ctrl+C. |
 | `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. With `--new`: no folder name, or a folder that exists. With `--run`: no checker, no Rhino, no plugin, or a model that exists with nobody at the terminal. In an assembly run: no 3D model among the parts, two parts with one file name, a list named as a sketch, an `assemble` or `type` line with a word it cannot take, or a part that is a list while the checker is not built. With `--assembly-report`: a folder that is not there, or a report that is there already. With `--resolve`: no report, no Rhino, or a report with a problem: no `assembly`, a part that is not found or not a Rhino model, a part to change outside the folder of the report, or a part that Rhino has open. |
 | `3` | The list was written, but the check still finds errors in it. With `--run`: the list has errors, or a file it imports is missing, so it was not built. In an assembly run: a part that is a list has errors or holds no part, so the AI was not asked. |
 
@@ -489,6 +489,14 @@ the run fails. `--timeout <seconds>`, or the line `timeout` of a `prompt.md`,
 changes the limit, and `none` takes it away. With `--run` the limit is for
 Rhino, and it is 300 seconds. A resolve run has no limit unless you give
 one.
+
+While an AI tool works, the command says so after 1, 2 and 5 minutes, and
+then every 5 minutes, with a line such as
+`claude is still working (5 minutes so far, about 31,000 tokens of thinking, 2 files read; it is stopped after 15 minutes). Ctrl+C stops the run.`
+With Claude Code, a request it makes again is said at once, such as
+`claude: its service sent nothing for 5 minutes. It asks again in 2 seconds (retry 1 of 10).`,
+and a call that writes nothing at all for 10 minutes is stopped and made
+once more. A second such stall fails the run.
 
 ## Settings from an earlier version
 
@@ -628,7 +636,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.3.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.3.1", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended

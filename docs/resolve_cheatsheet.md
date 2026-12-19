@@ -81,7 +81,7 @@ The master and the assembly may always be changed.
 | The changed part | its own file |
 | A new part | beside the master |
 | The assembly | its own file, backed up the same way |
-| The record | `resolved/<YYYY-MM-DD-HHMMSS>/resolution.md`, a copy of the report, `entry-<n>.py`, `entry-<n>.try-<k>.py` |
+| The record | `resolved/<YYYY-MM-DD-HHMMSS>/resolution.md`, a copy of the report, `entry-<n>.try-<k>.prompt.md`, `entry-<n>.py`, `entry-<n>.try-<k>.py` |
 | The marker | `- resolved: <day> <time>, resolved/<stamp>/resolution.md`, with `(hand steps left)` when there are |
 
 ## Settings, the first that is given wins
@@ -133,6 +133,11 @@ always sent.
 | `The script was not run: it holds "<word>"` | A note: the guard turned a script down, and the AI is asked again. |
 | `Entry <n> was not done after <k> tries` | Read `resolution.md`, say more in the entry, run again. |
 | `Rhino did not answer within <time>` | Give more time with `--timeout`, or `none`. |
+| `claude is still working (<time> so far; ...)` | The AI tool is at work. Wait, or press Ctrl+C. |
+| `claude: its service sent nothing ... It asks again` | Claude Code makes the request again. Wait, or stop and run later, perhaps with a lower `effort`. |
+| `claude wrote nothing for 10 minutes` | The call stalled and is made once more; a second stall stops the run. Run again later. |
+| `claude is not signed in` | Run `claude auth login`, then run again. |
+| `Stopping the run.` | Ctrl+C was pressed. The record is still written; done entries keep their marker. |
 
 Exit code 0 means every entry left to do was done, 1 that one was not or
 the run failed, and 2 that the call was wrong or the report has a problem.

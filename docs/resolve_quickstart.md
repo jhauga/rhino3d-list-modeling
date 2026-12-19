@@ -85,7 +85,9 @@ These lines make an entry of the report:
     node tools/listModeling --resolve C:\Projects\sample\shelf
     ```
 
-    Rhino opens. This can take several minutes. The command ends with
+    Rhino opens, and its window stays empty while the run works. This can
+    take several minutes; a line says that the AI tool is still working
+    after 1, 2 and 5 minutes. The command ends with
     `Done: 1 of 1 entries; 0 with steps left for a person; 0 not done.` and
     the path of the record.
 

@@ -59,6 +59,9 @@ const RESCUED_LIST_FILE = 'list-modeling-last-list.md';
  * @param {Function} [overrides.startRhino] starts Rhino for --run
  * @param {number} [overrides.pollMs] how often --run looks for the report of Rhino
  * @param {number} [overrides.closeWaitMs] with --close, how long Rhino gets to end by itself
+ * @param {{ firstMs: number[], everyMs: number }} [overrides.waitNotes] when a run says that
+ *   the AI tool is still working
+ * @param {number} [overrides.stallMs] how long a followed AI tool may write nothing
  * @returns {Promise<number>}
  */
 export async function run(argv, overrides = {}) {
@@ -257,7 +260,7 @@ async function main(argv, io) {
     const ask = async (text) => {
       const answer = await askAiTool(
         { adapter, program, command: buildCommand(text), model, timeoutSeconds: request.timeoutSeconds },
-        { env: io.env, platform: io.platform, startProgram: io.startProgram, fs: io.fs },
+        { env: io.env, platform: io.platform, startProgram: io.startProgram, fs: io.fs, say, waitNotes: io.waitNotes, stallMs: io.stallMs },
       );
       io.stderr.write(answeredText(adapter.name, answer));
       return answer.text;

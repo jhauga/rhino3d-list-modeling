@@ -29,6 +29,7 @@ Requests, by their "kind":
     survey   describes an assembly and some of its parts, and captures views
     entry    runs the script of one entry of a report, checks what it did, and writes the
              models it changed, each after a backup
+    note     writes a line in Rhino's command line, for the person who looks at the window
     stop     ends the loop, and closes Rhino or opens the assembly in it
 
 Every reply has "kind", "ok", "problem" and "seconds". "ok" is false only when this script
@@ -1160,6 +1161,10 @@ def handle(request, session):
             reply.update(survey(request, session))
         elif kind == "entry":
             reply.update(run_entry(request, session))
+        elif kind == "note":
+            # A line for the person who looks at this window, which stays empty while the
+            # models are worked on out of sight.
+            Rhino.RhinoApp.WriteLine("List Modeling: " + str(request.get("text", "")))
         elif kind == "stop":
             pass
         else:
@@ -1189,6 +1194,10 @@ def main():
         "pluginVersion": version,
         "processId": os.getpid(),
     })
+    Rhino.RhinoApp.WriteLine(
+        "List Modeling: listModeling --resolve works through this Rhino. It opens the models out of sight, "
+        "so this window stays empty until the run ends and shows the assembly."
+    )
 
     last = None
     count = 1

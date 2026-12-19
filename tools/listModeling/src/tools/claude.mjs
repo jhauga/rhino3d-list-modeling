@@ -25,27 +25,88 @@ export default {
    * - The working folder is the staging folder, which is what lets it read the inputs.
    * - `--safe-mode` keeps the person's own instructions, hooks, skills and MCP servers out
    *   of the call, and `--no-session-persistence` keeps the call out of the session list.
-   * - The answer comes back as one JSON object.
+   * - The answer comes back as one JSON event a line (`stream-json`, which needs
+   *   `--verbose`), so the run can follow the call while Claude works: its thinking, the
+   *   files it reads, and each request to its service that it makes again. The last event
+   *   is the result.
    */
   build({ prompt, staging, model, effort, extraArgs }) {
-    const args = ['-p', '--tools', 'Read', '--output-format', 'json', '--no-session-persistence', '--safe-mode'];
+    const args = ['-p', '--tools', 'Read', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--safe-mode'];
     if (model) args.push('--model', model);
     if (effort) args.push('--effort', effort);
     args.push(...extraArgs);
     return { args, input: prompt, cwd: staging.folder };
   },
 
+  /**
+   * `claude auth status` prints one JSON object and calls no model. Only a login that is
+   * gone counts as not signed in: `loggedIn` false with no other way to sign in, which is
+   * what a login that has reached its time limit leaves behind. An API key or a token in
+   * the environment shows as another `authMethod`.
+   */
+  signIn: {
+    args: ['auth', 'status'],
+    parse(stdout) {
+      let data;
+      try {
+        data = JSON.parse(stdout);
+      } catch {
+        return { known: false };
+      }
+      if (data === null || typeof data !== 'object' || typeof data.loggedIn !== 'boolean') return { known: false };
+      if (data.loggedIn === false && data.authMethod === 'none') {
+        return { known: true, signedIn: false, help: 'Run claude auth login in a terminal to sign in, then start the run again.' };
+      }
+      return { known: true, signedIn: true };
+    },
+  },
+
+  /**
+   * Follows a call while Claude works. `feed` takes the next piece of standard output and
+   * returns what happened that a person should hear of at once: each request to its
+   * service that Claude makes again (`api_retry`). `summary` says how far the call has
+   * come: the thinking tokens Claude reports, and the files it has read.
+   */
+  watch() {
+    let rest = '';
+    let thinkingTokens = 0;
+    let filesRead = 0;
+    return {
+      feed(text) {
+        rest += text;
+        const lines = rest.split('\n');
+        rest = lines.pop();
+        const happened = [];
+        for (const line of lines) {
+          let event;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (event?.type === 'system' && event.subtype === 'thinking_tokens') {
+            thinkingTokens += Number(event.estimated_tokens_delta) || 0;
+          } else if (event?.type === 'system' && event.subtype === 'api_retry') {
+            happened.push(retryOf(event));
+          } else if (event?.type === 'assistant' && Array.isArray(event.message?.content)) {
+            filesRead += event.message.content.filter((part) => part?.type === 'tool_use' && part.name === 'Read').length;
+          }
+        }
+        return happened;
+      },
+      summary() {
+        const parts = [];
+        if (thinkingTokens > 0) parts.push(`about ${thinkingTokens.toLocaleString('en-US')} tokens of thinking`);
+        if (filesRead > 0) parts.push(`${filesRead} ${filesRead === 1 ? 'file' : 'files'} read`);
+        return parts.join(', ');
+      },
+    };
+  },
+
   parse({ stdout }) {
-    let data;
-    try {
-      data = JSON.parse(stdout);
-    } catch {
-      const said = stdout.trim().split(/\r?\n/)[0] ?? '';
-      return { ok: false, message: said === '' ? 'it wrote nothing to standard output' : `its answer is not the JSON it was asked for: ${said.slice(0, 200)}` };
-    }
-    // With some settings the answer is a list of events; the result is the last of them.
-    if (Array.isArray(data)) data = data.findLast((entry) => entry?.type === 'result') ?? {};
-    if (data === null || typeof data !== 'object') return { ok: false, message: 'its answer is not the JSON it was asked for' };
+    const read = resultOf(stdout);
+    if (!read.ok) return read;
+    const data = read.data;
 
     const details = {
       costUsd: typeof data.total_cost_usd === 'number' ? data.total_cost_usd : undefined,
@@ -68,3 +129,52 @@ export default {
     return { ok: true, text, details };
   },
 };
+
+// The result in what Claude wrote: one JSON value (the json format, or a list of events),
+// or one JSON event a line (stream-json), of which the last result event is the answer.
+function resultOf(stdout) {
+  const text = stdout.trim();
+  if (text === '') return { ok: false, message: 'it wrote nothing to standard output' };
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    const events = [];
+    for (const line of text.split(/\r?\n/)) {
+      try {
+        events.push(JSON.parse(line));
+      } catch {
+        // A line that is not an event is passed over.
+      }
+    }
+    if (events.length === 0) {
+      return { ok: false, message: `its answer is not the JSON it was asked for: ${text.split(/\r?\n/)[0].slice(0, 200)}` };
+    }
+    data = events;
+  }
+  // A single event that is not the result is a stream that ended early.
+  if (data !== null && typeof data === 'object' && !Array.isArray(data) && typeof data.type === 'string' && data.type !== 'result') data = [data];
+  if (Array.isArray(data)) {
+    data = data.findLast((entry) => entry?.type === 'result');
+    if (data === undefined) return { ok: false, message: 'it ended before it gave its result' };
+  }
+  if (data === null || typeof data !== 'object') return { ok: false, message: 'its answer is not the JSON it was asked for' };
+  return { ok: true, data };
+}
+
+// What an api_retry event says: why the request is made again, when, and which time.
+function retryOf(event) {
+  const whole = (value) => (Number.isInteger(value) && value > 0 ? value : undefined);
+  const noResponse = event.no_response !== null && typeof event.no_response === 'object';
+  return {
+    kind: 'retry',
+    attempt: whole(event.attempt),
+    maxRetries: whole(event.max_retries),
+    delayMs: whole(event.retry_delay_ms),
+    noResponse,
+    waitedMs: noResponse ? whole(event.no_response.waited_ms) : undefined,
+    usageLimit: event.usage_limit !== null && typeof event.usage_limit === 'object',
+    error: typeof event.error === 'string' ? event.error : undefined,
+    status: whole(event.error_status),
+  };
+}

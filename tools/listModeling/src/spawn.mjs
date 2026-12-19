@@ -58,16 +58,21 @@ export function commandFor(program, args, { platform, env, nodePath = process.ex
  * @param {Record<string, string | undefined>} job.env its environment
  * @param {number} [job.timeoutMs] 0 or nothing for no limit
  * @param {string} [job.platform]
+ * @param {(chunk: Buffer) => void} [job.onOutput] called with each piece of standard output as
+ *   it comes, for a caller that follows the program while it works
+ * @param {AbortSignal} [job.signal] stops the program and everything it started when it is
+ *   aborted; the result then has `aborted` true
  * @returns {Promise<{ status: number | null, stdout: string, stderr: string, timedOut: boolean,
- *   interrupted: boolean, durationMs: number, error?: Error }>}
+ *   interrupted: boolean, aborted: boolean, durationMs: number, error?: Error }>}
  */
-export function startProgram({ program, args, input = '', cwd, env, timeoutMs = 0, platform = process.platform }) {
+export function startProgram({ program, args, input = '', cwd, env, timeoutMs = 0, platform = process.platform, onOutput, signal }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const out = [];
     const err = [];
     let timedOut = false;
     let interrupted = false;
+    let aborted = false;
     let settled = false;
     let timer = null;
     let lastResort = null;
@@ -79,12 +84,14 @@ export function startProgram({ program, args, input = '', cwd, env, timeoutMs = 
       clearTimeout(lastResort);
       process.removeListener('SIGINT', onSignal);
       process.removeListener('SIGTERM', onSignal);
+      signal?.removeEventListener('abort', onAbort);
       resolve({
         status,
         stdout: Buffer.concat(out).toString('utf8'),
         stderr: Buffer.concat(err).toString('utf8'),
         timedOut,
         interrupted,
+        aborted,
         durationMs: Date.now() - started,
         ...(error ? { error } : {}),
       });
@@ -117,10 +124,23 @@ export function startProgram({ program, args, input = '', cwd, env, timeoutMs = 
       interrupted = true;
       stop();
     }
+    function onAbort() {
+      aborted = true;
+      stop();
+    }
     process.once('SIGINT', onSignal);
     process.once('SIGTERM', onSignal);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
 
-    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stdout.on('data', (chunk) => {
+      out.push(chunk);
+      try {
+        onOutput?.(chunk);
+      } catch {
+        // Following the program is an extra: a mistake in it does not stop the program.
+      }
+    });
     child.stderr.on('data', (chunk) => err.push(chunk));
     child.on('error', (error) => finish(null, error));
     child.on('close', (status) => finish(status));

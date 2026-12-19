@@ -217,7 +217,7 @@ export function startRhino(command, { env }) {
 
 /**
  * Waits for the report file. It ends when the file is there, when Rhino has ended without
- * writing one, or when the time is up.
+ * writing one, when the time is up, or when the run is stopped.
  *
  * The script writes the report beside its name and renames it, so a file that is there is
  * whole.
@@ -228,9 +228,11 @@ export function startRhino(command, { env }) {
  * @param {number} wait.timeoutMs 0 for no limit: it waits until there is a report or Rhino ends
  * @param {{ readFileSync: Function }} wait.fs
  * @param {number} [wait.pollMs]
- * @returns {Promise<{ report: object } | { notStarted: Error } | { ended: true } | { timedOut: true } | { unreadable: string }>}
+ * @param {() => boolean} [wait.isStopped] true once the person has stopped the run
+ * @returns {Promise<{ report: object } | { notStarted: Error } | { ended: true } | { timedOut: true } | { unreadable: string }
+ *   | { interrupted: true }>}
  */
-export async function waitForReport({ reportFile, rhino, timeoutMs, fs, pollMs = POLL_MS }) {
+export async function waitForReport({ reportFile, rhino, timeoutMs, fs, pollMs = POLL_MS, isStopped }) {
   const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
 
   const read = () => {
@@ -257,6 +259,7 @@ export async function waitForReport({ reportFile, rhino, timeoutMs, fs, pollMs =
       // Rhino may have written the report in the moment before it ended.
       return read() ?? { ended: true };
     }
+    if (isStopped?.()) return { interrupted: true };
     if (Date.now() >= deadline) return { timedOut: true };
     await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())));
   }

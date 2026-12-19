@@ -169,11 +169,17 @@ While it works, the tool says what it is doing:
 
 ```text
 Asking claude for the list (model claude-opus-5-5, effort xhigh). This can take several minutes.
+claude is still working (1 minute so far, about 6,400 tokens of thinking, 1 file read; it is stopped after 15 minutes). Ctrl+C stops the run.
+claude is still working (2 minutes so far, about 14,900 tokens of thinking, 1 file read; it is stopped after 15 minutes). Ctrl+C stops the run.
 claude answered after 212 seconds (claude-opus-5-5, 2 turns, $0.5120).
 The checker found nothing wrong with the list.
 ```
 
-The seconds and the cost are whatever your AI tool reports for that call.
+A line says that the AI tool is still working after 1, 2 and 5 minutes, and
+then every 5 minutes. With Claude Code the line also says how much it has
+thought and how many files it has read, and a request that Claude Code makes
+again because its service failed or sent nothing is said at once. The
+seconds and the cost are whatever your AI tool reports for that call.
 Then the list is printed:
 
 ```markdown
@@ -721,7 +727,7 @@ differences, all of them in `src/assemble.mjs` and `src/prompt.mjs`:
 The command lines, each started in the staging folder:
 
 ```text
-claude  -p --tools Read --output-format json --no-session-persistence --safe-mode [--model <id>] [--effort <level>]
+claude  -p --tools Read --output-format stream-json --verbose --no-session-persistence --safe-mode [--model <id>] [--effort <level>]
 copilot -s --no-custom-instructions --disable-builtin-mcps --no-ask-user --deny-tool shell --deny-tool write --attachment <file> ... [--model <id>] [--reasoning-effort <level>]
 codex   exec - --sandbox read-only --skip-git-repo-check [-m <id>] [-c model_reasoning_effort=<level>] -i <picture> ... -o <file>
 gemini  [-m <id>]
@@ -729,6 +735,14 @@ gemini  [-m <id>]
 
 A `.cmd` shim on Windows is started through `cmd.exe /d /s /c`. On a timeout
 the process tree is stopped (`taskkill /pid <id> /t /f` on Windows).
+
+Claude Code writes one JSON event a line while it works, and the command
+follows them: the thinking tokens it reports, the files it reads, and each
+`api_retry` event. A Claude Code call that writes nothing at all for 10
+minutes has stalled: it is stopped and made once more, and a second stall
+fails the run. Claude Code itself makes a request again when its service
+sends nothing for 5 minutes, and says so; the 10 minutes catch a call in
+which even that has stopped.
 
 Model names: for `claude`, a family with a version (`opus5.5`, `opus 5.5`,
 `claude-opus-5.5`) becomes `claude-opus-5-5`, and a family alone (`sonnet`)

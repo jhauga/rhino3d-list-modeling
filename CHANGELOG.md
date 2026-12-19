@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.3.1] - 2026-12-18
+
+### Added
+
+- While an AI tool works, every job says so after 1, 2 and 5 minutes and
+  then every 5 minutes, with the time limit or that none is set, and that
+  Ctrl+C stops the run. With Claude Code the line also says how many tokens
+  it has thought and how many files it has read.
+- Each request that Claude Code makes again, because its service failed or
+  sent nothing, is said as it happens, with the reason and the number of the
+  retry.
+- A Claude Code call that writes nothing at all for 10 minutes is stopped and
+  made once more; a second stall fails the run with a message that says so.
+- Before Rhino starts, `--resolve` asks Claude Code whether it is signed in,
+  with `claude auth status`, which calls no model. A login that is gone stops
+  the run there, with the command that signs in again.
+- A resolve run keeps each prompt in its record before sending it, as
+  `entry-<n>.try-<t>.prompt.md`, lists the prompts in `resolution.md`, and
+  says at the start where the record is.
+- Rhino's command line says that a resolve run works out of sight, and,
+  before each call to the AI tool, which entry and which try it waits for.
+- Ctrl+C stops a resolve run at any step. A wait on Rhino ends as an AI call
+  did already, Rhino is let go of or asked to show the assembly, and the
+  record is still written. A second Ctrl+C ends the command at once.
+
+### Changed
+
+- Claude Code is asked for `--output-format stream-json --verbose` in place
+  of `json`, so the command can follow a call while it works. The answer is
+  read from the last result event.
+- The first line of a resolve run says that Rhino's window stays empty until
+  the run ends.
+
+### Fixed
+
+- A resolve run whose AI call did not come back looked the same as a run
+  that hangs: nothing was said in the terminal and Rhino's window stayed
+  empty until the run was stopped by hand. A Claude Code call that its
+  service left without an answer, and that Claude Code asked again and
+  again, gave no sign of it for as long as 40 minutes.
+- Ctrl+C while a resolve run waited on Rhino ended the command without its
+  record, and left Rhino waiting for requests that never came.
+
 ## [0.0.0-alpha.3.3.0] - 2026-12-18
 
 ### Added

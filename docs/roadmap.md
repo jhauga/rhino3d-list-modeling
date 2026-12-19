@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.3.0
+## Current state: 0.0.0-alpha.3.3.1
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -111,7 +111,13 @@ so a guard reads each script first, a run saves only inside the folder of the
 report, and every script is kept. `--assembly-report` writes a report to
 fill in. The texts the AI gets have not been tried with a real AI tool yet:
 the scripts the test suite runs were written by hand, for stand-in parts.
-See [resolve.md](resolve.md).
+Its first patch makes a long AI call easy to tell from a stuck one: the run
+says now and then that the AI tool is still working and how far it has come,
+reports each request Claude Code makes again, stops a call that has stalled
+and makes it once more, asks Claude Code whether it is signed in before
+Rhino starts, keeps each prompt in its record before sending it, writes in
+Rhino's command line what it waits for, and stops cleanly on Ctrl+C at any
+step. See [resolve.md](resolve.md).
 
 ## Expanding the syntax
 

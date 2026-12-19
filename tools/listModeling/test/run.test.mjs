@@ -280,7 +280,7 @@ test('the dry run shows what was resolved and where each value came from', async
       `  2. ${path.join(work, 'side.png')}`,
       `     PNG picture, ${size}: sent as input-2.png`,
       `Staging folder, kept for this dry run: ${stagingFolders(result.tmpdir)[0]}`,
-      'Command:  claude -p --tools Read --output-format json --no-session-persistence --safe-mode --effort xhigh',
+      'Command:  claude -p --tools Read --output-format stream-json --verbose --no-session-persistence --safe-mode --effort xhigh',
       '          It is started in the staging folder and gets the prompt on standard input.',
       '          claude was not found on PATH: a real run would stop before this.',
       `List:     ${path.join(work, 'lists', 'plate.md')}`,

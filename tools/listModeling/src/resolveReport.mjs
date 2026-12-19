@@ -34,10 +34,14 @@ import { RECORD_FOLDER_NAME, RESOLUTION_FILE_NAME, addMarker, markerText, record
 import { SESSION_VARIABLE, findRhino, rhinoSourceText } from './rhino.mjs';
 import { backupStamp, sessionCommand, startSession } from './rhinoSession.mjs';
 import { guardScript, refusedText, takeScript } from './script.mjs';
-import { adapterFor, askAiTool, commandLine, extraArguments, locateProgram, programVariable } from './tools/index.mjs';
+import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable } from './tools/index.mjs';
 
 // The line above and below the prompt in a dry run.
 const DRY_RUN_RULE = '-'.repeat(72);
+
+// How long Rhino gets to show a note in its command line. A note is only shown: a Rhino
+// that does not take it in time is not waited for any longer.
+const NOTE_WAIT_MS = 10000;
 
 // How long Rhino gets to say it is ready when the run has no time limit. A Rhino that has
 // not started its script by then will not start it later.
@@ -50,8 +54,9 @@ const READY_SECONDS = 300;
  * @param {object} flags the result of `parseCommandLine`, with `resolve` set
  * @param {{ settings: Record<string, string>, file?: string }} saved the saved settings, and the file they are in
  * @param {object} io the machine of the run, as `run()` builds it. Beside what every job
- *   uses, this one reads `queryRegistry`, `startRhino`, `pollMs`, `closeWaitMs` and `now`
- *   (gives the date and time); each has a default that is the real thing.
+ *   uses, this one reads `queryRegistry`, `startRhino`, `pollMs`, `closeWaitMs`,
+ *   `noteWaitMs`, `waitNotes`, `stallMs`, `signals`, `exit` and `now` (gives the date and time); each has a default
+ *   that is the real thing.
  * @returns {Promise<number>}
  */
 export async function resolveReport(flags, saved, io) {
@@ -99,6 +104,12 @@ export async function resolveReport(flags, saved, io) {
     );
   }
   if (rhino.program === null) throw usageError(rhino.message);
+
+  // A tool that is not signed in fails every call. That is found out before Rhino starts.
+  const signIn = await checkSignIn({ adapter, program }, { env: io.env, platform: io.platform, startProgram: io.startProgram });
+  if (signIn.known && !signIn.signedIn) {
+    throw runError(`${adapter.name} is not signed in, so it cannot write the scripts. Nothing was started.\n${signIn.help}`);
+  }
   run.reference = loadResolveReference({ fs: io.fs, toolDir: io.toolDir });
 
   // ---- the record -------------------------------------------------------------------------
@@ -108,10 +119,8 @@ export async function resolveReport(flags, saved, io) {
   } catch (error) {
     throw usageError(`The record of the run could not be started (${recordFolder}): ${error.message}`);
   }
-  const resolutionFile = paths.join(recordFolder, RESOLUTION_FILE_NAME);
-  const records = [];
-  let stopped = null;
-  const keepRecord = () => {
+  const book = { file: paths.join(recordFolder, RESOLUTION_FILE_NAME), records: [], stopped: null, keep: null };
+  book.keep = () => {
     const text = resolutionText({
       reportName: paths.basename(read.file),
       started,
@@ -124,24 +133,71 @@ export async function resolveReport(flags, saved, io) {
         process: settings.process,
       },
       rhino: run.session?.ready?.rhino,
-      stopped,
-      entries: records,
+      stopped: book.stopped,
+      entries: book.records,
     });
-    io.fs.writeFileSync(resolutionFile, text, 'utf8');
+    io.fs.writeFileSync(book.file, text, 'utf8');
   };
 
+  say(`The record of the run, with every prompt and script, is kept in ${recordFolder}`);
+
+  // ---- Ctrl+C -------------------------------------------------------------------------------
+  // The first Ctrl+C stops the run at the step it is on: an AI call is stopped (the start
+  // of the AI tool sees to that), a wait on Rhino ends, and the record is still written.
+  // A second one ends the command at once.
+  const signals = io.signals ?? process;
+  run.stop = { requested: false };
+  const onStop = () => {
+    if (run.stop.requested) {
+      run.session?.end();
+      (io.exit ?? process.exit)(EXIT.failed);
+      return;
+    }
+    run.stop.requested = true;
+    say('Stopping the run. Ctrl+C again ends the command at once.');
+  };
+  signals.on('SIGINT', onStop);
+  signals.on('SIGTERM', onStop);
+  try {
+    return await carryOut(run, book);
+  } finally {
+    signals.removeListener('SIGINT', onStop);
+    signals.removeListener('SIGTERM', onStop);
+  }
+}
+
+// Starts Rhino, works through the entries, lets Rhino go, and says how the run went.
+async function carryOut(run, book) {
+  const { flags, read, settings, rhino, started, stamp, recordFolder, left, show, io, say } = run;
+  const isStopped = () => run.stop.requested;
+
   // ---- Rhino ------------------------------------------------------------------------------
-  say(`Starting Rhino (${rhino.program}). It works on the parts and stays open between entries.`);
+  say(`Starting Rhino (${rhino.program}). It works on the parts out of sight, so its window stays empty until the run ends.`);
   const limitMs = settings.timeoutSeconds * 1000;
   const session = await startSession(
-    { program: rhino.program, root: read.root, record: recordFolder, stamp: backupStamp(started), timeoutMs: (settings.timeoutSeconds === NO_TIME_LIMIT ? READY_SECONDS : settings.timeoutSeconds) * 1000 },
+    {
+      program: rhino.program,
+      root: read.root,
+      record: recordFolder,
+      stamp: backupStamp(started),
+      timeoutMs: (settings.timeoutSeconds === NO_TIME_LIMIT ? READY_SECONDS : settings.timeoutSeconds) * 1000,
+      isStopped,
+    },
     io,
   );
   run.session = session;
   run.limitMs = limitMs;
   if (session.problem) {
     const problem = session.problem;
-    keepRecord();
+    book.keep();
+    if (problem.interrupted) {
+      if (flags.close) session.kill();
+      else session.end();
+      throw runError(
+        `The run was stopped while Rhino was starting (process id ${session.pid}).\n` +
+          (flags.close ? 'It was stopped, as --close asks.' : 'It stays open, and its script ends by itself once it has started.'),
+      );
+    }
     if (problem.notStarted) {
       session.end();
       throw runError(`Rhino could not be started (${rhino.program}): ${problem.notStarted.message}`);
@@ -167,10 +223,14 @@ export async function resolveReport(flags, saved, io) {
   try {
     for (const entry of read.found.entries) {
       const record = { number: entry.number, master: entry.masterPath ? show(entry.masterPath) : entry.master.written, section: entry.section, issues: entry.issues.map((issue) => issue.text), tries: 0 };
-      records.push(record);
+      book.records.push(record);
       if (entry.resolved !== null) {
         Object.assign(record, { outcome: 'skipped', reason: `resolved before: ${entry.resolved.text}` });
         continue;
+      }
+      if (halt === null && isStopped()) {
+        halt = new Halt(STOPPED_TEXT);
+        book.stopped = halt.message;
       }
       if (halt !== null) {
         Object.assign(record, { outcome: 'not reached' });
@@ -182,7 +242,7 @@ export async function resolveReport(flags, saved, io) {
       } catch (error) {
         if (!(error instanceof Halt) && !(error instanceof ToolError)) throw error;
         halt = error;
-        stopped = error.message;
+        book.stopped = error.message;
         if (record.outcome === undefined) Object.assign(record, { outcome: 'not done', reason: error.message });
       }
 
@@ -194,11 +254,12 @@ export async function resolveReport(flags, saved, io) {
         writeWhole(read.file, reportText, io.fs);
         done.push(`Entry ${entry.number} (${record.master}${record.issues[0] ? `, "${record.issues[0]}"` : ''}): ${record.said.join(' ') || 'done'}`);
       }
-      keepRecord();
+      book.keep();
     }
   } finally {
     // ---- stopping ----------------------------------------------------------------------------
-    if (halt instanceof Halt && halt.timedOut) {
+    // A Rhino that did not answer is not asked to stop: it would not answer that either.
+    if (halt instanceof Halt && halt.rhinoBusy) {
       if (flags.close) session.kill();
       else session.end();
     } else if (session.hasEnded()) {
@@ -207,28 +268,35 @@ export async function resolveReport(flags, saved, io) {
       const ended = await session.stop({ close: flags.close, open: read.found.assembly.path });
       say(ended.closed ? 'Rhino was closed.' : `Rhino stays open with the assembly (process id ${session.pid}).`);
     }
-    keepRecord();
+    book.keep();
   }
 
   // ---- the summary ------------------------------------------------------------------------------
-  const count = (...outcomes) => records.filter((record) => outcomes.includes(record.outcome)).length;
+  const count = (...outcomes) => book.records.filter((record) => outcomes.includes(record.outcome)).length;
   const finished = count('done', 'done with hand steps');
   const skipped = count('skipped');
   say(
     `Done: ${finished} of ${left.length} ${left.length === 1 ? 'entry' : 'entries'}; ${count('done with hand steps')} with steps left for a person; ` +
-      `${left.length - finished} not done.${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} resolved before and skipped.` : ''} The record is ${resolutionFile}`,
+      `${left.length - finished} not done.${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} resolved before and skipped.` : ''} The record is ${book.file}`,
   );
-  io.stdout.write(`${resolutionFile}\n`);
+  io.stdout.write(`${book.file}\n`);
   if (halt !== null) throw runError(halt.message);
   return finished === left.length ? EXIT.ok : EXIT.failed;
 }
 
-/** A reason to end the run before its last entry: Rhino did not answer, ended, or failed itself. */
+// Why the run ended when it was stopped between two steps.
+const STOPPED_TEXT = 'The run was stopped with Ctrl+C.';
+
+/**
+ * A reason to end the run before its last entry: Rhino did not answer, ended, or failed
+ * itself, or the run was stopped. `rhinoBusy` is true when Rhino was still at work on a
+ * request: it is then let go of, not asked to stop.
+ */
 class Halt extends Error {
-  constructor(message, { timedOut = false } = {}) {
+  constructor(message, { rhinoBusy = false } = {}) {
     super(message);
     this.name = 'Halt';
-    this.timedOut = timedOut;
+    this.rhinoBusy = rhinoBusy;
   }
 }
 
@@ -238,7 +306,7 @@ async function resolveEntry(entry, record, done, run) {
   const { read, settings, adapter, program, model, effort, session, io, say, note, show, paths } = run;
   const total = read.found.entries.length;
   const assembly = read.found.assembly.path;
-  Object.assign(record, { said: [], handSteps: [], written: [], placed: [], replaced: [], scripts: [], failures: [], ai: { calls: 0, ms: 0 } });
+  Object.assign(record, { said: [], handSteps: [], written: [], placed: [], replaced: [], prompts: [], scripts: [], failures: [], ai: { calls: 0, ms: 0 } });
 
   say('');
   say(`Entry ${entry.number} of ${total}: ${record.master}, "${record.issues[0] ?? 'no issue is written'}".`);
@@ -285,12 +353,19 @@ async function resolveEntry(entry, record, done, run) {
     let lastScript = null;
     for (let attempt = 1; attempt <= tries; attempt += 1) {
       record.tries = attempt;
-      say(`Asking ${adapter.name} for a script (try ${attempt} of ${tries}).`);
       const prompt = attempt === 1 ? buildResolvePrompt(parts) : buildResolveRepairPrompt({ ...parts, script, wrong });
+      // The prompt is kept before it is sent, so that a call that never ends still leaves
+      // what it was asked.
+      const promptName = `entry-${entry.number}.try-${attempt}.prompt.md`;
+      io.fs.writeFileSync(paths.join(run.recordFolder, promptName), prompt, 'utf8');
+      record.prompts.push(promptName);
+      say(`Asking ${adapter.name} for a script (try ${attempt} of ${tries}).`);
+      await noteInRhino(`Entry ${entry.number} of ${total}: ${adapter.name} is writing a script (try ${attempt} of ${tries}). The terminal shows how long it has worked.`, run);
+      if (run.stop.requested) throw new Halt(STOPPED_TEXT);
       const command = adapter.build({ prompt, staging: { folder: staging }, files: viewNames, model: model?.sent, effort: effort.value, extraArgs: extraArguments(io.env, io.platform) });
       const answer = await askAiTool(
         { adapter, program, command, model, timeoutSeconds: settings.timeoutSeconds },
-        { env: io.env, platform: io.platform, startProgram: io.startProgram, fs: io.fs },
+        { env: io.env, platform: io.platform, startProgram: io.startProgram, fs: io.fs, say, waitNotes: io.waitNotes, stallMs: io.stallMs },
       );
       record.ai.calls += 1;
       record.ai.ms += answer.durationMs;
@@ -382,11 +457,18 @@ async function resolveEntry(entry, record, done, run) {
   }
 }
 
+// Shows a line in the command line of the Rhino of the run, whose window stays empty
+// while the parts are worked on out of sight. A note that is not taken in time is let go.
+async function noteInRhino(text, run) {
+  const answer = await run.session.send({ kind: 'note', text }, run.io.noteWaitMs ?? NOTE_WAIT_MS, { isStopped: () => run.stop.requested });
+  return answer.reply !== undefined;
+}
+
 // Sends one request to the script in Rhino and returns its reply. A reply that does not
 // come, a Rhino that ends and a failure of the script in Rhino itself each end the run.
 async function sendToRhino(request, what, run) {
   const { session, settings, flags } = run;
-  const answer = await session.send(request, run.limitMs);
+  const answer = await session.send(request, run.limitMs, { isStopped: () => run.stop.requested });
   if (answer.reply) {
     if (answer.reply.ok === false) {
       throw new Halt(`The script in Rhino failed when it was asked to ${what}:\n${indented(answer.reply.problem || 'it gave no reason')}`);
@@ -399,7 +481,14 @@ async function sendToRhino(request, what, run) {
         (flags.close
           ? 'It was stopped, as --close asks. --timeout sets a longer time; none sets no limit.'
           : 'It is left open, so that you can see what it waits for. --timeout sets a longer time; none sets no limit.'),
-      { timedOut: true },
+      { rhinoBusy: true },
+    );
+  }
+  if (answer.interrupted) {
+    throw new Halt(
+      `The run was stopped while Rhino was asked to ${what} (process id ${session.pid}).\n` +
+        (flags.close ? 'It was stopped, as --close asks.' : 'It stays open: it finishes what it does, and then lets go of the run.'),
+      { rhinoBusy: true },
     );
   }
   if (answer.unreadable) throw new Halt(`What Rhino answered when it was asked to ${what} could not be read: ${answer.unreadable}.`);

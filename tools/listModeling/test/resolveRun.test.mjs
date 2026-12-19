@@ -3,6 +3,7 @@
 // stops early, the settings, and the dry run.
 
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +12,7 @@ import { DEFAULTS, NO_TIME_LIMIT } from '../src/resolve.mjs';
 import { planEntry, settle } from '../src/resolveReport.mjs';
 import { parseCommandLine } from '../src/cli.mjs';
 import { EXIT, ToolError } from '../src/errors.mjs';
+import { startProgram } from '../src/spawn.mjs';
 import { SYSTEM, TOOL_DIR, readJson, runTool, runWithFake, tempDir, writeSample } from './helpers.mjs';
 
 const FAKE_RHINO = path.join(TOOL_DIR, 'test', 'fakes', 'fake-rhino-resolve.mjs');
@@ -33,6 +35,7 @@ function job(t, entries = MOUNT) {
   return folder;
 }
 
+const SIGNALS = ['SIGINT', 'SIGTERM'];
 const listing = (folder) => fs.readdirSync(folder, { recursive: true }).map((name) => name.split(path.sep).join('/')).sort();
 const alive = (pid) => {
   try {
@@ -64,8 +67,9 @@ const until = async (check, limitMs = 5000) => {
  * @param {string[]} [options.argv] more options for the command
  * @param {Record<string, string>} [options.env]
  * @param {string} [options.folder] a job folder that is there already
+ * @param {object} [options.overrides] more parts of the machine of the run
  */
-async function resolve(t, { entries, answers = [answer(GOOD)], answerNames, words = '', argv = [], env = {}, folder = job(t, entries) } = {}) {
+async function resolve(t, { entries, answers = [answer(GOOD)], answerNames, words = '', argv = [], env = {}, folder = job(t, entries), overrides = {} } = {}) {
   const answersFolder = tempDir(t);
   const names = answers.map((text, index) => {
     const file = path.join(answersFolder, `answer-${index + 1}.md`);
@@ -87,7 +91,7 @@ async function resolve(t, { entries, answers = [answer(GOOD)], answerNames, word
       _LIST_MODELING_FAKE_RHINO_LINGER: '1500',
       ...env,
     },
-    overrides: { pollMs: 10, closeWaitMs: 5000, now: NOW },
+    overrides: { pollMs: 10, closeWaitMs: 5000, now: NOW, ...overrides },
   });
   const record = path.join(folder, 'resolved', STAMP);
   return {
@@ -113,7 +117,8 @@ test('every entry done: exit 0, a marker under each entry, the record, and the s
   // What is said, in order.
   const lines = result.err.split('\n');
   const expected = [
-    `Starting Rhino (${FAKE_RHINO}). It works on the parts and stays open between entries.`,
+    `The record of the run, with every prompt and script, is kept in ${record}`,
+    `Starting Rhino (${FAKE_RHINO}). It works on the parts out of sight, so its window stays empty until the run ends.`,
     '',
     'Entry 1 of 2: parts/mount.3dm, "the wall is longer".',
     'Rhino measures the assembly and 2 parts.',
@@ -149,8 +154,8 @@ test('every entry done: exit 0, a marker under each entry, the record, and the s
     ].join('\n'),
   );
 
-  // The record: the report as it was, each script, and what came of each entry.
-  assert.deepEqual(fs.readdirSync(record).sort(), ['assembly-report.md', 'entry-1.py', 'entry-2.py', 'resolution.md']);
+  // The record: the report as it was, each prompt and script, and what came of each entry.
+  assert.deepEqual(fs.readdirSync(record).sort(), ['assembly-report.md', 'entry-1.py', 'entry-1.try-1.prompt.md', 'entry-2.py', 'entry-2.try-1.prompt.md', 'resolution.md']);
   assert.equal(fs.readFileSync(path.join(record, 'assembly-report.md'), 'utf8'), ['# Assembly Report', '', '- assembly: assembly.3dm', '', ...MOUNT, ...HOUSING, ''].join('\n'));
   assert.equal(fs.readFileSync(path.join(record, 'entry-1.py'), 'utf8'), GOOD);
   const resolution = result.resolution();
@@ -160,7 +165,7 @@ test('every entry done: exit 0, a marker under each entry, the record, and the s
     /\n## Entry 1: parts\/mount\.3dm\n\n- issue: the wall is longer\n- outcome: done\n- tries: 1\n- ai tool: 1 call, \d+ seconds?, \$0\.0123\n- what the script said:\n {2}- Moved the outside walls of mount\.3dm out by 0\.015 inches\.\n- written:\n {2}- parts\/mount\.3dm, backup parts\/\.backup\/mount-01-15-26\.3dm\n {4}- before: 1 object, 1 closed solid, box x 0 to 1, y 0 to 1, z 0 to 1, volume 1\n {4}- after: 1 object, 1 closed solid, box x 0 to 1\.03, y 0 to 1, z 0 to 1\.015, volume 1\.045\n {2}- parts\/housing\.3dm, backup parts\/\.backup\/housing-01-15-26\.3dm\n/,
   );
   assert.match(resolution, /\n## Entry 2: parts\/housing\.3dm\n\n- section: Housing\n- issue: the corner blocks are missing\n- outcome: done\n- tries: 1\n/);
-  assert.match(resolution, /\n- scripts: entry-2\.py\n$/);
+  assert.match(resolution, /\n- prompts: entry-2\.try-1\.prompt\.md\n- scripts: entry-2\.py\n$/);
 });
 
 test('what Rhino and the AI are given: the survey, the views, the script and the parts that may change', async (t) => {
@@ -248,12 +253,12 @@ test('a script that fails goes back to the AI with its line numbers and what wen
   assert.match(repair, /\nWrite the script again so that it runs and passes the checks\./);
 
   // Both scripts are kept: the one that failed under the number of its try.
-  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-1.py', 'entry-1.try-1.py', 'resolution.md']);
+  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-1.py', 'entry-1.try-1.prompt.md', 'entry-1.try-1.py', 'entry-1.try-2.prompt.md', 'resolution.md']);
   assert.equal(fs.readFileSync(path.join(result.record, 'entry-1.try-1.py'), 'utf8'), BAD);
   assert.equal(fs.readFileSync(path.join(result.record, 'entry-1.py'), 'utf8'), GOOD);
   const resolution = result.resolution();
   assert.match(resolution, /\n- outcome: done\n- tries: 2\n- ai tool: 2 calls, /);
-  assert.match(resolution, /\n- scripts: entry-1\.try-1\.py, entry-1\.py\n\n### Entry 1, try 1: what went wrong\n\n```text\nTraceback \(most recent call last\):\n {2}File "entry-1\.py", line 3, in resolve\n {4}wall = walls\[4\]\nIndexError: list index out of range\n```\n$/);
+  assert.match(resolution, /\n- prompts: entry-1\.try-1\.prompt\.md, entry-1\.try-2\.prompt\.md\n- scripts: entry-1\.try-1\.py, entry-1\.py\n\n### Entry 1, try 1: what went wrong\n\n```text\nTraceback \(most recent call last\):\n {2}File "entry-1\.py", line 3, in resolve\n {4}wall = walls\[4\]\nIndexError: list index out of range\n```\n$/);
   assert.match(result.report(), /\n {2}- resolved: 2026-01-15 09:30, /);
 });
 
@@ -269,7 +274,18 @@ test('an entry that never works is left as it was, the run goes on, and the exit
   const report = result.report().split('\n');
   assert.deepEqual(report.filter((line) => line.includes('resolved:')).length, 1);
   assert.equal(report.at(-2), `  - resolved: 2026-01-15 09:30, resolved/${STAMP}/resolution.md`);
-  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-1.py', 'entry-1.try-1.py', 'entry-1.try-2.py', 'entry-2.py', 'resolution.md']);
+  assert.deepEqual(fs.readdirSync(result.record).sort(), [
+    'assembly-report.md',
+    'entry-1.py',
+    'entry-1.try-1.prompt.md',
+    'entry-1.try-1.py',
+    'entry-1.try-2.prompt.md',
+    'entry-1.try-2.py',
+    'entry-1.try-3.prompt.md',
+    'entry-2.py',
+    'entry-2.try-1.prompt.md',
+    'resolution.md',
+  ]);
   assert.match(result.resolution(), /\n## Entry 1: parts\/mount\.3dm\n\n- issue: the wall is longer\n- outcome: not done \(IndexError: list index out of range\)\n- tries: 3\n/);
   // Nothing of the first entry was written by Rhino.
   assert.equal(fs.existsSync(path.join(result.folder, 'parts', '.backup', 'mount-01-15-26.3dm')), false);
@@ -281,7 +297,7 @@ test('--repair-rounds 0 gives every entry one try', async (t) => {
   assert.match(result.err, /\nAsking claude for a script \(try 1 of 1\)\.\n/);
   assert.match(result.err, /\nEntry 1 was not done after 1 try\. /);
   assert.equal(result.calls.length, 1);
-  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-1.py', 'resolution.md']);
+  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-1.py', 'entry-1.try-1.prompt.md', 'resolution.md']);
 });
 
 test('a script that says the entry cannot be done gets no other try', async (t) => {
@@ -342,7 +358,7 @@ test('an entry that is resolved is skipped with a note, and its marker stays whe
   assert.equal(report[8], '  - resolved: 2026-01-10 08:00, resolved/2026-01-10-080000/resolution.md');
   assert.equal(report.at(-2), `  - resolved: 2026-01-15 09:30, resolved/${STAMP}/resolution.md`);
   assert.match(result.resolution(), /\n## Entry 1: parts\/mount\.3dm\n\n- issue: the wall is longer\n- outcome: skipped \(resolved before: 2026-01-10 08:00, resolved\/2026-01-10-080000\/resolution\.md\)\n\n## Entry 2: /);
-  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-2.py', 'resolution.md']);
+  assert.deepEqual(fs.readdirSync(result.record).sort(), ['assembly-report.md', 'entry-2.py', 'entry-2.try-1.prompt.md', 'resolution.md']);
 });
 
 test('a report with every entry resolved starts nothing and ends with 0', async (t) => {
@@ -449,6 +465,137 @@ test('the AI tool fails in the middle of a run: the run stops, Rhino is told to 
   assert.deepEqual(result.rhino().requests.map((kept) => kept.request.kind), ['survey', 'stop']);
   assert.match(result.resolution(), /\n- the run stopped early: claude failed: it ended with exit code /);
   assert.match(result.resolution(), /\n## Entry 2: parts\/housing\.3dm\n\n- section: Housing\n- issue: the corner blocks are missing\n- outcome: not reached\n$/);
+});
+
+// ---- what a person sees while the run works --------------------------------------------------------------
+
+test('an AI tool that is not signed in stops the run before Rhino starts, and nothing is written', async (t) => {
+  const result = await resolve(t, { env: { _LIST_MODELING_FAKE_SIGNED_IN: 'no' } });
+  assert.equal(result.code, 1);
+  assert.equal(result.out, '');
+  assert.ok(
+    result.err.endsWith(
+      'listModeling: claude is not signed in, so it cannot write the scripts. Nothing was started.\n' +
+        'Run claude auth login in a terminal to sign in, then start the run again.\n',
+    ),
+    result.err,
+  );
+  assert.doesNotMatch(result.err, /Starting Rhino/);
+  assert.equal(result.rhino(), null);
+  assert.equal(result.calls.length, 0);
+  assert.equal(fs.existsSync(path.join(result.folder, 'resolved')), false);
+});
+
+test('Rhino is told in its command line which entry and which try the AI tool is writing a script for', async (t) => {
+  const result = await resolve(t, { entries: [...MOUNT, ...HOUSING], answers: [answer(BAD), answer(GOOD)], words: 'survey,failed,done,survey,done' });
+  assert.equal(result.code, 0, result.err);
+  const line = (entry, attempt) => `Entry ${entry} of 2: claude is writing a script (try ${attempt} of 3). The terminal shows how long it has worked.`;
+  assert.deepEqual(result.rhino().notes, [line(1, 1), line(1, 2), line(2, 1)]);
+  // A note is no request of the survey or entry kind, and uses up no word of the stand-in.
+  assert.deepEqual(result.rhino().requests.map((kept) => kept.request.kind), ['survey', 'entry', 'entry', 'survey', 'entry', 'stop']);
+});
+
+test('a note that Rhino does not take in time is let go, and the run goes on', async (t) => {
+  const result = await resolve(t, { env: { _LIST_MODELING_FAKE_RHINO_NOTES: 'ignore' }, overrides: { noteWaitMs: 100 } });
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.rhino().notes.length, 1);
+  assert.deepEqual(result.rhino().requests.map((kept) => kept.request.kind), ['survey', 'entry', 'stop']);
+  assert.match(result.resolution(), /\n- outcome: done\n/);
+});
+
+test('while the AI tool works, the run says so now and then', async (t) => {
+  const slow = async (job) => {
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    return startProgram(job);
+  };
+  const result = await resolve(t, { overrides: { startProgram: slow, waitNotes: { firstMs: [1000], everyMs: 600000 } } });
+  assert.equal(result.code, 0, result.err);
+  assert.match(
+    result.err,
+    /\nAsking claude for a script \(try 1 of 3\)\.\nclaude is still working \(1 second so far; no time limit is set\)\. Ctrl\+C stops the run\.\nclaude answered after /,
+  );
+});
+
+test('the prompt is kept in the record before the AI tool is asked, so a call that never ends still leaves it', async (t) => {
+  const result = await resolve(t, { answerNames: 'exit' });
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 1);
+  assert.equal(fs.readFileSync(path.join(result.record, 'entry-1.try-1.prompt.md'), 'utf8'), result.calls[0].stdin);
+  assert.match(result.resolution(), /\n- prompts: entry-1\.try-1\.prompt\.md\n/);
+});
+
+// ---- Ctrl+C ----------------------------------------------------------------------------------------------------
+
+// Whether the stand-in Rhino has been sent an entry. Its record can be read in the moment it
+// is written, so a record that cannot be read counts as not yet.
+const entrySent = (rhinoRecord) => () => {
+  try {
+    return readJson(rhinoRecord).requests.some((kept) => kept.request.kind === 'entry');
+  } catch {
+    return false;
+  }
+};
+
+test('Ctrl+C while Rhino works ends the wait, lets Rhino go, and still writes the record', async (t) => {
+  const signals = new EventEmitter();
+  const rhinoRecord = path.join(tempDir(t), 'rhino-stopped.json');
+  const running = resolve(t, { words: 'survey,no-reply', env: { _LIST_MODELING_FAKE_RHINO_RECORD: rhinoRecord }, overrides: { signals } });
+  assert.ok(await until(entrySent(rhinoRecord), 10000), 'the entry was never sent to Rhino');
+  signals.emit('SIGINT');
+  const result = await running;
+
+  assert.equal(result.code, 1);
+  assert.match(result.err, /\nStopping the run\. Ctrl\+C again ends the command at once\.\n/);
+  assert.ok(
+    /listModeling: The run was stopped while Rhino was asked to run the script \(process id \d+\)\.\nIt stays open: it finishes what it does, and then lets go of the run\.\n$/.test(result.err),
+    result.err,
+  );
+  assert.match(result.resolution(), /\n- the run stopped early: The run was stopped while Rhino was asked to run the script /);
+  // Rhino, which was still at work, was not asked to stop: the mailbox was taken away.
+  const kept = readJson(rhinoRecord);
+  assert.deepEqual(kept.requests.map((request) => request.request.kind), ['survey', 'entry']);
+  assert.equal(fs.existsSync(kept.mailbox), false);
+  assert.equal(SIGNALS.every((name) => signals.listenerCount(name) === 0), true);
+});
+
+test('Ctrl+C while the AI tool works stops it, Rhino is asked to show the assembly, and the record is written', async (t) => {
+  const signals = new EventEmitter();
+  // Stands in for the start of the AI tool, which stops the tool on Ctrl+C and says so.
+  const stoppable = async (job) => {
+    if (job.args[0] === 'auth') return startProgram(job);
+    setTimeout(() => signals.emit('SIGINT'), 50);
+    return new Promise((resolve) => {
+      signals.once('SIGINT', () => resolve({ status: null, stdout: '', stderr: '', timedOut: false, interrupted: true, durationMs: 50 }));
+    });
+  };
+  const result = await resolve(t, { entries: [...MOUNT, ...HOUSING], overrides: { signals, startProgram: stoppable } });
+
+  assert.equal(result.code, 1);
+  assert.match(result.err, /\nStopping the run\. Ctrl\+C again ends the command at once\.\n/);
+  assert.match(result.err, /\nRhino stays open with the assembly \(process id \d+\)\.\n/);
+  assert.ok(result.err.endsWith('listModeling: The run was stopped while claude was working.\n'), result.err);
+  const resolution = result.resolution();
+  assert.match(resolution, /\n- the run stopped early: The run was stopped while claude was working\.\n/);
+  assert.match(resolution, /\n## Entry 2: parts\/housing\.3dm\n\n- section: Housing\n- issue: the corner blocks are missing\n- outcome: not reached\n/);
+  assert.deepEqual(result.rhino().requests.map((kept) => kept.request.kind), ['survey', 'stop']);
+  assert.doesNotMatch(result.report(), /resolved:/);
+});
+
+test('a second Ctrl+C ends the command at once', async (t) => {
+  const signals = new EventEmitter();
+  const exits = [];
+  const rhinoRecord = path.join(tempDir(t), 'rhino-twice.json');
+  const running = resolve(t, {
+    words: 'survey,no-reply',
+    env: { _LIST_MODELING_FAKE_RHINO_RECORD: rhinoRecord },
+    overrides: { signals, exit: (code) => exits.push(code) },
+  });
+  assert.ok(await until(entrySent(rhinoRecord), 10000), 'the entry was never sent to Rhino');
+  signals.emit('SIGINT');
+  signals.emit('SIGINT');
+  await running;
+  assert.deepEqual(exits, [EXIT.failed]);
+  assert.equal(fs.existsSync(readJson(rhinoRecord).mailbox), false);
 });
 
 // ---- the settings ------------------------------------------------------------------------------------------
@@ -608,7 +755,7 @@ test('--dry-run starts nothing, asks nothing and writes nothing, and shows what 
   );
 
   // The prompt of the first entry that is left, with a mark where Rhino would fill in.
-  assert.match(result.out, /\nAsked: {4}.* -p --tools Read --output-format json --no-session-persistence --safe-mode --model claude-opus-5-5\n {10}It gets the prompt on standard input, once for each try of each entry\.\n\nThe prompt of entry 2, the first one left to do \(\d+ characters before Rhino fills in\):\n-{72}\n<resolve_guide>\n/);
+  assert.match(result.out, /\nAsked: {4}.* -p --tools Read --output-format stream-json --verbose --no-session-persistence --safe-mode --model claude-opus-5-5\n {10}It gets the prompt on standard input, once for each try of each entry\.\n\nThe prompt of entry 2, the first one left to do \(\d+ characters before Rhino fills in\):\n-{72}\n<resolve_guide>\n/);
   assert.match(result.out, /\n<assembly>\nThe assembly\n\n\(Rhino fills this in during a real run\)\n<\/assembly>\n\n<parts>\nThe parts of this entry\n\n\(Rhino fills this in during a real run\)\n<\/parts>\n\n<views>\nViews\n\n\(Rhino fills this in during a real run\)\n<\/views>\n/);
   assert.match(result.out, /\nEntry 2 of 2, in the section "Housing"\.\nMaster: parts\/housing\.3dm \(context\.master\)\n/);
   assert.ok(result.out.endsWith(`and nothing that has to be read for the script to work.\n${'-'.repeat(72)}\n`));

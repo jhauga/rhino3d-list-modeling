@@ -227,7 +227,7 @@ test('Windows does not tell the case of a variable name apart, and the note is n
 test('the command says so when a variable of the earlier name is set, and does not read it', async (t) => {
   const result = await runTool(t, ['plate.png', '-a', 'claude', '--dry-run'], {
     samples: ['plate.png'],
-    env: { _LIST_FROM_IMAGE_BIN_CLAUDE: FAKE, _LIST_FROM_IMAGE_TOOL_ARGS: '--verbose' },
+    env: { _LIST_FROM_IMAGE_BIN_CLAUDE: FAKE, _LIST_FROM_IMAGE_TOOL_ARGS: '--max-turns 4' },
   });
 
   assert.equal(result.code, 0);
@@ -240,7 +240,7 @@ test('the command says so when a variable of the earlier name is set, and does n
   );
   // Neither value reached the run: no program was found for claude, and no word was added.
   assert.match(result.out, /claude was not found on PATH: a real run would stop before this\./);
-  assert.doesNotMatch(result.out, /--verbose/);
+  assert.doesNotMatch(result.out, /--max-turns/);
 });
 
 test('a settings folder named by the variable of the earlier name is not used', async (t) => {
