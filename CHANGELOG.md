@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.4.0] - 2026-12-18
+
+### Added
+
+- Retry notes: a person can write notes under an entry of a resolve run's
+  `resolution.md` (`retry`, `do`, `user-support`, `history`, `image`,
+  `user-resolved`, and any other line), and keep a history of Rhino commands
+  with pictures under `## User Resolved`. The next run sends them to the AI
+  with the earlier try and its script, up to two entries the notes name, the
+  pictures (PNG, JPEG, GIF or WebP inside the report's folder, 5 MB each, 8
+  in all), and the objects that changed in the parts since that try.
+- An entry resolved by hand (`user-resolved: true`) is marked resolved in the
+  report, with `by hand`, without an AI call and without changing a model.
+- The record keeps what Rhino measured before each try, as
+  `entry-<n>.try-<t>.survey.json`, with parts named by their path from the
+  report's folder. The run that tries an entry again copies the notes, the
+  histories and their pictures into its own record under `notes used`.
+- Help comments under each entry that failed or could not be done, and at
+  the end of each record, say what a person can write for another try.
+- The `3d-printing` skill for AI agents, ported for Rhino and this
+  repository and tracked beside the modeling skill: clearances by process,
+  which joint suits a screw, molded part features with 15 STL assets, a
+  Rhino script for ISO threads, and exporting and checking STL or 3MF.
+- A reference on changing existing solids in the `rhino3d-modeling` skill,
+  tried in Rhino, and the AI text `prompts/procedures.md` built from it,
+  sent with every resolve entry.
+- Two helpers for resolve scripts, from `rhino/resolve_shapes.py`:
+  `context.close_opening`, which closes a solid whose faces were taken out,
+  and `context.thread`, which makes an ISO thread or the cutter of a
+  threaded hole.
+- A script that gives up gets one more try that is told why, with another
+  procedure; `context.cannot(reason, final=True)` ends an entry at once.
+- The report template of `--assembly-report` has a `process: fdm` line, with
+  a note.
+- A dry run says for each entry what an earlier record asks of it, and that
+  the text on changing solids is sent.
+- Tests that keep the two skills and the AI texts in step, one that fails
+  when a tracked text names the thread plug-in that resolve runs once used,
+  and a `resolve` suite that runs twice, with a person's notes and a placed
+  screw between the runs, and checks the two helpers in Rhino.
+
+### Changed
+
+- An entry that failed or could not be done is no longer tried again on its
+  own: it waits until notes under it ask for a retry. Entries never tried,
+  or cut short by a stop, run as before. A run whose entries left all wait
+  or were done by hand ends with exit code 0.
+- New outcomes in `resolution.md`: `failed` for an entry whose tries all
+  failed, `could not be done`, `waiting` and `done by hand`. `not done` is
+  now only an entry a stop or an error cut short.
+- Screw holes and threads follow the `3d-printing` skill: on FDM, or with no
+  `process` line, a thread under M5 or #10 is a pilot hole for a
+  thread-forming screw, an insert hole or a nut pocket, and a modeled thread
+  from M5 up; on resin, a modeled thread when the entry asks for one.
+- The commands of plug-ins that do not ship with Rhino are refused in
+  resolve scripts by a general test of Rhino's installed plug-ins, in place
+  of a fixed list of names. The AI texts name no plug-in.
+
+### Fixed
+
+- The Resolve quickstart quoted the summary of a run with one entry as
+  `1 of 1 entries`; the command says `1 of 1 entry`.
+
 ## [0.0.0-alpha.3.3.1] - 2026-12-18
 
 ### Added

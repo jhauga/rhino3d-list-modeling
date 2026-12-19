@@ -1,8 +1,9 @@
-The plug-in the entry names opens a window, so this run cannot use it, and a
-thread this small is not modeled for a printed part anyway. The clearance
+The report gives no process, so the joint follows the FDM rule of the Threads
+section of the fit text: a thread under M5 does not print, so the part that
+holds the thread gets the pilot hole of a thread-forming screw. The clearance
 holes of the front shell are 0.096 across, which is the clearance hole of an
 M2 screw. This script makes each hole that takes the thread the pilot hole of
-a thread-forming M2 screw, 1.75 mm across, and leaves the modeled thread as a
+a thread-forming M2 screw, 1.75 mm across, and leaves driving the screws as a
 step for a person. No other part has to follow.
 
 ```python
@@ -82,5 +83,6 @@ def resolve(context):
     if kept:
         context.say("Housing: %d holes are pilot holes already (%.4f %s across) and stay as they are. The clearance holes stay as they are." % (len(kept), kept[0][1], units))
     context.say("No other part follows: the holes stay where they are, and the screws are bought parts.")
-    context.hand_step("Modeled threads were not cut: BoltGen opens a window, which this run cannot answer. A thread-forming M2 screw holds in the %d pilot holes as they are. For modeled threads, make an M2 x 0.4 thread with BoltGen, scale it to the hole, and subtract it from each pilot hole with BooleanDifference." % len(changed))
+    context.say("The joint: the report gives no process, so the FDM rule was taken. An M2 thread is under M5 and does not print, so each hole that holds it is the pilot hole of a thread-forming M2 screw.")
+    context.hand_step("Drive a thread-forming M2 screw into each of the %d pilot holes to form its thread. For a resin print, a modeled thread could be cut instead: add - process: resin to the report and run this entry again." % len(changed))
 ```

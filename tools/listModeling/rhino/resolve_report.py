@@ -65,9 +65,6 @@ MOST_SOLIDS_FOR_VOLUME = 60
 # The groups of round faces that are listed for one object.
 MOST_ROUNDS = 12
 
-# Commands that are known to open a window that waits for a person.
-BLOCKED_COMMANDS = ("boltgen", "copybolttosurface", "threadcutterscaler", "boltgenhelp")
-
 # Commands that save, open or leave a model, or run other scripts. The run does the first
 # three itself, after its checks and a backup.
 FILE_COMMANDS = (
@@ -78,6 +75,52 @@ FILE_COMMANDS = (
 
 IMPORT_DESCRIPTION = "List Modeling import: "
 PLAIN_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
+
+# close_opening and iso_thread, which the context offers, live beside this file. Rhino puts
+# the folder of a script it runs first on sys.path; it is put there again in case it did not.
+# An import that fails here would end in a window that waits for a person, so it is caught,
+# and the two context calls say what went wrong when a script asks for them.
+SHAPES_PROBLEM = ""
+# No __pycache__ folder beside the tool's files.
+sys.dont_write_bytecode = True
+try:
+    if "__file__" in globals():
+        _here = os.path.dirname(os.path.abspath(__file__))
+        if _here not in sys.path:
+            sys.path.insert(0, _here)
+    import resolve_shapes
+except Exception:
+    resolve_shapes = None
+    SHAPES_PROBLEM = traceback.format_exc().strip().splitlines()[-1]
+
+# The commands of the plug-ins that do not ship with Rhino, by their English name in lower
+# case. A plug-in command may open a window that waits for a person, so a script may not run
+# one. Read once, when a script first runs a command.
+_PLUGIN_COMMANDS = None
+
+
+def plugin_commands():
+    """The English names, in lower case, of the commands of every installed plug-in that does
+    not ship with Rhino, each with the name of its plug-in. A plug-in that is installed but not
+    loaded is listed too."""
+    global _PLUGIN_COMMANDS
+    if _PLUGIN_COMMANDS is None:
+        found = {}
+        PlugIn = Rhino.PlugIns.PlugIn
+        try:
+            for item in PlugIn.GetInstalledPlugIns():
+                try:
+                    info = PlugIn.GetPlugInInfo(item.Key)
+                    if info is None or info.ShipsWithRhino:
+                        continue
+                    for name in PlugIn.GetEnglishCommandNames(item.Key) or []:
+                        found[str(name).lower()] = str(item.Value)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        _PLUGIN_COMMANDS = found
+    return _PLUGIN_COMMANDS
 
 
 # ---- files ------------------------------------------------------------------------------
@@ -566,7 +609,13 @@ def survey(request, session):
 
 
 class Cannot(Exception):
-    """Raised by context.cannot: the entry cannot be done, and no other try is made."""
+    """Raised by context.cannot: the script gives up. With final, the entry cannot be done at
+    all (a part or an object it names is missing) and no other try is made; without it, the
+    run may ask once more for a script that takes another way."""
+
+    def __init__(self, reason, final=False):
+        Exception.__init__(self, reason)
+        self.final = bool(final)
 
 
 class Refused(Exception):
@@ -773,9 +822,13 @@ class Context(object):
         text = str(macro).strip()
         if not (text.startswith("-") or text.startswith("_-")):
             raise Refused('The command "%s" is not written with a dash. Only a command that asks at the command line can run with nobody there, such as "_-BooleanDifference".' % text)
-        word = re.split(r"[\s(]", text, 1)[0].lstrip("_-!").lower()
-        if word in BLOCKED_COMMANDS:
-            raise Refused("The command %s opens a window that waits for a person. Leave what it would do as a step for a person: context.hand_step(text)." % word)
+        written = re.split(r"[\s(]", text, 1)[0].lstrip("_-!")
+        word = written.lower()
+        if word in plugin_commands():
+            raise Refused(
+                "%s comes from a plug-in. A resolve run does not run plug-in commands, which may open a window "
+                "that nobody answers. Do it with RhinoCommon, or leave it with context.hand_step." % written
+            )
         if word in FILE_COMMANDS:
             raise Refused("The command %s saves, opens or leaves a model, or runs another script. A script changes the documents it is given; the run saves them." % word)
         if not self._run.owns(doc):
@@ -804,8 +857,34 @@ class Context(object):
     def hand_step(self, text):
         self._run.hand_steps.append(str(text))
 
-    def cannot(self, reason):
-        raise Cannot(str(reason))
+    def cannot(self, reason, final=False):
+        """Gives up: nothing this script did is written. final=True when nothing else can work,
+        such as a part or an object the entry names that is missing; without it the run may ask
+        once more for a script that takes another way."""
+        raise Cannot(str(reason), final)
+
+    def close_opening(self, brep, tolerance, removed=None):
+        """Closes the openings of a solid whose faces were taken out: brep holds the faces that
+        are kept, removed the faces taken out that a feature had notched (a curved one is made
+        again from its own surface). Gives back one valid closed solid, or None, and says which
+        way closed each opening."""
+        if resolve_shapes is None:
+            raise Refused("context.close_opening is not available in this run: " + SHAPES_PROBLEM)
+        return resolve_shapes.close_opening(brep, tolerance, removed, self.say)
+
+    def thread(self, start, end, diameter, pitch, inside=False, clearance=None, tolerance=None):
+        """An ISO metric thread (60-degree flanks) as one closed solid from start to end: the
+        outside of a bolt, or with inside=True the cutter of a threaded hole. clearance is the
+        diametral clearance this part takes, by default 0.3 mm in the master's units; tolerance
+        is the master's by default. The numbers are in the units of the document it goes in."""
+        if resolve_shapes is None:
+            raise Refused("context.thread is not available in this run: " + SHAPES_PROBLEM)
+        doc = self.master
+        if tolerance is None:
+            tolerance = float(doc.ModelAbsoluteTolerance)
+        if clearance is None:
+            clearance = 0.3 * Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, doc.ModelUnitSystem)
+        return resolve_shapes.iso_thread(start, end, diameter, pitch, inside, clearance, tolerance)
 
     def units(self, doc):
         return units_of(doc)
@@ -1068,6 +1147,7 @@ def run_entry(request, session):
         "replaced": [],
         "updated": [],
         "modified": {},
+        "final": False,
     }
     script = request["script"]
     name = os.path.basename(script)
@@ -1094,6 +1174,7 @@ def run_entry(request, session):
         except Cannot as stop:
             reply["outcome"] = "cannot"
             reply["reason"] = str(stop)
+            reply["final"] = stop.final
             return reply
         except Refused as refused:
             reply["reason"] = str(refused)

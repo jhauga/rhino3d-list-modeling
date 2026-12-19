@@ -83,7 +83,8 @@ file or another list into the model as a block and places it.
 - [Resolve](resolve.md): the same command for changes to an assembly that is
   built. You list the changes in a report; for each one an AI tool writes a
   script, and the command runs it in Rhino, backs each changed part up and
-  replaces it. Also as a [quickstart](resolve_quickstart.md) and a
+  replaces it. An entry it could not do waits for your notes and is tried
+  again with them. Also as a [quickstart](resolve_quickstart.md) and a
   [cheatsheet](resolve_cheatsheet.md).
 - [Development](development.md): how the repository is laid out, and how its
   test suites run.

@@ -29,6 +29,7 @@ import {
   resolvePath,
   timeLimitText,
 } from './resolve.mjs';
+import { changedSince, fateOf, lastTry, readRecords, retryContext } from './resolveNotes.mjs';
 import { buildResolvePrompt, buildResolveRepairPrompt, loadResolveReference, shownPath } from './resolvePrompt.mjs';
 import { RECORD_FOLDER_NAME, RESOLUTION_FILE_NAME, addMarker, markerText, recordStamp, resolutionText } from './resolveRecord.mjs';
 import { SESSION_VARIABLE, findRhino, rhinoSourceText } from './rhino.mjs';
@@ -87,7 +88,14 @@ export async function resolveReport(flags, saved, io) {
   const recordFolder = paths.join(read.folder, RECORD_FOLDER_NAME, stamp);
   const left = read.found.entries.filter((entry) => entry.resolved === null);
   const show = (file) => shownPath(file, read.folder, io.platform);
-  const run = { flags, read, settings, adapter, program, model, effort, rhino, started, stamp, recordFolder, left, show, paths, io, say, note };
+
+  // ---- what the records ask ------------------------------------------------------------------
+  // The last try of each entry that is left, from the records of earlier runs, and whether it
+  // runs, waits until a person asks for a retry, runs again with their notes, or was resolved
+  // by hand.
+  const fates = planFates(left, read, show, io, paths);
+  const toRun = left.filter((entry) => fates.get(entry.number).fate === 'run' || fates.get(entry.number).fate === 'retry');
+  const run = { flags, read, settings, adapter, program, model, effort, rhino, started, stamp, recordFolder, left, toRun, fates, show, paths, io, say, note };
 
   if (flags.dryRun) {
     io.stdout.write(dryRunText(run));
@@ -95,6 +103,17 @@ export async function resolveReport(flags, saved, io) {
   }
   if (left.length === 0) {
     say(`Every entry of the report is resolved already (${read.file}). Nothing was started.`);
+    return EXIT.ok;
+  }
+  for (const line of fateLines(left, fates)) say(line);
+  if (toRun.length === 0) {
+    const marked = markByHandOnly(run);
+    const waits = left.length - marked;
+    const told = [
+      ...(marked > 0 ? [`${marked} ${marked === 1 ? 'was' : 'were'} marked resolved by hand`] : []),
+      ...(waits > 0 ? [`${waits} ${waits === 1 ? 'waits' : 'wait'} for notes that ask for a retry`] : []),
+    ];
+    say(`No entry is left to run: ${told.join(', and ')}. Nothing was started.`);
     return EXIT.ok;
   }
   if (program === null) {
@@ -228,6 +247,22 @@ async function carryOut(run, book) {
         Object.assign(record, { outcome: 'skipped', reason: `resolved before: ${entry.resolved.text}` });
         continue;
       }
+      // An entry that waits, or that a person resolved by hand, needs neither Rhino nor the AI.
+      const fate = run.fates.get(entry.number);
+      if (fate.fate === 'wait') {
+        Object.assign(record, { outcome: 'waiting', reason: `its last try, in ${fate.found.record.shown}, ${fate.outcome === 'failed' ? 'failed' : 'could not be done'}` });
+        book.keep();
+        continue;
+      }
+      if (fate.fate === 'by-hand') {
+        Object.assign(record, { outcome: 'done by hand', reason: `as ${fate.found.record.shown} says` });
+        const marker = markerText({ when: (io.now ?? (() => new Date()))(), stamp: fate.found.record.stamp, byHand: true });
+        reportText = addMarker(reportText, entry, marker, markers);
+        markers += 1;
+        writeWhole(read.file, reportText, io.fs);
+        book.keep();
+        continue;
+      }
       if (halt === null && isStopped()) {
         halt = new Halt(STOPPED_TEXT);
         book.stopped = halt.message;
@@ -273,15 +308,105 @@ async function carryOut(run, book) {
 
   // ---- the summary ------------------------------------------------------------------------------
   const count = (...outcomes) => book.records.filter((record) => outcomes.includes(record.outcome)).length;
-  const finished = count('done', 'done with hand steps');
+  const finished = count('done', 'done with hand steps', 'done by hand');
+  const waiting = count('waiting');
   const skipped = count('skipped');
   say(
     `Done: ${finished} of ${left.length} ${left.length === 1 ? 'entry' : 'entries'}; ${count('done with hand steps')} with steps left for a person; ` +
-      `${left.length - finished} not done.${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} resolved before and skipped.` : ''} The record is ${book.file}`,
+      `${left.length - finished - waiting} not done.` +
+      `${waiting > 0 ? ` ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for notes that ask for a retry.` : ''}` +
+      `${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} resolved before and skipped.` : ''} The record is ${book.file}`,
   );
   io.stdout.write(`${book.file}\n`);
   if (halt !== null) throw runError(halt.message);
-  return finished === left.length ? EXIT.ok : EXIT.failed;
+  // An entry that waits is not a failure of this run: it waits for a person.
+  return finished + waiting === left.length ? EXIT.ok : EXIT.failed;
+}
+
+// What a dry run says of an entry that is left, by what its last try and its notes ask.
+const FATE_WORDS = {
+  run: 'to do',
+  retry: 'to do again, with the notes of its last try',
+  wait: 'waits until its notes ask for a retry',
+  'by-hand': 'resolved by hand: a run marks it so, without the AI',
+};
+
+/**
+ * Reads the records of the report and gives each entry that is left its last try and what
+ * a run does with it: run, wait, retry or by-hand (see fateOf of resolveNotes.mjs).
+ *
+ * @returns {Map<number, { fate: string, outcome: string, found: object | null }>}
+ */
+function planFates(left, read, show, io, paths) {
+  const records = readRecords(read.folder, { fs: io.fs, paths });
+  const fates = new Map();
+  for (const entry of left) {
+    const master = entry.masterPath ? show(entry.masterPath) : entry.master.written;
+    const found = lastTry({ master, issue: entry.issues[0]?.text ?? '' }, records);
+    fates.set(entry.number, { ...fateOf(found), found });
+  }
+  return fates;
+}
+
+// The lines a run says first about the entries the records speak of.
+function fateLines(left, fates) {
+  const lines = [];
+  for (const entry of left) {
+    const fate = fates.get(entry.number);
+    if (fate.fate === 'wait') {
+      lines.push(
+        `Entry ${entry.number} waits: it ${fate.outcome === 'failed' ? 'failed' : 'could not be done'} in ${fate.found.record.shown}. ` +
+          'To try it again, add - retry: true under it there, with what to do differently.',
+      );
+    } else if (fate.fate === 'by-hand') {
+      lines.push(`Entry ${entry.number} was resolved by hand, as ${fate.found.record.shown} says. It is marked resolved, and no AI is asked.`);
+    } else if (fate.fate === 'retry') {
+      lines.push(`Entry ${entry.number} is tried again: ${fate.found.record.shown} asks for it.`);
+    }
+  }
+  return lines;
+}
+
+// Marks the entries a person resolved by hand, when nothing else is left to run. Returns
+// how many were marked.
+function markByHandOnly(run) {
+  const { read, fates, io } = run;
+  let text = read.text;
+  let added = 0;
+  for (const entry of read.found.entries) {
+    const fate = entry.resolved === null ? fates.get(entry.number) : null;
+    if (fate?.fate !== 'by-hand') continue;
+    text = addMarker(text, entry, markerText({ when: (io.now ?? (() => new Date()))(), stamp: fate.found.record.stamp, byHand: true }), added);
+    added += 1;
+  }
+  if (added > 0) writeWhole(read.file, text, io.fs);
+  return added;
+}
+
+// The pictures the notes and histories of a retry name, copied from the record they are in
+// into the record of this run under the same paths, so that the histories carried forward
+// still show them. A picture outside that record, or one that is not there, is left out.
+function copyNotePictures(retry, run) {
+  const { io, paths } = run;
+  for (const target of retry.pictureTargets ?? []) {
+    const source = paths.resolve(retry.folder, target);
+    const relative = paths.relative(retry.folder, source);
+    if (relative === '' || relative.startsWith('..') || paths.isAbsolute(relative)) continue;
+    const destination = paths.join(run.recordFolder, relative);
+    if (exists(destination, io.fs)) continue;
+    try {
+      io.fs.mkdirSync(paths.dirname(destination), { recursive: true });
+      io.fs.copyFileSync(source, destination);
+    } catch {
+      // A picture that cannot be copied is still in the record it came from.
+    }
+  }
+}
+
+// The parts of a survey by their path from the folder of the report, which is how a record
+// keeps them.
+function shownParts(surveyed, show) {
+  return Object.fromEntries(Object.entries(surveyed ?? {}).map(([file, part]) => [show(file), part]));
 }
 
 // Why the run ended when it was stopped between two steps.
@@ -301,10 +426,14 @@ class Halt extends Error {
 }
 
 // One entry: the survey, then a script from the AI and a run of it in Rhino, again after
-// each failure for as many rounds as are allowed. What came of it is written into `record`.
+// each failure for as many rounds as are allowed. A script that gives up (context.cannot
+// without final) gets one more round, which asks for another way; a second give-up, or one
+// with final, ends the entry. What came of it is written into `record`.
 async function resolveEntry(entry, record, done, run) {
   const { read, settings, adapter, program, model, effort, session, io, say, note, show, paths } = run;
   const total = read.found.entries.length;
+  const fate = run.fates?.get(entry.number);
+  const retry = fate?.fate === 'retry' ? retryContext(fate.found, { reportFolder: read.folder, fs: io.fs, paths }) : null;
   const assembly = read.found.assembly.path;
   Object.assign(record, { said: [], handSteps: [], written: [], placed: [], replaced: [], prompts: [], scripts: [], failures: [], ai: { calls: 0, ms: 0 } });
 
@@ -346,19 +475,59 @@ async function resolveEntry(entry, record, done, run) {
     };
     const viewNames = (survey.views ?? []).map((view) => paths.basename(view));
 
+    // ---- a retry: the notes, the pictures beside the views, and what changed since ------------
+    if (retry !== null) {
+      record.retriedFrom = retry.record;
+      record.leftOut = retry.leftOut;
+      for (const left of retry.leftOut) note(`a picture of the notes is not sent: ${left.target} (${left.why}).`);
+      const pictureFiles = [];
+      for (const picture of retry.pictures) {
+        const file = paths.join(staging, picture.name);
+        try {
+          io.fs.copyFileSync(picture.source, file);
+        } catch (error) {
+          note(`a picture of the notes could not be copied: ${show(picture.source)} (${error.message})`);
+          continue;
+        }
+        pictureFiles.push({ file: adapter.files === 'at-names' ? `@${picture.name}` : adapter.files === 'attached' ? picture.name : file, words: picture.words });
+        viewNames.push(picture.name);
+      }
+      const changes = retry.survey?.parts ? changedSince(retry.survey.parts, shownParts(survey.parts, show)) : null;
+      parts.retry = { ...retry, pictureFiles, changes };
+      // The notes go on in this record, without the retry line, with the histories they link
+      // and their pictures, so that this record holds what a person edits next.
+      record.notesUsed = { from: retry.record, notes: retry.notes, histories: retry.histories };
+      copyNotePictures(retry, run);
+      say(
+        `Entry ${entry.number} is tried again with the notes in ${retry.record}` +
+          `${pictureFiles.length > 0 ? `, and ${pictureFiles.length} ${pictureFiles.length === 1 ? 'picture' : 'pictures'}` : ''}.`,
+      );
+    }
+
     // ---- the tries ------------------------------------------------------------------------------
     const tries = settings.repairRounds + 1;
     let script = null;
     let wrong = [];
     let lastScript = null;
+    // Set when the script before gave up and the run asks once more for another way.
+    let gaveUp = null;
+    let askedAgain = false;
     for (let attempt = 1; attempt <= tries; attempt += 1) {
       record.tries = attempt;
-      const prompt = attempt === 1 ? buildResolvePrompt(parts) : buildResolveRepairPrompt({ ...parts, script, wrong });
+      const prompt = attempt === 1 ? buildResolvePrompt(parts) : buildResolveRepairPrompt({ ...parts, script, wrong, gaveUp });
+      gaveUp = null;
       // The prompt is kept before it is sent, so that a call that never ends still leaves
       // what it was asked.
       const promptName = `entry-${entry.number}.try-${attempt}.prompt.md`;
       io.fs.writeFileSync(paths.join(run.recordFolder, promptName), prompt, 'utf8');
       record.prompts.push(promptName);
+      // What Rhino measured before the try, which a retry of the entry compares with. The
+      // parts go by their path from the folder of the report: no path of this machine.
+      io.fs.writeFileSync(
+        paths.join(run.recordFolder, `entry-${entry.number}.try-${attempt}.survey.json`),
+        `${JSON.stringify({ parts: shownParts(survey.parts, show) }, null, 1)}\n`,
+        'utf8',
+      );
       say(`Asking ${adapter.name} for a script (try ${attempt} of ${tries}).`);
       await noteInRhino(`Entry ${entry.number} of ${total}: ${adapter.name} is writing a script (try ${attempt} of ${tries}). The terminal shows how long it has worked.`, run);
       if (run.stop.requested) throw new Halt(STOPPED_TEXT);
@@ -428,8 +597,18 @@ async function resolveEntry(entry, record, done, run) {
         break;
       }
       if (reply.outcome === 'cannot') {
-        Object.assign(record, { outcome: 'could not be done', reason: reply.reason ?? '' });
-        say(`Rhino ran the script, which says the entry cannot be done: ${reply.reason ?? 'no reason given'}`);
+        const reason = reply.reason ?? '';
+        // One more round, once, when the script did not say that nothing can work.
+        if (reply.final !== true && !askedAgain && attempt < tries) {
+          askedAgain = true;
+          gaveUp = { reason, said: reply.said ?? [] };
+          wrong = [`The script gave up: ${reason || 'no reason given'}`];
+          record.failures.push({ try: attempt, text: reason || 'no reason given', gaveUp: true });
+          say(`Rhino ran the script, which gave up: ${reason || 'no reason given'}. Asking once more for a script that takes another way.`);
+          continue;
+        }
+        Object.assign(record, { outcome: 'could not be done', reason });
+        say(`Rhino ran the script, which says the entry cannot be done: ${reason || 'no reason given'}`);
         break;
       }
       const texts = [...(reply.error ? [reply.error] : []), ...(reply.checks ?? []).filter((check) => !(reply.error ?? '').includes(check))];
@@ -445,8 +624,9 @@ async function resolveEntry(entry, record, done, run) {
       record.scripts[record.scripts.length - 1] = final;
     }
     if (record.outcome === undefined) {
-      Object.assign(record, { outcome: 'not done', reason: lastLine(wrong[0] ?? '') });
-      say(`Entry ${entry.number} was not done after ${record.tries} ${record.tries === 1 ? 'try' : 'tries'}. Its scripts are in ${run.recordFolder}`);
+      // Every try ran and failed. "not done" is kept for a run that was stopped or ended.
+      Object.assign(record, { outcome: 'failed', reason: lastLine(wrong[0] ?? '') });
+      say(`Entry ${entry.number} failed after ${record.tries} ${record.tries === 1 ? 'try' : 'tries'}. Its scripts are in ${run.recordFolder}`);
     }
   } finally {
     try {
@@ -686,13 +866,16 @@ function dryRunText(run) {
 
   for (const entry of read.found.entries) {
     const issue = entry.issues[0]?.text;
-    lines.push('', `Entry ${entry.number} (line ${entry.line})${entry.section === '' ? '' : `, section "${entry.section}"`}: ${entry.resolved === null ? 'to do' : 'resolved already, skipped'}`);
+    const fate = entry.resolved === null ? run.fates.get(entry.number) : null;
+    lines.push('', `Entry ${entry.number} (line ${entry.line})${entry.section === '' ? '' : `, section "${entry.section}"`}: ${entry.resolved === null ? FATE_WORDS[fate.fate] : 'resolved already, skipped'}`);
     lines.push(`  master:   ${entry.masterPath ? show(entry.masterPath) : `${entry.master.written || 'not written'}${entry.resolved === null ? ' (not found)' : ''}`}`);
     if (issue) lines.push(`  issue:    ${issue}`);
     if (entry.resolved !== null) {
       lines.push(`  resolved: ${entry.resolved.text}`);
       continue;
     }
+    if (fate.found) lines.push(`  last try: ${fate.found.record.shown}, entry ${fate.found.section.number}: ${fate.outcome}`);
+    if (fate.fate === 'wait' || fate.fate === 'by-hand') continue;
 
     const kinds = [];
     for (const part of entry.parts) kinds.push(part.path ? `${part.written}, found in ${part.place} as ${show(part.path)}` : `${part.written} (not found)`);
@@ -721,8 +904,9 @@ function dryRunText(run) {
     `Model:    ${choice(settings.model, model?.sent)}`,
     `Effort:   ${choice(settings.effort, effort.value)}`,
     `Timeout:  ${timeLimitText(settings.timeoutSeconds)} (${sourceWords(settings.timeoutSource)}), for each AI call and each wait on Rhino`,
-    `Repair:   ${settings.repairRounds} ${settings.repairRounds === 1 ? 'round' : 'rounds'} (${sourceWords(settings.repairRoundsSource)}): a script that failed goes back to the AI that often`,
+    `Repair:   ${settings.repairRounds} ${settings.repairRounds === 1 ? 'round' : 'rounds'} (${sourceWords(settings.repairRoundsSource)}): a script that failed goes back to the AI that often; one that gave up, once, for another way`,
     `Process:  ${settings.process} (${sourceWords(settings.processSource)})`,
+    'Solids:   yes, prompts/procedures.md, the ways to change solids, is sent with every entry',
     'Fit text: yes, prompts/fit.md is sent with every entry',
   );
   if (rhino.program === null) {
@@ -740,15 +924,20 @@ function dryRunText(run) {
     `          A real run names the folder after the moment it starts; ${stamp} is now.`,
   );
 
-  const firstLeft = left.find((entry) => entry.masterPath !== null);
+  const firstLeft = run.toRun.find((entry) => entry.masterPath !== null);
   if (left.length === 0) {
     lines.push('', 'Every entry of the report is resolved already: a real run starts nothing.');
+  } else if (run.toRun.length === 0) {
+    lines.push('', 'Every entry that is left waits for notes or was resolved by hand: a real run marks those and starts nothing.');
   } else if (firstLeft === undefined || read.found.assembly.path === null) {
     lines.push('', 'No prompt is shown: the assembly or the master of the first entry was not found.');
   } else {
     const linked = unique((read.found.links ?? []).map((link) => link.path).filter(Boolean), run);
     const plan = planEntry(firstLeft, linked, run);
+    const fate = run.fates.get(firstLeft.number);
+    const retry = fate.fate === 'retry' ? retryContext(fate.found, { reportFolder: read.folder, fs: io.fs, paths }) : null;
     const prompt = buildResolvePrompt({
+      retry: retry && { ...retry, pictureFiles: retry.pictures.map((picture) => ({ file: show(picture.source), words: picture.words })), changes: undefined },
       reference: loadResolveReference({ fs: io.fs, toolDir: io.toolDir }),
       reportFolder: read.folder,
       report: { fileName: paths.basename(read.file), text: read.text },

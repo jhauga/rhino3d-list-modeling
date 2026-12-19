@@ -16,7 +16,7 @@ you. A part can also be a file you already have: an `Import` line brings a
 Rhino model, a mesh, a STEP file or another list into the model as a block and
 places it.
 
-Current version: `0.0.0-alpha.3.3.1` (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: `0.0.0-alpha.3.4.0` (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Getting Started
 
@@ -62,7 +62,7 @@ The full documentation is on the [site](https://jhauga.github.io/rhino3d-list-mo
 | [Command Line](https://jhauga.github.io/rhino3d-list-modeling/command-line.html) | The `listModeling` command, typed in a terminal: a list from a picture or from the parts of an assembly, a model from a list, a new config folder, and changes to an assembly carried out from a report. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/command-line_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/command-line_cheatsheet.html). |
 | [List From Image](https://jhauga.github.io/rhino3d-list-modeling/list-from-image.html) | The first of those jobs in full: the first draft of a list from a sketch, a drawing, a screenshot or a model file. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/list-from-image_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/list-from-image_cheatsheet.html). |
 | [Assemble](https://jhauga.github.io/rhino3d-list-modeling/assemble.html) | The same command for the parts of an assembly: from the model files of the parts you have, the list of a new part that fits them, of the parts put together, or of both. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/assemble_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/assemble_cheatsheet.html). |
-| [Resolve](https://jhauga.github.io/rhino3d-list-modeling/resolve.html) | Changes to an assembly that is built: you list them in a report, an AI tool writes a script for each, and the command runs it in Rhino, backs each changed part up and replaces it. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/resolve_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/resolve_cheatsheet.html). |
+| [Resolve](https://jhauga.github.io/rhino3d-list-modeling/resolve.html) | Changes to an assembly that is built: you list them in a report, an AI tool writes a script for each, and the command runs it in Rhino, backs each changed part up and replaces it. An entry it could not do waits for your notes and is tried again with them. Also as a [quickstart](https://jhauga.github.io/rhino3d-list-modeling/resolve_quickstart.html) and a [cheatsheet](https://jhauga.github.io/rhino3d-list-modeling/resolve_cheatsheet.html). |
 | [Development](https://jhauga.github.io/rhino3d-list-modeling/development.html) | How the repository is laid out, and how its test suites run |
 | [Roadmap](https://jhauga.github.io/rhino3d-list-modeling/roadmap.html) | The goal, the current state, and what is planned, in order |
 | [Sibling Plugin Compatibility](https://jhauga.github.io/rhino3d-list-modeling/compatibility.html) | The contract with the `rhino3d-markdown-notes` plugin |

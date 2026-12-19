@@ -1,6 +1,6 @@
 // Builds the text that is sent to the AI tool in a resolve run: how to write a script, the
-// text on fits, the assembly and the parts as Rhino measured them, the views, the report,
-// and the one entry to resolve.
+// procedures for changing solids, the text on fits, the assembly and the parts as Rhino
+// measured them, the views, the report, and the one entry to resolve.
 //
 // No path of this machine goes into the text but the place of the views, where the AI
 // tool opens them itself: a model is named by its file name, or by its path from the
@@ -15,6 +15,9 @@ import { numberedScript } from './script.mjs';
 /** The text that tells the AI how to write a script. */
 export const RESOLVE_TEXT_FILE = 'resolve.md';
 
+/** The text on the ways to change solids that are already there, family by family. */
+export const PROCEDURES_TEXT_FILE = 'procedures.md';
+
 /** What stands in a prompt that is only shown, where Rhino would have measured the models. */
 export const FILLED_IN_BY_RHINO = '(Rhino fills this in during a real run)';
 
@@ -25,6 +28,13 @@ export const RESOLVE_CLOSING_LINE =
 /** The last line of the prompt of a repair round. */
 export const RESOLVE_REPAIR_CLOSING_LINE =
   'Write the script again so that it runs and passes the checks. Keep what worked, and change what went wrong. ' +
+  'Answer with the whole script in one Python code block that defines resolve(context), without the line numbers, ' +
+  'and nothing that has to be read for the script to work.';
+
+/** The last line of the prompt after a script gave up: the round that asks for another way. */
+export const RESOLVE_GIVE_UP_CLOSING_LINE =
+  'Take another of the procedures for this kind of change; do not repeat the approach of the script above. ' +
+  'Give up only when no procedure fits, and say which you tried. ' +
   'Answer with the whole script in one Python code block that defines resolve(context), without the line numbers, ' +
   'and nothing that has to be read for the script to work.';
 
@@ -41,11 +51,11 @@ const VIEW_WORDS = {
 const AXES = ['x', 'y', 'z'];
 
 /**
- * Reads the two texts every resolve prompt starts with: how to write a script, and the
- * text on fits and fasteners, which is sent as it is.
+ * Reads the three texts every resolve prompt starts with: how to write a script, the
+ * procedures for changing solids, and the text on fits and fasteners. Each is sent as it is.
  *
  * @param {{ fs: { readFileSync: Function }, toolDir?: string }} machine
- * @returns {{ resolve: string, fit: string }}
+ * @returns {{ resolve: string, procedures: string, fit: string }}
  */
 export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
   const read = (name, what) => {
@@ -61,6 +71,7 @@ export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
   };
   return {
     resolve: read(RESOLVE_TEXT_FILE, 'The text that tells the AI how to write a script'),
+    procedures: read(PROCEDURES_TEXT_FILE, 'The text on the ways to change solids'),
     fit: read(FIT_TEXT_FILE, 'The text on fits and fasteners'),
   };
 }
@@ -68,7 +79,8 @@ export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
 /**
  * Builds the prompt for one entry.
  *
- * Its parts, in order, each in a tag of its own: how to write a script; the text on fits;
+ * Its parts, in order, each in a tag of its own: how to write a script; the procedures for
+ * changing solids; the text on fits;
  * the assembly with every placement; each part of the entry with its inventory and
  * whether a script may change it; the views; the whole report and what this run has done
  * so far; the entry word for word with what the command found about it; the line that
@@ -86,22 +98,39 @@ export function buildResolvePrompt(parts) {
  * that failed with its line numbers, what went wrong, and the request for the whole
  * script. The AI starts fresh, so it is told all of it again.
  *
- * @param {ResolveParts & { script: string | null, wrong: string[] }} parts `script` is the
- *   script of the try that failed, or null when the answer held none; `wrong` is what the
- *   guard or Rhino reported, one text for each thing
+ * After a script that gave up (context.cannot without final), the round asks for another
+ * way: the script is shown as the one that gave up, `why_it_gave_up` takes the place of
+ * `what_went_wrong`, and the closing line asks for another procedure.
+ *
+ * @param {ResolveParts & { script: string | null, wrong: string[], gaveUp?: { reason: string, said: string[] } }} parts
+ *   `script` is the script of the try before, or null when the answer held none; `wrong` is
+ *   what the guard or Rhino reported, one text for each thing; `gaveUp` is set when that
+ *   script gave up: its reason and what it said before
  * @returns {string}
  */
 export function buildResolveRepairPrompt(parts) {
+  const gaveUp = parts.gaveUp ?? null;
   const failed =
     parts.script === null
       ? wrap('script_that_failed', 'The answer before this one\n\nIt held no script that could be run.')
       : wrap(
           'script_that_failed',
-          'The script that failed\n\n' +
+          `${gaveUp ? 'The script that gave up' : 'The script that failed'}\n\n` +
             'This script was written for the entry above. Each line starts with its line number and a bar. ' +
             'They are there to find a line by, and are not part of the script.\n\n' +
             numberedScript(parts.script),
         );
+  if (gaveUp) {
+    const said = gaveUp.said.length > 0 ? gaveUp.said.map((line) => `- ${tidy(line).trim()}`).join('\n') : 'Nothing.';
+    const why = wrap(
+      'why_it_gave_up',
+      'Why it gave up\n\n' +
+        `It called context.cannot: ${tidy(gaveUp.reason).trim() || 'no reason given'}\n\n` +
+        `What it said before it gave up:\n\n${said}\n\n` +
+        'Nothing was saved: the models are as the survey above shows them.',
+    );
+    return `${[...sections(parts), failed, why, RESOLVE_GIVE_UP_CLOSING_LINE].join('\n\n')}\n`;
+  }
   const wrong = wrap('what_went_wrong', `What went wrong\n\n${parts.wrong.map((text) => tidy(text).trim()).join('\n\n')}\n\nNothing was saved: the models are as the survey above shows them.`);
   return `${[...sections(parts), failed, wrong, RESOLVE_REPAIR_CLOSING_LINE].join('\n\n')}\n`;
 }
@@ -128,14 +157,101 @@ function sections(parts) {
   const madeBy = MADE_BY_LINES[process];
   return [
     wrap('resolve_guide', reference.resolve),
+    wrap('procedures', reference.procedures),
     wrap('fit_guide', reference.fit),
     assemblySection(parts),
     partsSection(parts),
     viewsSection(parts),
     reportSection(parts),
     entrySection(parts),
+    ...retrySections(parts),
     ...(madeBy === undefined ? [] : [madeBy]),
   ];
+}
+
+// ---- a retry: the last try, the person's notes, the entries they name, what changed -------------
+
+/** The line that leads the notes of a person in the prompt of a retry. */
+export const PERSON_NOTES_LEAD =
+  'A person wrote these notes after the last try. Follow what they ask. A way a person describes is one way among the ' +
+  'procedures: use it when the geometry is like theirs, and choose another when it fits better.';
+
+function retrySections(parts) {
+  const retry = parts.retry;
+  if (!retry) return [];
+  const sections = [wrap('earlier_try', earlierTryText(retry)), wrap('person_notes', personNotesText(retry, parts))];
+  if (retry.named.length > 0) sections.push(wrap('named_entries', retry.named.map(namedEntryText).join('\n\n')));
+  sections.push(wrap('changed_since', changedText(retry)));
+  return sections;
+}
+
+function earlierTryText(retry) {
+  const when = retry.started ? `It was made on ${retry.started} (${retry.record}).` : `It is in ${retry.record}.`;
+  const lines = ['The last try of this entry', '', `${when} Outcome: ${retry.outcome}${retry.reason ? ` (${retry.reason})` : ''}.`];
+  lines.push(retry.said.length > 0 ? `What its script said:\n${retry.said.map((line) => `- ${line}`).join('\n')}` : 'Its script said nothing.');
+  lines.push('This approach did not work. Do not repeat it unless the notes say to.');
+  if (retry.script === null) lines.push('', 'Its script is not in the record.');
+  else lines.push('', `Its script, ${retry.scriptName}, with a line number and a bar before each line:`, '', numberedScript(retry.script));
+  return lines.join('\n');
+}
+
+function personNotesText(retry, parts) {
+  const lines = ['Notes a person wrote after the last try', '', PERSON_NOTES_LEAD, ''];
+  if (retry.notes.length === 0) lines.push('The person asked for a retry and wrote nothing else.');
+  for (const note of retry.notes) {
+    const indent = '  '.repeat(note.depth);
+    const [first, ...more] = note.text.split('\n');
+    lines.push(`${indent}- ${first}`, ...more.map((line) => `${indent}  ${line}`));
+  }
+  for (const history of retry.histories) {
+    lines.push('', `How the person worked by hand: "${history.heading}"`, '', ...history.lines);
+  }
+  for (const anchor of retry.missingHistories ?? []) lines.push('', `A note links "#${anchor}", which is no heading under "## User Resolved" of the record.`);
+
+  const pictures = retry.pictureFiles ?? [];
+  if (pictures.length > 0) {
+    lines.push('', `Pictures the person took (${pictures.length}), which show how the models looked then:`);
+    lines.push(HOW_FILES_ARRIVE[parts.files ?? 'open'](pictures.length === 1));
+    lines.push('');
+    for (const picture of pictures) lines.push(`  File: ${picture.file} (${picture.words})`);
+  }
+  return lines.join('\n');
+}
+
+function namedEntryText(entry) {
+  const lines = [`Entry ${entry.number}, which the notes name: ${entry.master}${entry.issues[0] ? `, "${entry.issues[0]}"` : ''}`, ''];
+  lines.push(`Outcome: ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ''}.`);
+  if (entry.said.length > 0) lines.push(`What its script said:\n${entry.said.map((line) => `- ${line}`).join('\n')}`);
+  if (entry.script !== null) lines.push('', `Its script, ${entry.scriptName}, with a line number and a bar before each line:`, '', numberedScript(entry.script));
+  return lines.join('\n');
+}
+
+function changedText(retry) {
+  const lines = ['What changed in the parts since the last try began', ''];
+  if (retry.changes === undefined) {
+    // A prompt that is only shown: Rhino measures the parts in a real run.
+    lines.push(FILLED_IN_BY_RHINO);
+    return lines.join('\n');
+  }
+  if (retry.changes === null) {
+    lines.push('The last try kept no measurements of the parts, so what changed since is not known: compare the parts above with what the notes say.');
+    return lines.join('\n');
+  }
+  if (retry.changes.length === 0) {
+    lines.push('Nothing: the objects of the parts are as they were when the last try began.');
+    return lines.join('\n');
+  }
+  const named = (object) => `${object.id}, layer ${quoted(object.layer ?? '')}, ${object.name ? `name ${quoted(object.name)}` : 'no name'}`;
+  for (const change of retry.changes) {
+    lines.push(`${change.part}:`);
+    for (const object of change.added) lines.push(`- new: ${named(object)}${object.box ? `, box ${boxText(object.box)}` : ''}`);
+    for (const { before, now } of change.changed) {
+      lines.push(`- changed: ${named(now)}${before.box && now.box ? `, box before ${boxText(before.box)} and now ${boxText(now.box)}` : ''}`);
+    }
+    for (const object of change.gone) lines.push(`- gone: ${named(object)}`);
+    lines.push('');
+  }
+  return lines.join('\n').trimEnd();
 }
 
 // How a script reaches a model, and whether it may change it.
@@ -354,7 +470,7 @@ function samePath(first, second, parts) {
 
 /**
  * @typedef {object} ResolveParts
- * @property {{ resolve: string, fit: string }} reference the result of `loadResolveReference`
+ * @property {{ resolve: string, procedures: string, fit: string }} reference the result of `loadResolveReference`
  * @property {string} reportFolder the folder of the report, which models are named from
  * @property {{ fileName: string, text: string }} report the report as it is written
  * @property {object} entry one entry as `findPaths` returns it: with `masterPath` and `parts`
@@ -369,5 +485,9 @@ function samePath(first, second, parts) {
  * @property {'open' | 'attached' | 'at-names'} [files] how the AI tool takes the views
  * @property {string[]} [done] one line for each entry this run has resolved already
  * @property {'fdm' | 'resin' | 'none'} [process] how the parts are made
+ * @property {object} [retry] for an entry a person asked to try again: what `retryContext` of
+ *   resolveNotes.mjs gives, with `pictureFiles` (each picture as the prompt names it, and
+ *   what the notes say of it) and `changes` (what `changedSince` found, or null when the last
+ *   try kept no survey)
  * @property {string} [platform]
  */

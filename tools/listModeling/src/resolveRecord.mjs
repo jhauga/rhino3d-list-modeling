@@ -33,11 +33,13 @@ export function minuteText(date) {
 /**
  * The line that marks an entry as resolved, without its bullet.
  *
- * @param {{ when: Date, stamp: string, handSteps: boolean }} mark `stamp` is the name of
- *   the record folder of the run
+ * @param {{ when: Date, stamp: string, handSteps?: boolean, byHand?: boolean }} mark `stamp`
+ *   is the name of the record folder of the run, or for an entry a person resolved by hand,
+ *   of the record where they said so
  * @returns {string}
  */
-export function markerText({ when, stamp, handSteps }) {
+export function markerText({ when, stamp, handSteps = false, byHand = false }) {
+  if (byHand) return `resolved: ${minuteText(when)}, by hand, ${RECORD_FOLDER_NAME}/${stamp}/${RESOLUTION_FILE_NAME}`;
   return `resolved: ${minuteText(when)}, ${RECORD_FOLDER_NAME}/${stamp}/${RESOLUTION_FILE_NAME}${handSteps ? ' (hand steps left)' : ''}`;
 }
 
@@ -89,11 +91,25 @@ export function resolutionText({ reportName, started, settings, rhino, stopped =
   if (rhino) lines.push(`- rhino: ${rhino}`);
   if (stopped) lines.push(`- the run stopped early: ${oneLine(stopped)}`);
 
+  const histories = [];
   for (const entry of entries) {
     lines.push('', `## Entry ${entry.number}: ${entry.master}`, '');
     if (entry.section) lines.push(`- section: ${entry.section}`);
     for (const issue of entry.issues) lines.push(`- issue: ${issue}`);
     lines.push(`- outcome: ${entry.outcome}${entry.reason ? ` (${oneLine(entry.reason)})` : ''}`);
+    if (entry.notesUsed) {
+      // The notes a retry used, carried forward so that this record holds the ones to edit.
+      // The retry line is not among them: another try needs its own.
+      lines.push(`- notes used: from ${entry.notesUsed.from}`);
+      for (const note of entry.notesUsed.notes) {
+        const indent = '  '.repeat(note.depth + 1);
+        const [first, ...more] = note.text.split('\n');
+        lines.push(`${indent}- ${first}`, ...more.map((line) => `${indent}  ${line}`));
+      }
+      for (const history of entry.notesUsed.histories ?? []) {
+        if (!histories.some((kept) => kept.heading === history.heading)) histories.push(history);
+      }
+    }
     if (entry.tries > 0) lines.push(`- tries: ${entry.tries}`);
     if (entry.ai?.calls > 0) lines.push(`- ai tool: ${aiText(entry.ai)}`);
 
@@ -109,15 +125,50 @@ export function resolutionText({ reportName, started, settings, rhino, stopped =
     }
     list(lines, 'placed in the assembly', entry.placed);
     list(lines, 'swapped in the assembly', entry.replaced);
+    list(lines, 'pictures left out', (entry.leftOut ?? []).map((left) => `${left.target} (${left.why})`));
     if (entry.prompts?.length > 0) lines.push(`- prompts: ${entry.prompts.join(', ')}`);
     if (entry.scripts?.length > 0) lines.push(`- scripts: ${entry.scripts.join(', ')}`);
+    if (entry.outcome === 'could not be done' || entry.outcome === 'failed') lines.push(...RETRY_HELP);
 
     for (const failure of entry.failures ?? []) {
-      lines.push('', `### Entry ${entry.number}, try ${failure.try}: what went wrong`, '', '```text', ...failure.text.replace(/\s+$/, '').split(/\r?\n/), '```');
+      const title = failure.gaveUp ? 'why it gave up' : 'what went wrong';
+      lines.push('', `### Entry ${entry.number}, try ${failure.try}: ${title}`, '', '```text', ...failure.text.replace(/\s+$/, '').split(/\r?\n/), '```');
     }
   }
+
+  // The histories the retries used, as the person wrote them; their pictures are copied
+  // into img/ beside this file under the same names.
+  if (histories.length > 0) {
+    lines.push('', '## User Resolved');
+    for (const history of histories) lines.push('', `${'#'.repeat(history.level)} ${history.heading}`, '', ...history.lines);
+  }
+  lines.push('', ...USER_RESOLVED_HELP);
   return `${lines.join('\n')}\n`;
 }
+
+/**
+ * The comment under an entry that could not be done or failed: what a person can add for
+ * another try. A comment is never read as a note.
+ */
+export const RETRY_HELP = [
+  '<!-- To try this entry again, add bullets under its outcome line, then run',
+  '     listModeling --resolve again:',
+  '       - retry: true',
+  '       - do: what to do differently',
+  '       - user-support: what you added to the models to help, and where',
+  '       - history: [a heading](#a-heading) under "## User Resolved" below,',
+  "         with Rhino's command history and pictures",
+  '     If you made the change yourself, add "- user-resolved: true" instead. -->',
+];
+
+/** The comment at the end of every record: how to write a history under "## User Resolved". */
+export const USER_RESOLVED_HELP = [
+  '<!-- ## User Resolved: put a heading here for each way you worked in Rhino,',
+  '     with links to your pictures (kept in img/ beside this file) and Rhino\'s',
+  '     command history (F2, then copy) in a code block. A line such as',
+  '     "-- ECHO img/split.png --" in the history marks where a picture was',
+  '     taken. Link the heading from a note: "- history: [heading](#heading)". -->',
+];
 
 function list(lines, title, items) {
   if (!items || items.length === 0) return;
@@ -158,8 +209,9 @@ function number(value) {
  * @property {string} master the master as it is shown: its path from the folder of the report
  * @property {string} [section]
  * @property {string[]} issues
- * @property {string} outcome done, done with hand steps, not done, could not be done,
- *   skipped or not reached
+ * @property {string} outcome done, done with hand steps, failed (every try ran and failed),
+ *   could not be done (a script gave up), not done (a stop or an error ended it), skipped or
+ *   not reached
  * @property {string} [reason]
  * @property {number} tries
  * @property {{ calls: number, ms: number, costUsd?: number }} [ai]
@@ -170,5 +222,10 @@ function number(value) {
  * @property {string[]} [replaced]
  * @property {string[]} [prompts] the files of the record that hold the prompts, kept before each was sent
  * @property {string[]} [scripts] the files of the record that hold the scripts
- * @property {Array<{ try: number, text: string }>} [failures]
+ * @property {Array<{ try: number, text: string, gaveUp?: boolean }>} [failures] what went wrong
+ *   in each try that failed, or why a script gave up
+ * @property {{ from: string, notes: Array<{ depth: number, text: string }>, histories?: object[] }} [notesUsed]
+ *   for a retry: the record its notes came from, the notes without the retry line, and the
+ *   histories they linked, which go under "## User Resolved" of this record
+ * @property {Array<{ target: string, why: string }>} [leftOut] pictures of the notes not sent
  */

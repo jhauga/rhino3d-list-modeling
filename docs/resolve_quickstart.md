@@ -59,7 +59,11 @@ These lines make an entry of the report:
 6. Look at the line `- ai-tool:`. When it is empty, the command uses the
    first AI tool it finds on your computer. To choose one yourself, write
    its name after the colon, for example `- ai-tool: claude`.
-7. Under the settings, write one entry:
+7. Look at the line `- process: fdm`. It says your parts are printed on an
+   FDM printer (one that lays down melted plastic), which sets the
+   clearances and the kind of screw hole the AI chooses. Change it to
+   `resin` or `none` when that is how your parts are made.
+8. Under the settings, write one entry:
 
    ```text
    - master: parts/bracket.3dm
@@ -69,17 +73,17 @@ These lines make an entry of the report:
        - none
    ```
 
-8. Save the file.
-9. Look at what would happen, without starting anything:
+9. Save the file.
+10. Look at what would happen, without starting anything:
 
-   ```text
-   node tools/listModeling --resolve C:\Projects\sample\shelf --dry-run
-   ```
+    ```text
+    node tools/listModeling --resolve C:\Projects\sample\shelf --dry-run
+    ```
 
-   You should see `Dry run: Rhino is not started, no AI tool is asked and
-   nothing is written.` and, under it, `Entry 1` with its master and the
-   files that could be replaced.
-10. Carry the report out:
+    You should see `Dry run: Rhino is not started, no AI tool is asked and
+    nothing is written.` and, under it, `Entry 1` with its master and the
+    files that could be replaced.
+11. Carry the report out:
 
     ```text
     node tools/listModeling --resolve C:\Projects\sample\shelf
@@ -88,7 +92,7 @@ These lines make an entry of the report:
     Rhino opens, and its window stays empty while the run works. This can
     take several minutes; a line says that the AI tool is still working
     after 1, 2 and 5 minutes. The command ends with
-    `Done: 1 of 1 entries; 0 with steps left for a person; 0 not done.` and
+    `Done: 1 of 1 entry; 0 with steps left for a person; 0 not done.` and
     the path of the record.
 
 ## Look at the result
@@ -105,6 +109,30 @@ These lines make an entry of the report:
 To take the change back, copy the backup over the part. To run the entry
 again, delete its `- resolved:` line.
 
+## Try an entry again
+
+An entry that was not done is not tried again on its own, because every try
+is another call to the AI service. It waits until you write how to try it.
+
+1. Open `resolved`, then the newest folder in it, then `resolution.md`.
+2. Find the entry, such as `## Entry 1: parts/bracket.3dm`.
+3. Under its line `- outcome:`, add notes set in by two spaces:
+
+   ```text
+     - retry: true
+     - do: make the arm longer from its end face, not by scaling it
+   ```
+
+4. Save the file.
+5. Run `--resolve` again. You should see
+   `Entry 1 is tried again: ... asks for it.` Your notes go to the AI with
+   the last try, so it takes another way.
+
+If you made the change yourself in Rhino, write `- user-resolved: true`
+under the entry instead. The next run marks it resolved `by hand` and asks
+no AI. [Trying an entry again](resolve.md#trying-an-entry-again) has every
+line you can write, and how to show the AI the steps you took by hand.
+
 ## If something goes wrong
 
 - `the report names no assembly`: add a line such as
@@ -114,8 +142,12 @@ again, delete its `- resolved:` line.
 - `... is open in Rhino`: close that model in Rhino, then run again.
 - `... is outside the folder of the report`: put the report into a folder
   that holds the assembly and every part to change.
-- `Entry 1 was not done after 3 tries`: every script failed, and nothing was
-  changed. Say more in the entry, in numbers, and run again.
+- `Entry 1 failed after 3 tries`: every script failed, and nothing was
+  changed. Read the errors in `resolution.md`, then write notes for another
+  try, as in [Try an entry again](#try-an-entry-again).
   [When an entry fails](resolve.md#when-an-entry-fails) has more.
-- `the entry cannot be done`: the script itself said so, with a reason.
-  Change the entry, or do the change by hand.
+- `the entry cannot be done`: the script gave up twice, or said nothing
+  else can work, with a reason. Write notes for another try, or make the
+  change by hand and write `- user-resolved: true`.
+- `Entry 1 waits: ...`: an earlier run could not do it, and no note asks
+  for a retry. Write `- retry: true` under it in the record the line names.

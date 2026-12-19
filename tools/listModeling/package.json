@@ -1,6 +1,6 @@
 {
   "name": "list-modeling",
-  "version": "0.0.0-alpha.3.3.1",
+  "version": "0.0.0-alpha.3.4.0",
   "description": "The List Modeling command line: a list from a picture, drawing or model file through an AI command line tool, a Rhino model from a list, and a new config folder.",
   "type": "module",
   "main": "bin/listModeling.mjs",

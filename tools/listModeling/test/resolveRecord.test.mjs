@@ -5,7 +5,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { parseReport } from '../src/assemblyReport.mjs';
-import { RECORD_FOLDER_NAME, RESOLUTION_FILE_NAME, addMarker, markerText, minuteText, recordStamp, resolutionText } from '../src/resolveRecord.mjs';
+import { parseResolution } from '../src/resolveNotes.mjs';
+import {
+  RECORD_FOLDER_NAME,
+  RESOLUTION_FILE_NAME,
+  RETRY_HELP,
+  USER_RESOLVED_HELP,
+  addMarker,
+  markerText,
+  minuteText,
+  recordStamp,
+  resolutionText,
+} from '../src/resolveRecord.mjs';
 
 const WHEN = new Date(2026, 0, 15, 9, 30, 7);
 
@@ -175,6 +186,8 @@ test('resolution.md: the settings of the run, then what came of each entry', () 
       '- issue: the lip is too thin',
       '- outcome: not reached',
       '',
+      ...USER_RESOLVED_HELP,
+      '',
     ].join('\n'),
   );
 });
@@ -186,6 +199,78 @@ test('a record of a run that used the defaults of the AI tool says so, and one c
     settings: { aiTool: 'gemini', timeout: '600 seconds', repairRounds: 0, process: 'none' },
     entries: [{ number: 1, master: 'mount.3dm', issues: [], outcome: 'could not be done', reason: 'the part has no wall to move', tries: 1, ai: { calls: 1, ms: 400 } }],
   });
-  assert.match(text, /^- model: the AI tool's own default\n- effort: the AI tool's own default\n- timeout: 600 seconds\n- repair rounds: 0\n- process: none\n\n## Entry 1: mount\.3dm\n\n- outcome: could not be done \(the part has no wall to move\)\n- tries: 1\n- ai tool: 1 call, 1 second\n$/m);
+  assert.match(text, /^- model: the AI tool's own default\n- effort: the AI tool's own default\n- timeout: 600 seconds\n- repair rounds: 0\n- process: none\n\n## Entry 1: mount\.3dm\n\n- outcome: could not be done \(the part has no wall to move\)\n- tries: 1\n- ai tool: 1 call, 1 second\n<!-- To try this entry again, /m);
+  assert.ok(text.endsWith(`- ai tool: 1 call, 1 second\n${RETRY_HELP.join('\n')}\n\n${USER_RESOLVED_HELP.join('\n')}\n`));
   assert.doesNotMatch(text, /rhino:|stopped early/);
+});
+
+test('a retry carries its notes forward without the retry line, with the histories it used; a failed entry gets the help', () => {
+  const history = { heading: 'Tab off by hand', level: 3, lines: ['- [split.png](img/split.png)', '', '```text', 'Command: _Split', '-- ECHO img/split.png --', '```'] };
+  const text = resolutionText({
+    reportName: 'assembly-report.md',
+    started: WHEN,
+    settings: { aiTool: 'claude', timeout: 'none, no limit', repairRounds: 2, process: 'fdm' },
+    entries: [
+      {
+        number: 2,
+        master: 'parts/bracket.3dm',
+        issues: ['take the top tab off'],
+        outcome: 'failed',
+        reason: 'IndexError: list index out of range',
+        tries: 3,
+        notesUsed: {
+          from: 'resolved/2026-01-14-080000/resolution.md',
+          notes: [
+            { depth: 0, text: 'do: split the top along the fillets\nand close the opening' },
+            { depth: 1, text: 'note: the arch is round' },
+            { depth: 0, text: 'history: [tab off by hand](#tab-off-by-hand)' },
+          ],
+          histories: [history],
+        },
+        leftOut: [{ target: '../outside.png', why: 'it lies outside the folder of the report' }],
+        scripts: ['entry-2.try-1.py', 'entry-2.try-2.py', 'entry-2.py'],
+      },
+      { number: 3, master: 'parts/base.3dm', issues: ['the notch'], outcome: 'waiting', reason: 'its last try, in resolved/2026-01-14-080000/resolution.md, could not be done', tries: 0 },
+    ],
+  });
+  assert.match(
+    text,
+    /\n## Entry 2: parts\/bracket\.3dm\n\n- issue: take the top tab off\n- outcome: failed \(IndexError: list index out of range\)\n- notes used: from resolved\/2026-01-14-080000\/resolution\.md\n {2}- do: split the top along the fillets\n {4}and close the opening\n {4}- note: the arch is round\n {2}- history: \[tab off by hand\]\(#tab-off-by-hand\)\n- tries: 3\n- pictures left out:\n {2}- \.\.\/outside\.png \(it lies outside the folder of the report\)\n- scripts: entry-2\.try-1\.py, entry-2\.try-2\.py, entry-2\.py\n<!-- To try this entry again,/,
+  );
+  assert.doesNotMatch(text, /retry: true\n(?![\s\S]*-->)/);
+  // A waiting entry gets no help: its notes are written in the record of its last try.
+  assert.match(text, /\n## Entry 3: parts\/base\.3dm\n\n- issue: the notch\n- outcome: waiting \(its last try, in resolved\/2026-01-14-080000\/resolution\.md, could not be done\)\n\n## User Resolved\n\n### Tab off by hand\n\n- \[split\.png\]\(img\/split\.png\)\n/);
+  assert.ok(text.endsWith(`-- ECHO img/split.png --\n\`\`\`\n\n${USER_RESOLVED_HELP.join('\n')}\n`));
+});
+
+test('what the command writes reads back as no notes; the lines a person adds do, and the help comments never', () => {
+  const written = resolutionText({
+    reportName: 'assembly-report.md',
+    started: WHEN,
+    settings: { aiTool: 'claude', timeout: 'none, no limit', repairRounds: 2, process: 'fdm' },
+    entries: [
+      { number: 1, master: 'parts/base.3dm', section: 'Base', issues: ['the walls are longer'], outcome: 'done', tries: 1, said: ['Moved the walls.'], handSteps: ['Check the fit.'], written: [{ path: 'parts/base.3dm', backup: 'parts/.backup/base-01-15-26.3dm', before: { objects: 1, solids: 1 }, after: { objects: 1, solids: 1 } }], prompts: ['entry-1.try-1.prompt.md'], scripts: ['entry-1.py'] },
+      { number: 2, master: 'parts/bracket.3dm', section: 'Bracket', issues: ['take the top tab off'], outcome: 'could not be done', reason: 'no way fits', tries: 2, scripts: ['entry-2.try-1.py', 'entry-2.py'], failures: [{ try: 1, text: 'the box would leave a face on the arch', gaveUp: true }] },
+      { number: 3, master: 'parts/base.3dm', issues: ['the notch'], outcome: 'failed', reason: 'IndexError: list index out of range', tries: 3, scripts: ['entry-3.py'] },
+    ],
+  });
+  const read = parseResolution(written);
+  assert.deepEqual(read.entries.map((entry) => entry.notes.length), [0, 0, 0]);
+  assert.deepEqual(read.entries[0].said, ['Moved the walls.']);
+  assert.deepEqual(read.entries[0].handSteps, ['Check the fit.']);
+  assert.deepEqual(read.histories, []);
+
+  // A person adds notes under the outcome of entry 2 and a history at the end, as the help says.
+  const lines = written.split('\n');
+  const outcome = lines.indexOf('- outcome: could not be done (no way fits)');
+  lines.splice(outcome + 1, 0, '  - retry: true', '  - do: take the faces out and close the opening', '    - history: [by hand](#by-hand)');
+  lines.push('## User Resolved', '', '### By hand', '', '```text', 'Command: _Split', '-- ECHO img/a.png --', '```', '');
+  const edited = parseResolution(lines.join('\n'));
+  assert.deepEqual(edited.entries[1].notes.map((note) => [note.depth, note.text]), [
+    [0, 'retry: true'],
+    [0, 'do: take the faces out and close the opening'],
+    [1, 'history: [by hand](#by-hand)'],
+  ]);
+  assert.deepEqual([edited.entries[0].notes.length, edited.entries[2].notes.length], [0, 0]);
+  assert.deepEqual(edited.histories.map((history) => [history.heading, history.echoes]), [['By hand', [{ target: 'img/a.png', after: '_Split' }]]]);
 });

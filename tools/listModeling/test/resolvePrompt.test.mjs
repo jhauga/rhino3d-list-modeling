@@ -10,7 +10,9 @@ import { parseReport } from '../src/assemblyReport.mjs';
 import { EXIT, ToolError } from '../src/errors.mjs';
 import { FIT_TEXT_FILE } from '../src/prompt.mjs';
 import {
+  PROCEDURES_TEXT_FILE,
   RESOLVE_CLOSING_LINE,
+  RESOLVE_GIVE_UP_CLOSING_LINE,
   RESOLVE_REPAIR_CLOSING_LINE,
   RESOLVE_TEXT_FILE,
   buildResolvePrompt,
@@ -119,7 +121,7 @@ function partsFor(number, more = {}) {
   const master = file(...entry.master.written.split('/'));
   const named = entry.affected.parts.map((part) => ({ ...part, path: file('parts', part.written), place: "the master's folder" }));
   return {
-    reference: { resolve: '# Resolve\n\nWrite one script.', fit: '# Fits\n\nOne part keeps its size.' },
+    reference: { resolve: '# Resolve\n\nWrite one script.', procedures: '# Procedures\n\nTake the next way.', fit: '# Fits\n\nOne part keeps its size.' },
     reportFolder: JOB,
     report: { fileName: 'assembly-report.md', text: REPORT_TEXT },
     entry: { ...entry, masterPath: master, parts: named },
@@ -141,20 +143,27 @@ const section = (prompt, tag) => new RegExp(`^<${tag}[^>\\n]*>\\n([\\s\\S]*?)\\n
 
 // ---- the two texts ------------------------------------------------------------------------------
 
-test('the two texts of a resolve prompt are read from the tool, whole and with plain line ends', (t) => {
+test('the three texts of a resolve prompt are read from the tool, whole and with plain line ends', (t) => {
   const reference = loadResolveReference({ fs });
   assert.equal(RESOLVE_TEXT_FILE, 'resolve.md');
+  assert.equal(PROCEDURES_TEXT_FILE, 'procedures.md');
   assert.equal(reference.resolve, fs.readFileSync(path.join(TOOL_DIR, 'prompts', 'resolve.md'), 'utf8').replace(/\r\n/g, '\n').trimEnd());
+  assert.equal(reference.procedures, fs.readFileSync(path.join(TOOL_DIR, 'prompts', 'procedures.md'), 'utf8').replace(/\r\n/g, '\n').trimEnd());
   assert.equal(reference.fit, fs.readFileSync(path.join(TOOL_DIR, 'prompts', FIT_TEXT_FILE), 'utf8').replace(/\r\n/g, '\n').trimEnd());
 
   const toolDir = tempDir(t);
   writeSample(toolDir, 'prompts/resolve.md', '\uFEFF# Resolve\r\n\r\nWrite one script.\r\n\r\n');
   assert.throws(
     () => loadResolveReference({ fs, toolDir }),
+    (error) => error instanceof ToolError && error.exitCode === EXIT.failed && error.message.startsWith(`The text on the ways to change solids was not found: ${path.join(toolDir, 'prompts', 'procedures.md')}\n`),
+  );
+  writeSample(toolDir, 'prompts/procedures.md', '# Procedures\r\n\r\nTake the next way.\r\n');
+  assert.throws(
+    () => loadResolveReference({ fs, toolDir }),
     (error) => error instanceof ToolError && error.exitCode === EXIT.failed && error.message.startsWith(`The text on fits and fasteners was not found: ${path.join(toolDir, 'prompts', 'fit.md')}\n`),
   );
   writeSample(toolDir, 'prompts/fit.md', '# Fits\n');
-  assert.deepEqual(loadResolveReference({ fs, toolDir }), { resolve: '# Resolve\n\nWrite one script.', fit: '# Fits' });
+  assert.deepEqual(loadResolveReference({ fs, toolDir }), { resolve: '# Resolve\n\nWrite one script.', procedures: '# Procedures\n\nTake the next way.', fit: '# Fits' });
 
   fs.rmSync(path.join(toolDir, 'prompts', 'resolve.md'));
   assert.throws(() => loadResolveReference({ fs, toolDir }), /^ToolError: The text that tells the AI how to write a script was not found: /);
@@ -188,14 +197,43 @@ test('the text that tells the AI how to write a script: plain ASCII, short, and 
   assert.match(text, /fewer_solids=True/);
 });
 
+test('the procedures text: plain ASCII, short, the families of the modeling skill, and only calls a script gets', () => {
+  const text = fs.readFileSync(path.join(TOOL_DIR, 'prompts', PROCEDURES_TEXT_FILE), 'utf8');
+  const lines = text.split(/\r?\n/);
+  assert.ok(lines.length <= 130, `prompts/procedures.md has ${lines.length} lines`);
+  lines.forEach((line, index) => {
+    for (const letter of line) {
+      const code = letter.codePointAt(0);
+      assert.ok(code === 0x09 || (code >= 0x20 && code <= 0x7e), `prompts/procedures.md line ${index + 1} holds U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
+    }
+  });
+
+  // Its families are the families of section 3 of the modeling skill's reference, in order.
+  const families = [...text.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+  assert.ok(families.length >= 8, 'prompts/procedures.md has fewer than eight families');
+  const reference = path.resolve(TOOL_DIR, '..', '..', '.claude', 'skills', 'rhino3d-modeling', 'references', 'changing-solids.md');
+  const skill = fs.readFileSync(reference, 'utf8');
+  const third = skill.slice(skill.indexOf('\n## 3. '), skill.indexOf('\n## 4. '));
+  assert.deepEqual(families, [...third.matchAll(/^### (.+)$/gm)].map((match) => match[1]));
+
+  // Every call it names is one the script in Rhino gives.
+  const driver = fs.readFileSync(path.join(TOOL_DIR, 'rhino', 'resolve_report.py'), 'utf8');
+  const context = driver.slice(driver.indexOf('class Context(object):'), driver.indexOf('def script_trace('));
+  const given = [...context.matchAll(/^ {4}def ([a-z][a-z_]*)\(self/gm)].map((match) => match[1]);
+  const named = [...text.matchAll(/\bcontext\.([a-z][a-z_]*)/g)].map((match) => match[1]);
+  assert.ok(named.includes('close_opening') && named.includes('thread') && named.includes('cannot'));
+  for (const name of named) assert.ok(given.includes(name), `prompts/procedures.md names context.${name}, which a script does not get`);
+});
+
 // ---- the sections and their order ----------------------------------------------------------------
 
 test('the sections of a prompt, each in a tag of its own, in their order', () => {
   const prompt = buildResolvePrompt(partsFor(1));
-  assert.deepEqual(tags(prompt), ['resolve_guide', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry']);
+  assert.deepEqual(tags(prompt), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry']);
   assert.ok(prompt.endsWith(`</entry>\n\n${RESOLVE_CLOSING_LINE}\n`));
   assert.equal(RESOLVE_CLOSING_LINE, 'Answer with one Python code block that defines resolve(context), and nothing that has to be read for the script to work.');
   assert.equal(section(prompt, 'resolve_guide'), '# Resolve\n\nWrite one script.');
+  assert.equal(section(prompt, 'procedures'), '# Procedures\n\nTake the next way.');
   assert.equal(section(prompt, 'fit_guide'), '# Fits\n\nOne part keeps its size.');
   assert.doesNotMatch(prompt, /\r/);
   assert.doesNotMatch(prompt, /[ \t]\n/, 'a line of the prompt ends in a space');
@@ -206,7 +244,7 @@ test('what a run has done already, and how the parts are made, come when there i
   assert.doesNotMatch(plain, /done_in_this_run|Made by/);
 
   const later = buildResolvePrompt(partsFor(2, { done: ['Entry 1 (parts/mount.3dm, "outside walls length"): Moved the outside walls out by 0.015 inches.'], process: 'resin' }));
-  assert.deepEqual(tags(later), ['resolve_guide', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'done_in_this_run', 'entry']);
+  assert.deepEqual(tags(later), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'done_in_this_run', 'entry']);
   assert.equal(
     section(later, 'done_in_this_run'),
     'Done earlier in this run\n\nThe models above already hold these changes.\n\n- Entry 1 (parts/mount.3dm, "outside walls length"): Moved the outside walls out by 0.015 inches.',
@@ -432,7 +470,7 @@ test('the prompt of a repair round: everything again, then the script with line 
   const repair = buildResolveRepairPrompt({ ...partsFor(1), script, wrong });
 
   assert.ok(repair.startsWith(first.slice(0, first.length - RESOLVE_CLOSING_LINE.length - 1)), 'a repair prompt starts with everything the first prompt held');
-  assert.deepEqual(tags(repair), ['resolve_guide', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry', 'script_that_failed', 'what_went_wrong']);
+  assert.deepEqual(tags(repair), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry', 'script_that_failed', 'what_went_wrong']);
   assert.equal(
     section(repair, 'script_that_failed'),
     'The script that failed\n\n' +
@@ -449,6 +487,31 @@ test('the prompt of a repair round: everything again, then the script with line 
   assert.ok(repair.endsWith(`</what_went_wrong>\n\n${RESOLVE_REPAIR_CLOSING_LINE}\n`));
   assert.match(RESOLVE_REPAIR_CLOSING_LINE, /^Write the script again so that it runs and passes the checks\./);
   assert.doesNotMatch(repair, new RegExp(RESOLVE_CLOSING_LINE.replace(/[().]/g, '\\$&')));
+});
+
+test('the round after a script gave up: the script that gave up, why, and a request for another way', () => {
+  const script = 'def resolve(context):\n    context.say("The tab stands 0.6665 above the arch.")\n    context.cannot("a box would leave a face on the arch")\n';
+  const first = buildResolvePrompt(partsFor(1));
+  const parts = { ...partsFor(1), script, wrong: ['The script gave up: a box would leave a face on the arch'] };
+  const round = buildResolveRepairPrompt({ ...parts, gaveUp: { reason: 'a box would leave a face on the arch', said: ['The tab stands 0.6665 above the arch.'] } });
+
+  assert.ok(round.startsWith(first.slice(0, first.length - RESOLVE_CLOSING_LINE.length - 1)), 'the round starts with everything the first prompt held');
+  assert.deepEqual(tags(round), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry', 'script_that_failed', 'why_it_gave_up']);
+  assert.match(section(round, 'script_that_failed'), /^The script that gave up\n\nThis script was written for the entry above\. /);
+  assert.equal(
+    section(round, 'why_it_gave_up'),
+    'Why it gave up\n\n' +
+      'It called context.cannot: a box would leave a face on the arch\n\n' +
+      'What it said before it gave up:\n\n- The tab stands 0.6665 above the arch.\n\n' +
+      'Nothing was saved: the models are as the survey above shows them.',
+  );
+  assert.ok(round.endsWith(`</why_it_gave_up>\n\n${RESOLVE_GIVE_UP_CLOSING_LINE}\n`));
+  assert.doesNotMatch(round, /<what_went_wrong>/);
+  assert.match(RESOLVE_GIVE_UP_CLOSING_LINE, /without the line numbers, and nothing that has to be read for the script to work\.$/);
+
+  // A script that said nothing before it gave up, and gave no reason.
+  const bare = buildResolveRepairPrompt({ ...parts, gaveUp: { reason: '', said: [] } });
+  assert.match(section(bare, 'why_it_gave_up'), /^Why it gave up\n\nIt called context\.cannot: no reason given\n\nWhat it said before it gave up:\n\nNothing\.\n/);
 });
 
 test('a repair round after an answer without a script says so in place of the script', () => {

@@ -229,7 +229,7 @@ test('an entry whose affected parts are not known leaves the choice of parts to 
 });
 
 test('the other ways an entry can come out: failed, cannot, a part that may not change, and a failure of the script in Rhino', async (t) => {
-  const { session, root } = await talk(t, 'failed,cannot,refused-part,driver-error');
+  const { session, root } = await talk(t, 'failed,cannot,cannot-final,refused-part,driver-error');
   const files = job(root);
   const listing = () => fs.readdirSync(root, { recursive: true }).sort();
   const before = listing();
@@ -240,7 +240,12 @@ test('the other ways an entry can come out: failed, cannot, a part that may not 
   assert.deepEqual(failed.written, []);
 
   const cannot = (await session.send(files.request, 5000)).reply;
-  assert.deepEqual([cannot.ok, cannot.outcome, cannot.reason], [true, 'cannot', 'the entry asks for a command that opens a window']);
+  assert.deepEqual([cannot.ok, cannot.outcome, cannot.final, cannot.reason], [true, 'cannot', false, 'the entry asks for a command that opens a window']);
+
+  // A script that gives up for good says so: context.cannot(reason, final=True).
+  const final = (await session.send(files.request, 5000)).reply;
+  assert.deepEqual([final.ok, final.outcome, final.final, final.reason], [true, 'cannot', true, 'the part the entry names is not in the folder']);
+  assert.equal(failed.final, false);
 
   const refused = (await session.send(files.request, 5000)).reply;
   assert.equal(refused.outcome, 'failed');

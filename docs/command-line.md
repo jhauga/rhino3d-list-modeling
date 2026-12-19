@@ -107,7 +107,7 @@ What you see in the terminal:
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.3.1):
+Rhino built the list (List Modeling 0.0.0-alpha.3.4.0):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
@@ -440,12 +440,16 @@ node tools/listModeling --resolve C:\Projects\sample\shelf
   replaced. A run writes only inside the folder of the report.
 - A finished entry gets a line `resolved` in the report, and the record of
   the run is in a folder `resolved` beside the report.
+- An entry that failed or could not be done is not tried again on its own.
+  It waits until notes under it in the record say `retry: true`, or
+  `user-resolved: true` when you made the change yourself.
 - Rhino stays open and shows the assembly at the end. `--close` closes it.
 - These options go with it: `-a`, `-m`, `-e`, `--timeout`, `--process`,
   `--repair-rounds`, `--close` and `--dry-run`.
 
 [Resolve](resolve.md) explains all of it: what is sent, how a report is
-written, what is checked, and what to do when an entry fails.
+written, what is checked, what to do when an entry fails, and how to try it
+again.
 
 ## Options
 
@@ -465,7 +469,7 @@ written, what is checked, and what to do when an entry fails.
 | `--resolve [folder]` | Carry out the entries of the folder's `assembly-report.md` in a Rhino the command starts. Also takes the report file itself, or stands alone for the current folder. |
 | `--close` | With `--run`: close Rhino when the model is saved. With `--resolve`: close Rhino when the last entry is done. |
 | `--timeout <seconds>` | How long one AI call may take. The default is 900, and `none` sets no limit. A `prompt.md` can set it with `timeout`. With `--run`: how long Rhino may take. The default is 300. With `--resolve`: how long each AI call and each wait on Rhino may take. The default is `none`, and a report can set it with `timeout`. |
-| `--process <how>` | How the parts are made: `fdm`, `resin` or `none`. With `fdm` or `resin` the AI also gets a text on fits and fasteners. A `prompt.md` or a report can set it with `process`. A resolve run always sends that text. |
+| `--process <how>` | How the parts are made: `fdm`, `resin` or `none`. With `fdm` or `resin` the AI also gets a text on fits and fasteners. A `prompt.md` or a report can set it with `process`. A resolve run always sends that text, and a text on the ways to change solids. |
 | `--no-check` | Do not check the list with the parser. |
 | `--repair-rounds <n>` | How often a list with errors goes back to the AI. The default is 1. With `--resolve`: how often a script that failed goes back. The default is 2. |
 | `--dry-run` | Print what would be sent and the command that would run. Call nothing. With `--resolve`, Rhino is not started either. |
@@ -479,7 +483,7 @@ read it.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | A list was produced. With `--new`: the folder was made. With `--run`: the model was saved. With `--assembly-report`: the report was written. With `--resolve`: every entry left to do was done, also when steps are left for a person, or no entry was left to do. |
+| `0` | A list was produced. With `--new`: the folder was made. With `--run`: the model was saved. With `--assembly-report`: the report was written. With `--resolve`: every entry left to do was done, also when steps are left for a person, or no entry was left to do, or every entry not done waits for notes or was done by hand. |
 | `1` | The run failed: the AI tool failed, took too long, or answered with something that is not a list. With `--run`: Rhino did not build or save the model, or you cancelled the call. With `--resolve`: an entry was not done or could not be done, Rhino or the AI tool failed, the AI tool is not signed in, or you stopped the run with Ctrl+C. |
 | `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. With `--new`: no folder name, or a folder that exists. With `--run`: no checker, no Rhino, no plugin, or a model that exists with nobody at the terminal. In an assembly run: no 3D model among the parts, two parts with one file name, a list named as a sketch, an `assemble` or `type` line with a word it cannot take, or a part that is a list while the checker is not built. With `--assembly-report`: a folder that is not there, or a report that is there already. With `--resolve`: no report, no Rhino, or a report with a problem: no `assembly`, a part that is not found or not a Rhino model, a part to change outside the folder of the report, or a part that Rhino has open. |
 | `3` | The list was written, but the check still finds errors in it. With `--run`: the list has errors, or a file it imports is missing, so it was not built. In an assembly run: a part that is a list has errors or holds no part, so the AI was not asked. |
@@ -636,7 +640,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.3.1", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.4.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended
@@ -663,12 +667,15 @@ its file as well.
 src/resolveReport.mjs    the flow: the report, the settings, each entry, the summary
 src/assemblyReport.mjs   reads a report, finds its paths, judges what may be written
 src/newReport.mjs        --assembly-report: the text of a new report
-src/resolvePrompt.mjs    the prompt of an entry and of a repair round
+src/resolvePrompt.mjs    the prompt of an entry, of a repair round, of a give-up round and of a try again
+src/resolveNotes.mjs     earlier records: the last try of an entry, the notes under it, what changed since
 src/script.mjs           takes the script out of an answer; the guard
 src/rhinoSession.mjs     starts Rhino once, sends requests, waits for replies
 src/resolveRecord.mjs    the record of a run and the marker in the report
 prompts/resolve.md       what the AI is told about writing a script
+prompts/procedures.md    the ways to change solids that are already there
 rhino/resolve_report.py  runs inside Rhino: measures, runs scripts, checks, saves
+rhino/resolve_shapes.py  helpers for scripts: an ISO thread, closing an opening
 ```
 
 Rhino is found and started as for `--run`, once for the whole run, with
@@ -692,7 +699,7 @@ and renamed, so neither side reads half a file.
 | Request | Fields | What the script does | Reply |
 | --- | --- | --- | --- |
 | `survey` | `assembly`, `parts`, `views` (`folder`, `master`) | Opens the assembly and each part with no window (`RhinoDoc.OpenHeadless`) and describes them. For the views it opens the assembly and the master in the window, captures them shaded, and leaves an empty document behind. | `assembly` (`units`, `tolerance`, `placements` with `block`, `file`, `layer`, `name`, `xform`, `box`, and its own objects), `parts` (`units`, `tolerance`, `layers`, `objects`, at most 60), `views` |
-| `entry` | `entry`, `script`, `assembly`, `master`, `parts` (each with `name`, `path`, `mayChange`), `mayChange` (`named` or `any`), `newPartFolder` | Opens the master and the assembly with no window, runs `resolve(context)` of the script, checks the result, and then either saves or throws every document away. | `outcome` (`done`, `failed` or `cannot`), `reason`, `error`, `said`, `handSteps`, `checks`, `changes`, `written` (each with its `backup`), `newParts`, `placed`, `replaced`, `updated` |
+| `entry` | `entry`, `script`, `assembly`, `master`, `parts` (each with `name`, `path`, `mayChange`), `mayChange` (`named` or `any`), `newPartFolder` | Opens the master and the assembly with no window, runs `resolve(context)` of the script, checks the result, and then either saves or throws every document away. | `outcome` (`done`, `failed` or `cannot`), `reason`, `final` (with `cannot`: no other way can work), `error`, `said`, `handSteps`, `checks`, `changes`, `written` (each with its `backup`), `newParts`, `placed`, `replaced`, `updated` |
 | `stop` | `close`, `open` | Ends Rhino, or opens the assembly in the window and ends the script. | the common fields |
 
 The script looks for a request every 0.2 seconds and calls `RhinoApp.Wait()`
@@ -708,8 +715,11 @@ A script is run with `exec` in a namespace that holds `Rhino`, `System` and
 `assembly`, `part(name)`, `look(name)`, `new_part(file_name)`,
 `placement(name)`, `placements(name)`, `place(...)`, `replace(...)`,
 `objects(doc)`, `layer_of(doc, item)`, `layer(doc, path)`, `units(doc)`,
-`tolerance(doc)`, `say(text)`, `hand_step(text)`, `cannot(reason)` and
-`command(doc, macro)`. `prompts/resolve.md` describes each one to the AI, and
+`tolerance(doc)`, `say(text)`, `hand_step(text)`, `cannot(reason, final)`,
+`command(doc, macro)`, `close_opening(brep, tolerance, removed)` and
+`thread(start, end, diameter, pitch, inside, clearance, tolerance)`; the last
+two come from `rhino/resolve_shapes.py`. `command` refuses the commands of a
+plug-in that does not ship with Rhino. `prompts/resolve.md` describes each one to the AI, and
 `test/resolvePrompt.test.mjs` fails when that text and the script inside
 Rhino name different ones.
 
@@ -756,15 +766,18 @@ in the list.
 which reads the session, says it is ready and answers each request.
 `_LIST_MODELING_FAKE_RHINO` gives it one word for each request, with commas
 between them: `survey`, `done`, `done-hand-step`, `failed`, `cannot`,
-`refused-part`, `driver-error`, `no-reply`, `end` or `bad-reply`, and as a
-first word `not-ready` or `end-at-start`. `test/resolveRun.test.mjs` runs
-whole resolve runs against it and the stand-in AI.
+`cannot-final`, `refused-part`, `driver-error`, `no-reply`, `end` or
+`bad-reply`, and as a first word `not-ready` or `end-at-start`.
+`test/resolveRun.test.mjs` runs whole resolve runs against it and the
+stand-in AI, and `test/resolveRetry.test.mjs` runs whole runs over the
+record of an earlier run and the notes a person wrote in it.
 `test/assemblyReport.test.mjs` covers the report, its paths and what may be
 written, `test/newReport.test.mjs` covers `--assembly-report`,
 `test/script.test.mjs` the script and the guard,
 `test/resolvePrompt.test.mjs` the prompts, `test/rhinoSession.test.mjs` the
-files the two sides share, and `test/resolveRecord.test.mjs` the record and
-the marker.
+files the two sides share, `test/resolveRecord.test.mjs` the record and
+the marker, and `test/resolveNotes.test.mjs` how earlier records and their
+notes are read.
 
 The `run` suite of `tests/run-tests.ps1` calls `--run` for real, in a Rhino it
 starts and closes. The `resolve` suite, on request, builds stand-in parts of

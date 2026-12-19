@@ -1,4 +1,4 @@
-# List Modeling: List From Image and Assemble
+# List Modeling: List From Image, Assemble and Resolve
 
 How the two AI features of this repository work, how to give them what
 they need to get sizes and fits right, how to read what they write, and
@@ -17,6 +17,7 @@ it has moved on.
 7. Reviewing a list the AI wrote
 8. Assemble: placing parts
 9. Tests and house rules
+10. Resolve: changing parts from an assembly report
 
 ## 1. The two features
 
@@ -546,7 +547,8 @@ that leads into it. Move the opening's cutter above the inner solid.
   (name the file; with Node.js 24 a folder after `--test` fails). It ties
   the M3 line of `SKILL.md` to the script. The tool suite's
   `test/fit.test.mjs` reads the script, so it needs this folder.
-- Git tracks this skill's folder and nothing else of `.claude/`.
+- Git tracks this skill's folder and the `3d-printing` skill's folder, and
+  nothing else of `.claude/`.
 - Before trying anything by hand that saves the AI tool, model or effort, set
   `_LIST_MODELING_HOME` to a scratch folder so the owner's settings are not
   touched.
@@ -560,3 +562,72 @@ that leads into it. Move the opening's cutter above the inner solid.
 - Companion skills in `.claude/skills/`, kept locally and not in git:
   `rhino3d-scripts` before a script Rhino runs, `rhino3d-plugins` before
   plugin code.
+
+## 10. Resolve: changing parts from an assembly report
+
+Written for `0.0.0-alpha.3.4.0`. `listModeling --assembly-report <folder>`
+writes `assembly-report.md` beside an assembly: a person lists, by section,
+each change (`master`, `issue`, `do`, `affected parts`, and a `process`
+line for the whole report). `listModeling --resolve <folder>` asks the AI
+tool for one Rhino script per entry not yet marked `resolved`, runs each in
+one Rhino, backs a model up before replacing it, and writes a record in
+`resolved/<stamp>/` (`resolution.md`, the prompts, the scripts, the survey
+of each try).
+
+```text
+node tools/listModeling --assembly-report C:\Projects\sample\shelf
+node tools/listModeling --resolve C:\Projects\sample\shelf --dry-run   (the prompts; no AI call)
+node tools/listModeling --resolve C:\Projects\sample\shelf
+```
+
+| Path | What it is |
+| --- | --- |
+| `docs/resolve.md`, `docs/resolve_quickstart.md`, `docs/resolve_cheatsheet.md` | The user pages |
+| `tools/listModeling/src/assemblyReport.mjs` | The report template, with its `process` line |
+| `tools/listModeling/src/resolveReport.mjs` | The run: which entries run, wait or are marked by hand, tries, repair rounds, the give-up round |
+| `tools/listModeling/src/resolvePrompt.mjs` | The prompt of a try, a repair round and a retry |
+| `tools/listModeling/src/resolveRecord.mjs` | The record `resolution.md` and its outcomes |
+| `tools/listModeling/src/resolveNotes.mjs` | Reads a person's retry notes from the records |
+| `tools/listModeling/rhino/resolve_report.py` | The driver inside Rhino: surveys, runs a script with a `context`, checks and writes |
+| `tools/listModeling/rhino/resolve_shapes.py` | `close_opening` and `thread` for the `context` |
+| `tools/listModeling/prompts/resolve.md` | What the AI is told: the `context` calls and the rules |
+| `tools/listModeling/prompts/procedures.md` | The families of `references/changing-solids.md`, short, for a script |
+| `tools/listModeling/prompts/fit.md` | Sent too; its Threads section holds the `3d-printing` skill's joint rule |
+| `tests/resolve/` | The `resolve` suite: lists for the stand-in parts, the report, the stand-in AI's answers in call order, `check.mjs` |
+
+The prompt of a try: `resolve_guide` (`resolve.md`), `procedures`
+(`procedures.md`), `fit_guide` (`fit.md`), the assembly, the parts with
+their object ids, the views to open, the report, what was done earlier in
+the run, the entry, and the process line. A repair round adds the script
+that failed and what went wrong; a give-up round (after `context.cannot`)
+adds why it gave up and asks for another procedure; a retry adds the
+earlier try, the person's notes, the entries the notes name, and what
+changed in the parts since.
+
+Retry notes: a person writes bullets under an entry of a run's
+`resolution.md` (`retry: true`, `do:`, `user-support:`, `user-resolved:
+true`, `history:` linking a heading under `## User Resolved` with a command
+history and pictures). An entry that could not be done or failed waits
+until its notes ask for a retry; `user-resolved: true` marks it resolved by
+hand with no AI call. A person's way reaches the AI as one idea among the
+procedures, never as the rule (section 4 of `references/changing-solids.md`).
+
+Rules for changing the resolve texts:
+
+- `prompts/guide.md` is not part of a resolve run and is not changed for
+  it. Advice for resolve scripts goes in `resolve.md` (the context and the
+  rules), `procedures.md` (how to change solids) or `fit.md` (numbers).
+- The family headings of `procedures.md` are the family headings of
+  section 3 of `references/changing-solids.md`; a tool test fails when they
+  differ. Change a family in both.
+- Every `Rhino.` name in `procedures.md` and `resolve.md` must exist in
+  RhinoCommon; the `resolve` suite checks it by reflection inside Rhino.
+- No text names a plug-in. The driver refuses commands of plug-ins that do
+  not ship with Rhino (they may open a window nobody answers) and commands
+  that open or save models.
+- `fit.md`'s numbers stay those of `scripts/fit-calc.mjs`
+  (`test/fit.test.mjs`); its Threads section follows the `3d-printing`
+  skill (`references/fasteners-and-threads.md` section 1).
+- `-Suite resolve` runs the stand-in report in a real Rhino with a stand-in
+  AI; it runs only when named. A live run with a real AI tool costs money
+  for every call.

@@ -53,6 +53,26 @@ gives other sizes.
 - Name a part after what it holds: "Clearance M3", "Nut Trap M4",
   "Insert Holes M3".
 
+## Threads
+
+Which joint holds a thread depends on the screw and on how the part is
+made. Without a "Made by" line, take the FDM rule and say so.
+
+- FDM: a modeled thread only from M5 or #10 up, best from M8 with the
+  coarse pitch. Under that, the part that holds the thread gets the
+  thread-forming pilot of the table above, or an insert hole or a nut pocket
+  when the description asks for one. For a screw the table does not hold,
+  the pilot is about 0.8 x the screw's diameter, the figure of the
+  3d-printing skill for screws made for plastics: a 2-56 screw, 0.086 in
+  across, gets about 0.069 in.
+- Resin: a modeled thread when the description asks for one, after a print
+  of a fit test.
+- The part the screw passes through gets the clearance hole either way.
+- A screw already placed in a model gives the place, the axis and the size
+  of its hole. It stays where it is.
+- Say which joint you chose and why, such as "2-56 in an FDM part: a pilot
+  hole for a thread-forming screw; a modeled thread under M5 does not print".
+
 ## Walls and edges
 
 - Leave at least 0.8 mm of wall after every opening, 1.2 mm where it

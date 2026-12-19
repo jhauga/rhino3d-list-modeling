@@ -95,6 +95,21 @@ test('the fastener table of fit.md is the skill\'s, screw by screw, for FDM', ne
   }
 });
 
+test('the Threads section of fit.md gives the joint the 3d-printing skill gives', () => {
+  const text = fs.readFileSync(FIT_FILE, 'utf8').replace(/\r\n/g, '\n');
+  const start = text.indexOf('\n## Threads\n');
+  assert.notEqual(start, -1, 'fit.md has no Threads section');
+  const end = text.indexOf('\n## ', start + 1);
+  const threads = text.slice(start, end === -1 ? undefined : end).replace(/\s+/g, ' ');
+  assert.match(threads, /Without a "Made by" line, take the FDM rule and say so\./);
+  assert.match(threads, /FDM: a modeled thread only from M5 or #10 up, best from M8 with the coarse pitch\./);
+  assert.match(threads, /thread-forming pilot of the table above, or an insert hole or a nut pocket/);
+  // The one number the table does not give is named with its source.
+  assert.match(threads, /about 0\.8 x the screw's diameter, the figure of the 3d-printing skill for screws made for plastics/);
+  assert.match(threads, /Resin: a modeled thread when the description asks for one/);
+  assert.match(threads, /A screw already placed in a model gives the place, the axis and the size of its hole\. It stays where it is\./);
+});
+
 test('the hexagon divisor of fit.md is the square root of 3', () => {
   const text = fs.readFileSync(FIT_FILE, 'utf8').replace(/\s+/g, ' ');
   const divisors = [...text.matchAll(/divided by (\d+\.\d+)|\/ (\d+\.\d+)/g)].map((match) => Number(match[1] ?? match[2]));

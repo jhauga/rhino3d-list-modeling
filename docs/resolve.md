@@ -38,9 +38,14 @@ and `--resolve` carries a report out. Its other jobs are on the
 6. The command runs the script in Rhino, and Rhino checks what it did.
 7. When the result is good, each changed part is backed up and then
    replaced. When it is not, the error goes back to the AI, which tries
-   again.
+   again. When the script gives up, the AI is asked once more for another
+   way.
 8. The entry gets a line `resolved` in your report, and the run writes down
    what it did.
+
+An entry that could not be done waits in later runs until you write notes
+for it in the record: how to try it again, or that you did it yourself. See
+[Trying an entry again](#trying-an-entry-again).
 
 Example: the arm of a bracket has to be 20 mm longer, and the shelf it
 carries has two slots that must move with it. You write that as one entry.
@@ -65,7 +70,11 @@ your computer.
   - six pictures: the assembly from four sides, and the part the entry
     starts in from two;
   - your whole report, and the entry itself, word for word;
-  - a text on how to write the script, and the text on fits and fasteners.
+  - a text on how to write the script, a text on the ways to change solids
+    that are already there, and the text on fits and fasteners;
+  - for an entry you asked to try again: the last try and its script, your
+    notes, the histories and pictures they name, and what changed in the
+    parts since (see [What a try again sends](#what-a-try-again-sends)).
 - The file names of the parts are sent, and their paths from the folder of
   the report (`parts/bracket.3dm`). The path of that folder is not.
 - The six pictures are kept in a new temporary folder while an entry is
@@ -243,6 +252,11 @@ the report apply to its runs. For each one the first of these wins: the
 option on the command line, the line in the report, your saved settings, the
 default. A `prompt.md` in the folder is not read by a resolve run.
 
+`process` says how the parts are made: `fdm` (a printer that lays down
+melted plastic), `resin`, or `none`. It sets the clearances the AI uses and
+the joint that holds a screw (see [Steps left for a person](#steps-left-for-a-person)).
+A report without the line is treated as FDM for threads, and the AI says so.
+
 ## Making a report to fill in
 
 ```text
@@ -254,6 +268,8 @@ Without a folder it uses the folder you are in.
 
 - The lines `ai-tool`, `model` and `effort` are filled in from `-a`, `-m`
   and `-e` when you give them, and from your saved settings otherwise.
+- `process` is filled in with `fdm`, with a note under the settings. Change
+  it to `resin` or `none` when that is how your parts are made.
 - `assembly` is filled in with `assembly.3dm` when the folder holds one, or
   with the only Rhino model in the folder.
 - A note lists the parts the assembly links, ready to copy into an entry.
@@ -274,8 +290,10 @@ Without a folder it uses the folder you are in.
 
    You should see `Dry run: Rhino is not started, no AI tool is asked and
    nothing is written.` Under it are each entry with the parts that were
-   found for it, the files that could be replaced with the place of each
-   backup, the settings, and the text the AI would get for the first entry.
+   found for it and what an earlier record says of it (to do, to do again
+   with your notes, waiting, or resolved by hand), the files that could be
+   replaced with the place of each backup, the settings, and the text the AI
+   would get for the first entry that runs.
 4. Carry the report out:
 
    ```text
@@ -312,7 +330,10 @@ Everything a run writes is in the folder of the report.
 | A new part | Beside the master | When the script made one. |
 | The assembly | The assembly's own file, with its own backup | When a part it shows was replaced, or the script put a part in, swapped one or moved one. |
 | The record | `resolved/2026-01-15-143000/`: the day and time the run started | During the run. |
-| The line `resolved` | In `assembly-report.md`, under the entry | When the entry is done. |
+| What Rhino measured | `entry-1.try-1.survey.json` in the record | Before each try. A later try again compares with it. Parts are named by their path from the folder of the report. |
+| Your notes, carried forward | Under the entry in `resolution.md` of the new record | When an entry was tried again with notes. |
+| The pictures of your notes | `img/` in the new record | The same. |
+| The line `resolved` | In `assembly-report.md`, under the entry | When the entry is done, or when you said you did it by hand. |
 
 The record holds `resolution.md`, a copy of the report as it was, every
 prompt and every script: `entry-1.try-1.prompt.md` for what the AI tool was
@@ -322,12 +343,36 @@ script says it changed, each file that was replaced with its backup, its
 size before and after, how many tries it took, and what the AI tool reports
 of its time and cost.
 
+The outcome of an entry in `resolution.md` is one of these:
+
+| Outcome | What it means |
+| --- | --- |
+| `done` | The parts are changed and backed up. |
+| `done with hand steps` | The same, with steps left for you. |
+| `failed` | Every try ran, and every script failed. |
+| `could not be done` | A script gave up, and the try after it did too, or it said nothing else could work. |
+| `waiting` | An earlier run could not do it, and no note asked for a retry. The reason names that run's record. |
+| `done by hand` | Your note says you did it yourself. |
+| `not done` | A stop or an error ended the run during this entry. |
+| `skipped`, `not reached` | Resolved before, or the run ended before it. |
+
+Under each entry that could not be done or failed, a note inside `<!--` and
+`-->` lists what you can write for another try, and a note at the end of the
+file says how to keep a history of your own. The command never reads these
+notes as yours.
+
 A done entry looks like this in the report:
 
 ```text
 - master: parts/bracket.3dm
   - issue: the arm is too short for the new shelf
   - resolved: 2026-01-15 14:30, resolved/2026-01-15-143000/resolution.md
+```
+
+An entry you did yourself gets `by hand`, and the record where you said so:
+
+```text
+  - resolved: 2026-01-16 09:05, by hand, resolved/2026-01-15-143000/resolution.md
 ```
 
 - **A resolved entry is skipped** by the next run, with a note. That is how
@@ -341,16 +386,29 @@ A done entry looks like this in the report:
 ## Steps left for a person
 
 Some steps cannot run with nobody at the screen. A Rhino command that opens
-a window waits for somebody to answer it. The thread tool BoltGen is one:
-its command opens a window for the thread's size.
+a window waits for somebody to answer it, and the commands of plug-ins often
+do, such as a thread tool asking for the thread's size.
 
 - A script may run a Rhino command only in the form that asks at the command
   line, written with a dash (`_-Fillet`).
-- The commands of BoltGen are refused, and so are commands that open, save
-  or close a model.
+- The commands of plug-ins that do not come with Rhino are refused, and so
+  are commands that open, save or close a model. A plug-in that a report
+  names is not used: the AI does the same with Rhino's own tools, or leaves
+  it as a step for you.
 - The AI is told to do what it can in such a case and to leave the rest as a
-  step for a person. For a thread in a printed part, that is often a pilot
-  hole of the right size and a note to cut the thread by hand.
+  step for a person.
+
+Screw holes and threads follow the `3d-printing` skill of this repository
+(a set of instructions the AI reads):
+
+| The part is made | A thread under M5 (or #10) | M5 and up |
+| --- | --- | --- |
+| `fdm`, or no `process` line | A pilot hole for a thread-forming screw (a screw that cuts its own thread), or an insert hole or a nut pocket when the entry asks for one | A modeled thread prints, best from M8 with the coarse pitch |
+| `resin` | A modeled thread when the entry asks for one, after a print to test the fit | The same |
+
+The part the screw passes through gets a clearance hole either way. A screw
+you placed in a model shows where the hole goes and how big it is, and it
+stays where it is. The script says which joint it chose and why.
 
 A step left for a person is in the summary of the run and in the record.
 The entry counts as done, and its line in the report ends with
@@ -366,6 +424,11 @@ The entry counts as done, and its line in the report ends with
   the line that failed and the error, and writes a new one. That makes up to
   three tries for an entry. `--repair-rounds 0` allows no second try, and a
   higher number allows more.
+- **A script that gives up gets one more try.** When it says no way it knows
+  fits, the AI gets the script and why it gave up, and is asked for another
+  way. That try is one of the repair rounds. A second give-up ends the entry,
+  and so does a script that says nothing else can work, such as when a part
+  the entry names is missing.
 - When a limit runs out, the run stops. With `--close` the Rhino it started
   is closed. Without, Rhino stays open so you can see what it waited for.
 - **Ctrl+C stops a run at any time.** An AI call is stopped, and Rhino is
@@ -405,11 +468,14 @@ try. An entry ends in one of these ways:
 | --- | --- | --- |
 | `done` | The parts are changed and backed up. | Look at the parts in Rhino. |
 | `done`, with steps left for a person | The same, and the record lists what is left. | Do those steps by hand. |
-| `Entry 2 was not done after 3 tries` | Every script failed. Nothing was changed. | Read the errors in `resolution.md`, say more in the entry, and run again. |
-| `the entry cannot be done`, with a reason | The script itself said so. Nothing was changed, and it is not tried again. | Read the reason. Change the entry, or do it by hand. |
+| `Entry 2 failed after 3 tries` | Every script failed. Nothing was changed. | Read the errors in `resolution.md`, and write notes for another try. |
+| `which gave up: ... Asking once more for a script that takes another way.` | The script said no way it knows fits. The AI is asked once for another way. | Wait for the next try. |
+| `the entry cannot be done`, with a reason | The script gave up again, or said nothing else can work. Nothing was changed. | Read the reason. Write notes for another try, or do it by hand. |
 
-A run goes on with the next entry after one that was not done. What helps
-most when an entry fails:
+A run goes on with the next entry after one that was not done. An entry that
+failed or could not be done waits in the next runs until you write notes for
+it: see [Trying an entry again](#trying-an-entry-again). What helps most when
+an entry fails:
 
 | Try | Why |
 | --- | --- |
@@ -424,12 +490,140 @@ report, when the report has no `assembly`, when a part is not found or is
 not a Rhino model, when a part to change lies outside the folder of the
 report, or when Rhino has a part open.
 
+## Trying an entry again
+
+An entry that failed or could not be done is not tried again on its own,
+because every try is another call to the AI service. It waits until you say
+how to try it. You say that in the record of the run that tried it: notes
+under the entry in that run's `resolution.md`. The next run reads them.
+
+1. Open the folder `resolved` beside your report, then the newest folder in
+   it, then `resolution.md`.
+2. Find the entry, such as `## Entry 2: parts/bracket.3dm`. Under it is a
+   note between `<!--` and `-->` that lists what you can write.
+3. Under the entry's `outcome` line, add your notes as bullets, set in by two
+   spaces:
+
+   ```text
+   ## Entry 2: parts/bracket.3dm
+
+   - issue: the tab at the top is no longer needed
+   - outcome: could not be done (a box around the tab would leave a face on the round arch)
+     - retry: true
+     - do: take the faces of the tab out with the face of the arch under it,
+       and close the shell from the arch's own surface
+     - user-support: two M3 screws are placed in bracket.3dm on the layer Screws
+     - history: [tab off by hand](#tab-off-by-hand)
+   ```
+
+4. Save the file.
+5. Run `--resolve` again. You should see
+   `Entry 2 is tried again: resolved/2026-01-15-143000/resolution.md asks for it.`
+
+What the next run does with each entry it finds in an earlier record:
+
+| What the entry's last try was | What you wrote under it | What the next run does |
+| --- | --- | --- |
+| Not tried, not reached, or cut short by a stop or an error | anything | Runs it, as before. |
+| `failed` or `could not be done` | nothing | Lets it wait. It says `Entry 2 waits: it could not be done in resolved/.../resolution.md. To try it again, add - retry: true under it there, with what to do differently.` and asks no AI. |
+| any | `- retry: true` | Tries it again, with every note you wrote. |
+| any | `- user-resolved: true` | Marks it resolved `by hand` in the report. It asks no AI and changes no model. |
+
+When every entry that is left waits or was done by hand, the run marks those,
+starts no Rhino, asks no AI, and ends with exit code 0.
+
+The lines you can write:
+
+| Line | What it means |
+| --- | --- |
+| `retry: true` | Try this entry again. `yes` works too. |
+| `do: ...` | What to do differently. |
+| `user-support: ...` | What you added to the models to help, and where: a screw where a hole goes, a curve to follow. |
+| `history: [heading](#heading)` | A heading under `## User Resolved` at the end of the file, where you kept how you worked by hand. |
+| `image: img/shot.png` | A picture to send, from the folder of the record. |
+| `user-resolved: true` | You made the change yourself. `resolved by hand: true` works too. |
+| Any other line | Sent to the AI word for word. |
+
+- Notes can be nested, and a long note can go on onto a second line set in
+  under it.
+- Capital letters, spaces, hyphens and underscores in the name of a line do
+  not matter, as in the report.
+- The run finds an entry's last try by its master and its first issue, in
+  the newest record that has it. Renumbering the report does not lose it.
+- Notes inside `<!--` and `-->`, and lines that start with `()->`, are for
+  you and are not read.
+
+### Showing how you did it by hand
+
+When you changed a part by hand and want the AI to learn from it, keep how
+you worked at the end of `resolution.md`, under a heading `## User Resolved`:
+
+~~~text
+## User Resolved
+
+### Tab off by hand
+
+- [split.png](img/split.png)
+- [patched.png](img/patched.png)
+
+```text
+Command: _Split
+-- ECHO img/split.png --
+Command: _EdgeSrf
+-- ECHO img/patched.png --
+Command: _Join
+```
+~~~
+
+1. Put your pictures in a folder `img` beside `resolution.md`.
+2. In Rhino, press F2 to see the command history, copy the lines you need,
+   and paste them into a code block under your heading.
+3. Where you took a picture, add a line such as `-- ECHO img/split.png --`.
+4. Link the heading from a note under the entry:
+   `- history: [tab off by hand](#tab-off-by-hand)`. The part after `#` is
+   the heading in lower case, with hyphens for spaces.
+
+The AI gets your way as one idea among the ways it knows to change a solid.
+It takes your way when the part is like yours, and another way when that
+fits better.
+
+### What a try again sends
+
+On top of what every entry sends (see
+[What is sent, and to whom](#what-is-sent-and-to-whom)):
+
+- what came of the last try and its script, with the words "This approach
+  did not work. Do not repeat it unless the notes say to.";
+- your notes, word for word, and each history they link;
+- the pictures your notes and histories name: PNG, JPEG, GIF or WebP files
+  inside the folder of the report, at most 5 MB each and 8 in all. They are
+  copied into the temporary folder beside the six views. A picture that is
+  left out is named in the run and in the record, with why;
+- an entry your notes name, such as "as Entry 1 did", with what came of it
+  and its script, up to two;
+- what changed in the parts since the last try began: objects that are new,
+  changed or gone, such as screws you placed.
+
+Your notes, histories and pictures go to the AI service like the rest of the
+entry. A try again costs about what a first try costs, plus your notes and
+pictures, and a try that fails can go back to the AI as any try can.
+
+### What the new record keeps
+
+The run that tries an entry again copies your notes into its own record,
+under `- notes used: from resolved/2026-01-15-143000/resolution.md`, without
+the `retry` line. It copies the histories under its own `## User Resolved`,
+with their pictures in its own `img`. So the newest record always holds the
+notes to edit: when the entry fails again, add a new `- retry: true` there.
+
 ## What it does not do
 
 - **It does not ask before a script runs.** `--dry-run` shows what would be
   asked, and the record shows what ran.
 - **It does not pick one entry.** A run carries out every entry that has no
-  `resolved` line, from the top down.
+  `resolved` line, from the top down, except one that waits for your notes.
+- **It does not try a failed entry again by itself.** Every try costs a
+  call, so it waits for `- retry: true` in the record.
 - **It does not check that parts do not run into each other.** Look at the
   assembly.
 - **It does not answer windows.** A command that opens one is left as a step

@@ -22,7 +22,7 @@
 
 - master: parts/housing.3dm
   - issue: hole threading
-    - do: use boltGen (installed plugin) then scale 2D threads and booleanDiff to make threads for each hole relative to holes radius/diameter
+    - do: make threaded holes for the screws that join the shells, as the 3d-printing skill gives them for this screw size
   - affected parts:
     - unknown (maybe none)
 
@@ -43,3 +43,17 @@
     - do: extend mount holes of circuit so as to give more gap for lcd
   - affected parts:
     - unknown
+
+## Slide
+
+- master: parts/mount.3dm
+  - issue: the front edge of the slide is sharp
+    - do: round the front edge of the mount slide by 1 mm
+  - affected parts:
+    - none
+
+- master: parts/mount.3dm
+  - issue: the slide needs a stop at its back end
+    - do: add a stop block at the back end of the mount slide, 2 mm tall
+  - affected parts:
+    - none

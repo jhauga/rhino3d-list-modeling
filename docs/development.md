@@ -20,14 +20,19 @@ tools/listModeling/           Command line tool (Node.js): a list from a picture
   src/assemble.mjs            An assembly run: parts and sketches, the list parts, the paths in the list
   src/assemblyReport.mjs      A report of changes to an assembly: its entries, its paths, what a run may write
   src/resolveReport.mjs       A resolve run: one entry after the other, with the AI tool and one Rhino
-  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and how to write a script for a resolve run
+  src/resolveNotes.mjs        A resolve run: reads earlier records, the last try of an entry and the notes a person wrote under it
+  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and for a resolve run how to write a script and the ways to change solids (procedures.md)
   rhino/run_list.py           The script that builds a list inside Rhino for --run
   rhino/resolve_report.py     The script that measures, runs scripts, checks and saves inside Rhino for --resolve
+  rhino/resolve_shapes.py     Helpers resolve_report.py hands to a script: an ISO thread, and closing an opening in a solid
 tools/listCheck/              Console program that checks a list with the plugin's parser
 tests/                        Unit, tool, smoke, regression, UI and run suites, and three that run on request
   fixtures/imports/           The files the fixture imports.md brings in: a list and a STEP file
-  resolve/electronics/        The resolve suite's example: lists of stand-in parts, the list of their assembly, a report, and the answers of a stand-in AI
-  resolve/check.mjs           Reads what a resolve run left and says what holds
+  resolve/electronics/        The resolve suite's example: lists of stand-in parts, the list of their assembly, a report, the answers of a stand-in AI for two runs, and a person's notes for the second
+  resolve/check.mjs           Reads what a resolve run left and says what holds; --retry for the second run
+  resolve/add-notes.mjs       Writes the notes into the record of the first run, as a person would
+  resolve/add-screw.py        Places a screw in a part between the two runs, in Rhino
+  resolve/shapes-check.py     Checks the helpers of resolve_shapes.py in Rhino
   resolve/built/, ported/     Models of the resolve suite and of a working example; git ignores both
 docs/                         The documentation site: install, usage, syntax, command line, List From Image, Assemble, Resolve, development, roadmap and sibling compatibility
   _config.yml                 The site's title, description and theme
@@ -40,7 +45,8 @@ docs/                         The documentation site: install, usage, syntax, co
   assets/                     Images, the top bar's stylesheet and other files the site links to
 .github/workflows/pages.yml   Builds docs/ and deploys it to GitHub Pages on every push to main
 examples/                     Ready-to-run lists
-.claude/skills/rhino3d-modeling/  The modeling skill for AI agents; the one folder of .claude/ that git tracks
+.claude/skills/rhino3d-modeling/  The modeling skill for AI agents
+.claude/skills/3d-printing/   The printing skill for AI agents; with the modeling skill, the only folders of .claude/ that git tracks
 manifest.yml                  yak package manifest
 ```
 
@@ -70,34 +76,52 @@ Three more suites run only when they are named. `progress` grades the list in
 real AI tool make lists from the test images, which costs usage, and builds
 them in Rhino. `resolve` builds the stand-in parts of
 `tests/resolve/electronics` and their assembly from lists, then calls
-`listModeling --resolve` on them for real: Rhino runs six scripts that a
-stand-in AI gives from the repository, and `tests/resolve/check.mjs` reads
-the report, the record, the backups and the models that are left. It calls
-no AI and starts Rhino eleven times. See
+`listModeling --resolve` on them twice for real. In the first run Rhino runs
+the scripts that a stand-in AI gives from the repository, three entries give
+up, and `tests/resolve/check.mjs` reads the report, the record, the backups
+and the models that are left. `tests/resolve/add-notes.mjs` then writes a
+person's notes into that record and `tests/resolve/add-screw.py` places a
+screw, and the second run tries one entry again with the notes, marks one
+resolved by hand and lets one wait; `check.mjs --retry` reads what it left.
+Last, `tests/resolve/shapes-check.py` checks the helpers of
+`rhino/resolve_shapes.py` in Rhino. It calls no AI and starts Rhino fourteen
+times. See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
 for the layout, the golden file workflow and the two checks that have to be
 done by hand.
 
 ## Skills for AI agents
 
-`.claude/skills/rhino3d-modeling/` is a skill: instructions and reference
-files that an AI coding agent, such as Claude Code, loads when a task matches
-its description. It holds the modeling knowledge that List From Image and
-Assemble rest on: Rhino object types and commands, fits for 3D printed parts,
-fastener sizes, and list recipes that cut those features.
+A skill is instructions and reference files that an AI coding agent, such
+as Claude Code, loads when a task matches its description. The repository
+has two:
+
+- `.claude/skills/rhino3d-modeling/` holds the modeling knowledge that List
+  From Image, Assemble and Resolve rest on: Rhino object types and commands,
+  fits for 3D printed parts, fastener sizes, list recipes that cut those
+  features, and the ways to change a solid that is already there.
+- `.claude/skills/3d-printing/` holds what prints on FDM and resin printers,
+  which joint suits a screw size, a Rhino script for ISO threads, molded part
+  features with STL assets, and exporting and checking STL or 3MF from Rhino.
 
 ```text
 .claude/skills/rhino3d-modeling/
-  SKILL.md                    When to use it, the method, fits, fasteners, the two AI features
-  references/                 Fits, fasteners, Rhino objects and commands, this repository
+  SKILL.md                    When to use it, the method, fits, fasteners, the AI features, changing solids
+  references/                 Fits, fasteners, Rhino objects and commands, changing solids, this repository
   scripts/fit-calc.mjs        Sizes for a fit or a screw, with the list lines; no dependencies
   scripts/fit-calc.test.mjs   Its own node --test file
   evals/                      Three test cases: prompt.md, case.yaml and graders/ each
+.claude/skills/3d-printing/
+  SKILL.md                    When to use it, clearances by process, joints for screws, part features, export
+  references/                 Fasteners and threads, plastic part design, Rhino, a glossary
+  scripts/rhino-thread.py     An ISO thread in Rhino 8, run in the Script Editor
+  scripts/check-stl.py        Checks an exported STL
+  assets/                     15 STL files of part features
 ```
 
-- Git tracks this folder only. The rest of `.claude/` is local working
+- Git tracks these two folders only. The rest of `.claude/` is local working
   material and stays ignored: `.gitignore` ignores `.claude/*` and
-  `.claude/skills/*`, and brings the one folder back with `!` rules.
+  `.claude/skills/*`, and brings the two folders back with `!` rules.
 - `scripts/fit-calc.mjs` is the one source of the fit and fastener numbers.
   It prints them (`node .claude/skills/rhino3d-modeling/scripts/fit-calc.mjs screw M3`)
   and exports `FITS`, `METRIC`, `INCH` and `screwSizes(name, process)`.
@@ -106,12 +130,28 @@ fastener sizes, and list recipes that cut those features.
   `tools/listModeling/test/fit.test.mjs` fails on any number that differs,
   with the row and both values, so the tool suite needs the skill folder.
   Change a number in the skill and in `fit.md` together.
+- `tools/listModeling/test/skills.test.mjs` keeps the two skills in step:
+  the clearance holes, tap drills, nuts, heads, inserts, inch screws, pilot
+  holes and FDM fits of `3d-printing` against `fit-calc.mjs`, the box of
+  each STL asset against its table, the links and plain ASCII of every text,
+  and the thread between the `# --- thread: begin ---` and
+  `# --- thread: end ---` lines of `scripts/rhino-thread.py`, which must be
+  the same text as in `rhino/resolve_shapes.py`. Change the thread in both.
+- `tools/listModeling/prompts/procedures.md`, the ways to change solids that
+  a resolve run sends, is the short form of the modeling skill's
+  `references/changing-solids.md`. `resolvePrompt.test.mjs` checks that it
+  is plain ASCII and short, has the families of that file, and names only
+  `context` calls a script gets.
+- `tools/listModeling/test/noPlugin.test.mjs` fails when any tracked text
+  names the thread plug-in that resolve runs once used. Resolve uses Rhino's
+  own tools and `context.thread`.
 - The skill's own test is not part of a suite:
   `node --test .claude/skills/rhino3d-modeling/scripts/fit-calc.test.mjs`.
   Name the file: with Node.js 24, a folder after `--test` is read as a file.
-- The AI tool that List From Image and Assemble start does not read the
-  skill. It works in a temporary folder that holds copies of the inputs and
-  nothing else; what it needs from the skill reaches it as `fit.md`.
+- The AI tool that List From Image, Assemble and Resolve start does not read
+  the skills. It works in a temporary folder that holds copies of the inputs
+  and nothing else; what it needs from them reaches it as `fit.md` and, in a
+  resolve run, `procedures.md`.
 
 ## A resolve run in Rhino
 
@@ -136,9 +176,10 @@ What to know before changing the script:
 
 - A script error inside `exec` is caught and becomes a reply. An error
   outside `try` ends in a window that waits for a person.
-- The four commands of the BoltGen plug-in open a window, so
-  `context.command` refuses them, together with the commands that open,
-  save or leave a model.
+- A command of a plug-in that does not ship with Rhino may open a window,
+  so `context.command` refuses it (`plugin_commands()` reads them once from
+  Rhino's list of installed plug-ins), together with the commands that
+  open, save or leave a model.
 - `Replace` and `Delete` return False for a hidden or a locked object until
   it is shown or unlocked.
 - `Brep.TransformComponent` moves a face and keeps a solid closed, and it is
@@ -154,6 +195,20 @@ What to know before changing the script:
 - A Rhino model that Rhino saved holds details of the machine it was saved
   on. The models of the resolve suite are built from lists on each machine
   and are never added to the repository.
+
+`rhino/resolve_shapes.py` holds two helpers that `resolve_report.py` imports
+and hands to a script. It runs with `sys.dont_write_bytecode` set, so no
+`__pycache__` is written beside it, and a failed import leaves the other
+calls of `context` working.
+
+| Call | What it does |
+| --- | --- |
+| `context.thread(start, end, diameter, pitch, inside=False, clearance=None, tolerance=None)` | A closed ISO thread from `start` to `end`: a closed profile swept on `NurbsCurve.CreateSpiral` with `SweepOneRail` and a roadlike up direction, capped, joined to a core cylinder and cut to length. `inside=True` gives the cutter of a threaded hole, to subtract from the part. The clearance is diametral, 0.3 mm in the master's units by default, and the tolerance is the master's. |
+| `context.close_opening(brep, tolerance, removed=None)` | Closes a solid whose faces were taken out. It rebuilds a removed round face from its underlying surface when `removed` holds it, fills inner loops with `RemoveHoles`, then tries a flat cap, a piece of a neighbouring surface, an edge surface for two to four sides, and a patch, and joins at the tolerance, then at 10 times it. It does not merge coplanar faces, which can change the volume. |
+| `context.cannot(reason, final=False)` | Ends the script as given up. The run asks once more for another way, unless `final=True` says nothing else can work. |
+
+How the families of changes were tried, and the calls each relies on, is in
+the modeling skill's `references/changing-solids.md`.
 
 ## Imports in Rhino
 

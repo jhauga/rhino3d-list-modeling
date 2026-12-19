@@ -65,7 +65,7 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
-- [ ] Try the build of 0.0.0-alpha.3.3.1 on the branch `main`, then commit, push and release it
+- [ ] Try the build of 0.0.0-alpha.3.4.0 on the branch `main`, then commit, push and release it
 - [ ] Try `listModeling --assemble` with a real AI tool, once for each `type` (`tests/listModeling/configFiles/assemble-model`, `assemble-assembly` and `assemble-both`), and build the three lists in Rhino
 - [ ] Look at an imported part beside its file in Rhino: the size, the place of its center, each `orientation`, and `rotation`
 - [ ] Verify by hand that one undo takes back a run that imported files, with the blocks it made
@@ -75,11 +75,15 @@ pickers cannot be scripted.
 - [ ] Run the three evals of the modeling skill (`.claude/skills/rhino3d-modeling/evals/`) with and without the skill, and keep the report
 - [ ] Decide after a try: whether `--process` stays beside the `process` line, whether the fit text goes with every Assemble run of `type: model` and `both`, whether a run without a process uses the FDM sizes, and whether the fit text wins over the 0.2 mm of `prompts/assemble.md`
 - [ ] Try `listModeling --resolve` with a real AI tool on a real assembly, in a copy of its folder such as the one ported into `tests/resolve/ported/` (ignored, so it is only on the machine it was ported on): `--dry-run` first, then without, with the AI tool, model and effort of your choice. Each entry is one call or more; a list call with `opus5.5` at `extra` cost about one dollar and took six to nine minutes. Look at each replaced part beside its backup in `.backup/`, and read `resolved/<stamp>/resolution.md`
-- [ ] Do by hand the steps a resolve run leaves for a person, such as a thread that needs a plug-in with a window
+- [ ] Do by hand the steps a resolve run leaves for a person, such as a Rhino command that opens a window
 - [ ] Press Ctrl+C once while a resolve run's Rhino works (not while the AI tool works) and check that Rhino lets go of the run
 - [ ] Run a resolve report again with Claude Code and watch the waiting lines: the thinking tokens should grow, and each request Claude Code makes again should have its own line
 - [ ] Look at the three GIFs on the site (Resolve, List From Image, Assemble), and replace any with your own
 - [ ] Decide after a try: whether a resolve run should ask before each script runs, whether a command that opens a window should wait for a person, whether an entry that fails should stop the run, whether the time limit of a resolve run stays `none`, and whether the `resolve` suite belongs in the everyday run
+- [ ] Retry an entry of a real resolve run with notes in its resolution.md (retry: true, do:, a history with pictures), and check that the AI used them
+- [ ] Mark an entry user-resolved: true in a record and check that the report marks it resolved by hand
+- [ ] Read the ported 3d-printing skill and the new changing-solids reference, and correct anything that does not match your way of working
+- [ ] Change the line of your own report that names a thread plug-in, now that runs follow the 3d-printing skill
 
 ## Found Issues
 

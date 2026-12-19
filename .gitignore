@@ -3,6 +3,7 @@ bin/
 obj/
 dist/
 *.yak
+__pycache__/
 
 # IDE
 .vs/
@@ -44,13 +45,15 @@ tests/resolve/ported/
 .github/*
 !.github/workflows/
 
-# Local working material of AI tooling. Never committed, except the
-# modeling skill, which the List Modeling features are built on.
+# Local working material of AI tooling. Never committed, except the two
+# skills the List Modeling features are built on: rhino3d-modeling (modeling,
+# fits and fasteners) and 3d-printing (printing, threads, molded features).
 !.claude/
 .claude/*
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/rhino3d-modeling/
+!.claude/skills/3d-printing/
 
 # The documentation site's build output
 _site/

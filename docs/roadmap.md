@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.3.1
+## Current state: 0.0.0-alpha.3.4.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -118,6 +118,21 @@ and makes it once more, asks Claude Code whether it is signed in before
 Rhino starts, keeps each prompt in its record before sending it, writes in
 Rhino's command line what it waits for, and stops cleanly on Ctrl+C at any
 step. See [resolve.md](resolve.md).
+
+The eleventh alpha lets a resolve run learn from the person. An entry that
+failed or could not be done is no longer tried again on its own: it waits
+until notes under it in the record ask for a retry, and the next run sends
+the last try, the notes, the histories a person kept of working by hand with
+their pictures, an entry the notes name, and what changed in the parts since.
+An entry the person did by hand is marked so in the report with no AI call.
+A script that gives up gets one more try that is told why. The AI now also
+gets a text on the ways to change a solid that is already there, tried in
+Rhino, and a script gets two helpers for them: one closes an opening left by
+faces taken out, and one makes an ISO thread. A script works with Rhino's
+own tools: the commands of plug-ins that do not ship with Rhino are refused. A
+second skill for AI agents, on 3D printing, joins the modeling skill in the
+repository, and a new report says how its parts are made. The retry has not
+been tried with a real AI tool yet.
 
 ## Expanding the syntax
 

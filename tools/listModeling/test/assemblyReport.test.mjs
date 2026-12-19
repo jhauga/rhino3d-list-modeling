@@ -48,7 +48,7 @@ const SIX_ENTRIES = [
   '',
   '- master: 3d-components/housing.3dm',
   '  - issue: hole threading',
-  '    - do: use boltGen (installed plugin) then scale 2D threads and booleanDiff to make threads for each hole relative to holes radius/diameter',
+  '    - do: make threaded holes for the screws that join the shells, as the 3d-printing skill gives them for this screw size',
   '  - affected parts:',
   '    - unknown (maybe none)',
   '',
@@ -677,6 +677,11 @@ const EXAMPLE = [
   '',
 ].join('\n');
 
+// The note under the settings of a new report, on its process line.
+const PROCESS_NOTE =
+  '()-> process: fdm, resin or none, for how the parts are made. It sets the clearances and the joint that holds a screw: ' +
+  'on fdm a thread under M5 becomes a pilot hole for a thread-forming screw.';
+
 test('a new report: the settings, the parts of the assembly as a note, and an example inside a comment', () => {
   const text = reportFileText({
     aiTool: 'claude',
@@ -697,7 +702,10 @@ test('a new report: the settings, the parts of the assembly as a note, and an ex
       '- model: opus5.5',
       '- effort: extra',
       '- timeout: none',
+      '- process: fdm',
       '- assembly: assembly.3dm',
+      '',
+      PROCESS_NOTE,
       '',
       '()-> The parts of assembly.3dm: 3d-components/mount.3dm, 3d-components/housing.3dm',
       '',
@@ -720,7 +728,10 @@ test('a new report with nothing known: empty lines, a note on the assembly, and 
       '- model:',
       '- effort:',
       '- timeout: none',
+      '- process: fdm',
       '- assembly:',
+      '',
+      PROCESS_NOTE,
       '',
       '()-> No Rhino model was found in this folder. Write the assembly\'s model after "assembly:", for example assembly.3dm.',
       '',
@@ -738,7 +749,7 @@ test('the note on the parts also counts the ones outside the folder', () => {
 });
 
 test('a new report reads back as it was meant: its settings, no entry, and no line that ends in a space', () => {
-  const values = { aiTool: 'copilot', model: 'sonnet', effort: 'medium', timeout: '600', assembly: 'desk display.3dm', parts: ['parts/mount.3dm'] };
+  const values = { aiTool: 'copilot', model: 'sonnet', effort: 'medium', timeout: '600', process: 'resin', assembly: 'desk display.3dm', parts: ['parts/mount.3dm'] };
   const text = reportFileText(values);
   const read = parseReport(text);
 
@@ -748,11 +759,15 @@ test('a new report reads back as it was meant: its settings, no entry, and no li
   assert.deepEqual(read.context, []);
   assert.deepEqual(
     Object.fromEntries(Object.entries(read.settings).map(([name, setting]) => [name, setting.value])),
-    { aiTool: 'copilot', model: 'sonnet', effort: 'medium', timeout: '600', assembly: 'desk display.3dm' },
+    { aiTool: 'copilot', model: 'sonnet', effort: 'medium', timeout: '600', process: 'resin', assembly: 'desk display.3dm' },
   );
   assert.deepEqual(linesThatReadBackDifferently(text, values), []);
   assert.doesNotMatch(text, /[ \t]\n/);
   assert.match(text, /[^\n]\n$/);
+
+  // A process line that reads back otherwise is named.
+  assert.deepEqual(linesThatReadBackDifferently(reportFileText({ process: 'resin' }), { process: 'fdm' }), ['process']);
+  assert.match(reportFileText({}), /\n- process: fdm\n/);
 
   // An empty report says so when it is read: it names no assembly yet.
   assert.deepEqual(linesThatReadBackDifferently(reportFileText({}), {}), []);

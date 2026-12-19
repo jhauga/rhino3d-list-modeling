@@ -471,13 +471,14 @@ export function isInside(file, folder, paths) {
  * after the colon. The example entry sits inside an HTML comment, so it is no entry until
  * its owner writes one. No line ends in a space, and the text ends with one newline.
  *
- * @param {{ aiTool?: string, model?: string, effort?: string, timeout?: string, assembly?: string,
- *   parts?: string[], partsElsewhere?: number }} values `parts` are the files the assembly
- *   links, as they can be written in an entry; `partsElsewhere` counts the linked files that
- *   lie outside the folder of the report
+ * @param {{ aiTool?: string, model?: string, effort?: string, timeout?: string, process?: string,
+ *   assembly?: string, parts?: string[], partsElsewhere?: number }} values `process` is how the
+ *   parts are made, fdm unless given; `parts` are the files the assembly links, as they can
+ *   be written in an entry; `partsElsewhere` counts the linked files that lie outside the
+ *   folder of the report
  * @returns {string}
  */
-export function reportFileText({ aiTool = '', model = '', effort = '', timeout = 'none', assembly = '', parts = [], partsElsewhere = 0 }) {
+export function reportFileText({ aiTool = '', model = '', effort = '', timeout = 'none', process = 'fdm', assembly = '', parts = [], partsElsewhere = 0 }) {
   const line = (key, value) => (value === '' ? `- ${key}:` : `- ${key}: ${value}`);
   const lines = [
     '# Assembly Report',
@@ -490,7 +491,11 @@ export function reportFileText({ aiTool = '', model = '', effort = '', timeout =
     line('model', model),
     line('effort', effort),
     line('timeout', timeout),
+    line('process', process),
     line('assembly', assembly),
+    '',
+    '()-> process: fdm, resin or none, for how the parts are made. It sets the clearances and the joint that holds a screw: ' +
+      'on fdm a thread under M5 becomes a pilot hole for a thread-forming screw.',
     '',
   ];
 
@@ -526,10 +531,10 @@ export function reportFileText({ aiTool = '', model = '', effort = '', timeout =
  * setting whose value comes out differently, or an entry where the template has none.
  *
  * @param {string} text the text of `reportFileText`
- * @param {{ aiTool?: string, model?: string, effort?: string, timeout?: string, assembly?: string }} values
+ * @param {{ aiTool?: string, model?: string, effort?: string, timeout?: string, process?: string, assembly?: string }} values
  * @returns {string[]} the keys to look at, as they are written in the file
  */
-export function linesThatReadBackDifferently(text, { aiTool = '', model = '', effort = '', timeout = 'none', assembly = '' }) {
+export function linesThatReadBackDifferently(text, { aiTool = '', model = '', effort = '', timeout = 'none', process = 'fdm', assembly = '' }) {
   const read = parseReport(text);
   const value = (name) => read.settings[name]?.value ?? '';
   const keys = [];
@@ -537,6 +542,7 @@ export function linesThatReadBackDifferently(text, { aiTool = '', model = '', ef
   if (value('model') !== model.toLowerCase()) keys.push('model');
   if (value('effort') !== effort.toLowerCase()) keys.push('effort');
   if (value('timeout') !== timeout.toLowerCase()) keys.push('timeout');
+  if (value('process') !== process.toLowerCase()) keys.push('process');
   if (value('assembly') !== assembly) keys.push('assembly');
   if (read.entries.length > 0) keys.push('master');
   return keys;
@@ -650,9 +656,14 @@ function readAffectedValue(entry, written, lineNumber) {
   else if (looksLikeFile(value)) entry.problems.push({ line: lineNumber, message: `${value} ${NOT_A_MODEL}` });
 }
 
-// The key of a bullet, or null when its text does not start with one. A drive letter with
-// its path is no key.
-function splitKey(lineText) {
+/**
+ * The key of a bullet, or null when its text does not start with one. A drive letter with
+ * its path is no key. The record of a resolve run is read with the same rule.
+ *
+ * @param {string} lineText the text of a line after its bullet
+ * @returns {{ keyText: string, name: string, value: string } | null}
+ */
+export function splitKey(lineText) {
   const colon = lineText.indexOf(':');
   if (colon === -1) return null;
   const keyText = lineText.slice(0, colon).trim();

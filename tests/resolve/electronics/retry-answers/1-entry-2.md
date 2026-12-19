@@ -1,7 +1,12 @@
-The tab with the hole stands on the arch of the taller shell of the mount.
-This script takes the faces of the tab and of its hole out of that shell and
-puts the arch back whole where the tab stood, from the surface the arch
-already has. The arch is flush there afterwards, so no edge is left to round.
+The last try gave up twice: a box around the tab and a turned wedge did not
+fit this arch. The person's notes ask to take the faces of the tab out with
+the face of the arch it notches and to close the shell from the surface the
+arch has, as their history shows. That is the delete and close procedure, and
+the geometry is like theirs, so this script takes it: it takes the faces of
+the tab and of its hole out of the taller shell, with the face of the arch,
+and closes the shell with context.close_opening, which makes the arch again
+from the surface it already has. The 2-56 screw the person placed stays where
+it is. The arch is flush afterwards, so no edge is left to round.
 
 ```python
 def resolve(context):
@@ -36,20 +41,15 @@ def resolve(context):
         context.cannot("the arch under the tab was not found (%d faces fit)" % len(arches))
     arch = brep.Faces[arches[0]]
 
-    # The arch without the notch of the tab: its surface, as far as the outline of the face goes.
-    outline = arch.OuterLoop.To2dCurve().GetBoundingBox(True)
-    whole = arch.UnderlyingSurface().Trim(G.Interval(outline.Min.X, outline.Max.X), G.Interval(outline.Min.Y, outline.Max.Y))
-    if whole is None:
-        context.cannot("the surface of the arch could not be taken")
-    pieces = [brep.Faces[index].DuplicateFace(False) for index in range(brep.Faces.Count) if index not in tab and index != arch.FaceIndex]
-    pieces.append(whole.ToBrep())
-
-    joined = G.Brep.JoinBreps(pieces, tolerance)
-    if joined is None or len(joined) != 1:
+    # The tab comes out with the arch it notched; close_opening makes the arch again from its
+    # own surface, without the notch, and closes what is left open.
+    kept = System.Collections.Generic.List[System.Int32]()
+    for index in range(brep.Faces.Count):
+        if index not in tab and index != arch.FaceIndex:
+            kept.Add(index)
+    shell = context.close_opening(brep.DuplicateSubBrep(kept), tolerance, [arch])
+    if shell is None:
         context.cannot("the shell did not close after the tab was taken out")
-    shell = joined[0]
-    if shell.SolidOrientation == G.BrepSolidOrientation.Inward:
-        shell.Flip()
     if not shell.IsValid or not shell.IsSolid:
         context.cannot("the shell is open or not valid after the tab was taken out")
     if not mount.Objects.Replace(item.Id, shell):
@@ -59,4 +59,6 @@ def resolve(context):
     volume_after = G.VolumeMassProperties.Compute(shell).Volume
     context.say("Mount: took the tab with its hole (%d faces) off %s and made the arch whole where it stood. The top of the mount is at z %.4f %s, was %.4f; the shell lost %.4f cubic %s." % (len(tab), item.Name or "the back shell", shell.GetBoundingBox(True).Max.Z, units, top, volume_before - volume_after, units))
     context.say("Mount: the arch is flush where the tab stood, so there is no edge left to round.")
+    screws = [screw for screw in context.objects(mount) if context.layer_of(mount, screw).lower().endswith("screws")]
+    context.say("Mount: the %d screw%s the person placed on the layer Screws stay%s where %s." % (len(screws), "" if len(screws) == 1 else "s", "s" if len(screws) == 1 else "", "it is" if len(screws) == 1 else "they are"))
 ```

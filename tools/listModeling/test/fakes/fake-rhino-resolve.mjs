@@ -19,7 +19,8 @@
 //                       their backup name and then written again
 //       done-hand-step  as done, with one step left for a person
 //       failed          the script raised an error; nothing is written
-//       cannot          the script says the entry cannot be done
+//       cannot          the script gives up (context.cannot); the run may ask once more
+//       cannot-final    the script gives up for good (context.cannot(reason, final=True))
 //       refused-part    the script asked for a part the entry may not change
 //       driver-error    the script inside Rhino itself failed: "ok" is false
 //       no-reply        never answers; ends by itself after a while
@@ -148,6 +149,7 @@ function answer(request, word, session) {
     replaced: [],
     updated: [],
     modified: {},
+    final: false,
   };
   const master = path.basename(request.master);
 
@@ -158,7 +160,8 @@ function answer(request, word, session) {
       error: `Traceback (most recent call last):\n  File "${path.basename(request.script)}", line 3, in resolve\n    wall = walls[4]\nIndexError: list index out of range`,
     };
   }
-  if (word === 'cannot') return { ...entry, outcome: 'cannot', reason: 'the entry asks for a command that opens a window', said: [`Looked at ${master}.`] };
+  if (word === 'cannot') return { ...entry, outcome: 'cannot', final: false, reason: 'the entry asks for a command that opens a window', said: [`Looked at ${master}.`] };
+  if (word === 'cannot-final') return { ...entry, outcome: 'cannot', final: true, reason: 'the part the entry names is not in the folder', said: [`Looked at ${master}.`] };
   if (word === 'refused-part') {
     const sentence = 'lid.3dm is not a part this entry may change. Use context.look(name) to read it.';
     return { ...entry, reason: sentence, checks: [sentence], error: `Traceback (most recent call last):\n  File "${path.basename(request.script)}", line 2, in resolve\n    lid = context.part("lid.3dm")\nRefused: ${sentence}` };

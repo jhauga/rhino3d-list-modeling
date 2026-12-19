@@ -1,6 +1,6 @@
 ---
 name: rhino3d-modeling
-description: 'Expert 3D modeling in Rhino 8 and later, and for this repository''s List Modeling features: building solids with holes, pockets, shells, revolves, pipes, meshes and SubD; making many models at once (arrays, families of related parts, assemblies of imported blocks); and sizing parts that must fit, above all 3D printed parts (clearance, press and sliding fits, heat-set inserts, nut traps, screw clearance and pilot holes, counterbores, elephant''s foot, teardrop holes) and printed parts joined to bought hardware with common fasteners. Use it for List From Image and Assemble work (listModeling, prompt.md, tools/listModeling/prompts), when writing, reviewing or fixing a List Modeling list, when preparing a model for STL or 3MF export, and whenever the user mentions Rhino, a .3dm, an assembly, a tolerance, a fit or clearance, a screw size such as M3 or #6-32, an insert, or printing a part, even if they never say "modeling". For script or plugin code, use rhino3d-scripts or rhino3d-plugins alongside it.'
+description: 'Expert 3D modeling in Rhino 8 and later, and for this repository''s List Modeling features: building solids with holes, pockets, shells, revolves, pipes, meshes and SubD; making many models at once (arrays, part families, assemblies of imported blocks); and sizing parts that must fit, above all 3D printed parts (clearance, press and sliding fits, heat-set inserts, nut traps, screw clearance and pilot holes, counterbores, elephant''s foot, teardrop holes) and printed parts joined to bought hardware with common fasteners. Use it for List From Image, Assemble and Resolve work (listModeling, prompt.md, tools/listModeling/prompts), when writing, reviewing or fixing a List Modeling list, when preparing a model for STL or 3MF export, and whenever the user mentions Rhino, a .3dm, an assembly, a tolerance, a fit or clearance, a screw size such as M3 or #6-32, an insert, or printing a part, even if they never say "modeling". For script or plugin code, use rhino3d-scripts or rhino3d-plugins alongside it.'
 ---
 
 # Rhino 3D Modeling
@@ -18,6 +18,7 @@ modeling knowledge; `rhino3d-scripts` and `rhino3d-plugins` cover code.
 | Pick commands, object types, arrays, blocks, export checks | Sections 1 to 3 and 7, then `references/rhino-objects-and-commands.md` |
 | List From Image, Assemble, `prompt.md`, the AI texts, a list to write or review | Section 6, then `references/list-modeling-repo.md` |
 | A list that builds a fit or fastener feature | `references/list-modeling-repo.md`, section 6 (recipes checked by the parser) |
+| Change a part of an assembly, a resolve entry | Section 9, then `references/changing-solids.md`; Resolve's files in `references/list-modeling-repo.md` section 10 |
 
 Read only what the task needs. The references have tables of contents.
 
@@ -262,3 +263,31 @@ When the user asks for sizes, give them so they can be checked:
 - Recommend a test print when a fit is tight, sliding, or in a material or
   printer the numbers were not made for. These are starting points, not
   guarantees.
+
+## 9. Changing parts that already exist
+
+A resolve entry, or an edit by hand, changes a solid that is already there:
+a wall grows, a tab comes off, a hole is filled, a block is added.
+
+1. **Name the kind of change** (grow, take off, fill, add, move, replace,
+   fasten, make room) and the parts that must follow it.
+2. **Measure first:** the faces (plane or cylinder, normal, own box, loops,
+   neighbours), the base surface a feature sits on, the solid's volume and
+   largest edge tolerance, and what holds what. Find a feature by the faces
+   wholly beyond its base surface, grown by neighbours inside that footprint;
+   a face it shares with the base is a face to rebuild.
+3. **Climb the ladder of the family.** Each family in
+   `references/changing-solids.md` lists its ways best first, with what was
+   tried in Rhino. Taking a feature off, for example: delete and untrim (exact
+   when the notched faces are iso-trimmed), over-cut and refill (exact when
+   everything in the wedge turns about one axis), split and close from the
+   edges (close, not exact), revolve the section back, a boolean, a patch.
+   When a way fails, take the next one; do not try the same way again.
+4. **A person's way is an idea, not the rule.** A command history a person
+   wrote shows one way that worked for them. Use it when the geometry is
+   like theirs and no exact way fits; otherwise choose the way that fits
+   better.
+5. **Check after:** valid and closed, no naked edges, the largest edge
+   tolerance under the model's, the volume and box changed by what was
+   meant, the faces that should stay still in place, no new overlap with
+   other parts.

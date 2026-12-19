@@ -49,13 +49,18 @@ change, after a backup of each part.
 - `context.units(doc)`, `context.tolerance(doc)`.
 - `context.say(text)`: tell the person what you changed, with numbers.
 - `context.hand_step(text)`: a step only a person can do.
-- `context.cannot(reason)`: this entry cannot be done. It ends the script,
-  and nothing is saved.
+- `context.cannot(reason)`: no way you know fits; nothing is saved, and the
+  run may ask once more for another way. `final=True`: nothing can work,
+  such as when a part or an object the entry names is missing.
+- `context.close_opening(brep, tolerance, removed=None)`: a solid you took
+  faces out of, closed again, or None; `removed`: faces a feature notched.
+- `context.thread(start, end, diameter, pitch, inside=False)`: an ISO thread
+  solid, or with `inside=True` the cutter of a threaded hole.
 - `context.command(doc, macro)`: a Rhino command in that document, written
-  with a dash, such as "_-Point 0,0,0". Use it only where RhinoCommon has no
-  call. A command that needs picked objects does nothing here. A command
-  that opens a window is refused (BoltGen opens one), and so is one that
-  saves or opens a model.
+  with a dash, such as "_-Point 0,0,0", where RhinoCommon has no call. One
+  that needs picked objects does nothing; one from a plug-in, or one that
+  saves or opens a model, is refused. A plug-in a report names is not used:
+  do it with RhinoCommon, or leave it with `context.hand_step`.
 
 ## Reading a model
 
@@ -98,8 +103,7 @@ and color:
       faces.Add(Rhino.Geometry.ComponentIndex(Rhino.Geometry.ComponentIndexType.BrepFace, face.FaceIndex))
       moved = brep.TransformComponent(faces, Rhino.Geometry.Transform.Translation(dx, dy, dz), tolerance, 0.0, False)
 
-  Exact beside flat faces only: a round face beside it bends and can leave a
-  loose edge, which the run turns down. There, scale the solid or join one on.
+  Exact beside flat faces only; by a round face, join a slab on instead.
 
 - New solids, all in `Rhino.Geometry`: `Box(plane, Interval, Interval,
   Interval).ToBrep()`, `Cylinder(Circle(Plane(point, axis), radius),
@@ -140,10 +144,6 @@ and color:
   entry is in the units of the part it is said of.
 - Work with a tolerance finer than a tenth of the change, such as
   `min(context.tolerance(doc), 0.001)`: a part's own can be coarser.
-- Sizes of fits and fasteners come from the fit text, which gives
-  millimeters: divide by 25.4 for a part in inches. In a printed part a
-  thread smaller than M3 or #4 is a pilot hole for a thread-forming screw;
-  cutting a thread is a step for a person.
-- When a step needs a window or a plug-in, do what you can and leave the
-  rest with `context.hand_step`.
+- Sizes of fits, fasteners and threads (which joint for which screw) come
+  from the fit text, in millimeters: divide by 25.4 for a part in inches.
 - Say each change with `context.say`, with its numbers and units.
