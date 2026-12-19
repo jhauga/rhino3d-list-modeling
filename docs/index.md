@@ -51,8 +51,8 @@ file or another list into the model as a block and places it.
   and Rhino builds the list part by part.
 - [Assemble](assemble.md): a list places the parts of an assembly, one after
   the other.
-- [Resolve](resolve.md): six changes from a report are carried out on an
-  assembly, each shown before and after.
+- [Resolve](resolve.md): seven changes from a report; six are written as
+  lists, each shown on its part before and as its list builds it.
 
 ## Pages
 
@@ -67,7 +67,8 @@ file or another list into the model as a block and places it.
 - [Command Line](command-line.md): the `listModeling` command, typed in a
   terminal. It writes a list from a picture or from the parts of an assembly,
   has Rhino build a list and save the model, makes a config folder for a run
-  you want to repeat, and carries out changes to an assembly from a report.
+  you want to repeat, and writes the lists of the changes a report asks of
+  an assembly, checked in Rhino.
   Also as a [quickstart](command-line_quickstart.md) and a
   [cheatsheet](command-line_cheatsheet.md).
 - [List From Image](list-from-image.md): the first of those jobs in full. The
@@ -81,10 +82,11 @@ file or another list into the model as a block and places it.
   [quickstart](assemble_quickstart.md) and a
   [cheatsheet](assemble_cheatsheet.md).
 - [Resolve](resolve.md): the same command for changes to an assembly that is
-  built. You list the changes in a report; for each one an AI tool writes a
-  script, and the command runs it in Rhino, backs each changed part up and
-  replaces it. An entry it could not do waits for your notes and is tried
-  again with them. Also as a [quickstart](resolve_quickstart.md) and a
+  built. You list the changes in a report; for each one an AI tool writes the
+  list of each part the change reaches, and the command checks each list in
+  Rhino and writes the ones that pass into a folder. No part is changed. An
+  entry it could not do waits for your notes and is tried again with them.
+  Also as a [quickstart](resolve_quickstart.md) and a
   [cheatsheet](resolve_cheatsheet.md).
 - [Development](development.md): how the repository is laid out, and how its
   test suites run.

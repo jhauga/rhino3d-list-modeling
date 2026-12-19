@@ -224,7 +224,7 @@ test('3d-printing: links resolve, removed files are not named, and every text is
     }
   }
   assert.deepEqual(fs.readdirSync(path.join(PRINTING, 'references')).sort(),
-    ['fasteners-and-threads.md', 'glossary.md', 'plastic-part-design.md', 'rhino.md']);
+    ['fasteners-and-threads.md', 'fits-by-material.md', 'glossary.md', 'plastic-part-design.md', 'rhino.md']);
   assert.deepEqual(fs.readdirSync(path.join(PRINTING, 'scripts')).sort(), ['check-stl.py', 'rhino-thread.py']);
 });
 
@@ -236,15 +236,29 @@ function threadFunction(file) {
   return match[1];
 }
 
-test('the thread of a resolve run is the thread of the 3d-printing skill, the same text', needsSkills, () => {
+test('the thread line of the plugin follows the thread of the 3d-printing skill, profile and steps', needsSkills, () => {
   const skill = threadFunction(path.join(PRINTING, 'scripts', 'rhino-thread.py'));
-  const driver = threadFunction(path.join(TOOL_DIR, 'rhino', 'resolve_shapes.py'));
   assert.match(skill, /^def iso_thread\(start, end, diameter, pitch, inside=False, clearance=0\.0, tolerance=0\.001\):$/m);
-  assert.equal(driver, skill, 'rhino/resolve_shapes.py and the skill\'s scripts/rhino-thread.py differ between the thread marker lines');
-  // The driver offers it on the context, by the name the AI text uses.
-  const report = read(path.join(TOOL_DIR, 'rhino', 'resolve_report.py'));
-  assert.match(report, /resolve_shapes\.iso_thread\(/);
-  assert.match(report, /resolve_shapes\.close_opening\(/);
+  const plugin = read(path.resolve(TOOL_DIR, '..', '..', 'src', 'ListModeling', 'Core', 'Runtime', 'ThreadBuilder.cs'));
+  assert.match(plugin, /scripts\/rhino-thread\.py, iso_thread/, 'ThreadBuilder.cs does not name the script it follows');
+
+  // The ISO profile: depth 5/8 H, the crest flat, the ridge sunk into the core, its flanks.
+  for (const [script, port] of [
+    [/0\.625 \* 0\.8660254037844386 \* pitch/, /0\.625 \* 0\.8660254037844386/],
+    [/crest_half = pitch \/ 16\.0/, /crestHalf = pitch \/ 16;/],
+    [/sink = 0\.1 \* pitch/, /sink = 0\.1 \* pitch;/],
+    [/root_half = 0\.375 \* pitch \+ sink \* tan30/, /rootHalf = 0\.375 \* pitch \+ sink \* tan30;/],
+    [/turns = int\(math\.ceil\(length \/ pitch\)\) \+ 4/, /turns = \(int\)Math\.Ceiling\(length \/ pitch\) \+ 4;/],
+    [/z0 = -2\.0 \* pitch/, /z0 = -2 \* pitch;/],
+  ]) {
+    assert.match(skill, script, `the skill's iso_thread has no ${script}`);
+    assert.match(plugin, port, `ThreadBuilder.cs does not follow ${script}`);
+  }
+  // The steps: sweep along the helix with a roadlike frame, cap, join the core, cut to length.
+  for (const step of ['SetRoadlikeUpDirection', 'CapPlanarHoles', 'CreateBooleanUnion', 'CreateBooleanIntersection', 'PlaneToPlane']) {
+    assert.ok(skill.includes(step), `the skill's iso_thread does not use ${step}`);
+    assert.ok(plugin.includes(step), `ThreadBuilder.cs does not use ${step}`);
+  }
 });
 
 test('3d-printing: the name and the description of the skill', needsSkills, () => {

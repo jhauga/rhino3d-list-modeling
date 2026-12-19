@@ -127,12 +127,37 @@ other way.
 - An import builds no shape and cuts nothing. A shape, a size or a role on
   it is not used.
 - Running the list again brings the block up to date and adds no second one.
+- `- actions: select` beside the `Import` of a `.3dm` reads its closed solids
+  as kept solids instead, for the element's other parts to cut and join. No
+  block is made.
+
+## Threads
+
+```markdown
+## Tapped Hole
+
+- thread: M3
+- depth: through
+- actions: subtract
+```
+
+| Write | Makes |
+| --- | --- |
+| `- thread: M3` on a kept or `union` part | A threaded shank: the outside of a screw. |
+| `- thread: M3` on a `subtract` part | The cutter of a threaded hole. |
+| `- thread clearance: 0.6mm` | A hole that much larger across, or a shank that much smaller. A hole takes 0.3 mm without it. |
+
+- Sizes: ISO `M1.6` to `M12`, any ISO size with its pitch (`M3x0.35`), and
+  inch `#0` to `1/2` (`#4-40`, `4-40`, `1/4-20`).
+- The part becomes a circle with the thread's radius, along its depth axis.
 
 ## One-liners
 
 | Want | Write |
 | --- | --- |
 | A file placed as a block | `- Import: parts/shelf.3dm` |
+| A model's solids, to cut into | `- Import: kept/shell.3dm` and `- actions: select` |
+| A threaded hole | `- thread: M3`, `- depth: through` and `- actions: subtract` |
 | A hole all the way through | `- depth: through` on a `subtract` part |
 | The same part at several places | `- positions: (10, 10), (30, 10), (50, 10)` |
 | A circle | `- radius: .05in` |

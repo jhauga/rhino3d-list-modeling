@@ -17,7 +17,7 @@ it has moved on.
 7. Reviewing a list the AI wrote
 8. Assemble: placing parts
 9. Tests and house rules
-10. Resolve: changing parts from an assembly report
+10. Resolve: lists for the changes of an assembly report
 
 ## 1. The two features
 
@@ -395,6 +395,99 @@ The numbers come from `references/fasteners.md` and
 - actions: subtract
 ```
 
+### A threaded screw and a threaded hole (the `thread` line)
+
+`- thread: <size>` makes a circle part an ISO or inch thread along its depth:
+a threaded shank when it is kept or unioned, the cutter of a threaded hole
+when it subtracts (`docs/syntax.md`, Threads). The part that holds the thread
+of a printed joint under M5 still gets the insert boss above; this draws the
+bought screw, or a thread in a part made another way.
+
+```markdown
+<!-- An M4 socket head screw, 16 mm long, drawn with its ISO thread, and a
+     20 x 20 x 12 mm block with a threaded hole for it. The hole's cutter is
+     0.6 mm larger across, as a printed hole for a metal screw takes. Head
+     7 mm across and 4 mm tall (ISO 4762), unioned 0.5 mm into the shank. -->
+
+# Document
+
+- units: mm
+- tolerance: 0.01
+
+# Element: BooleanDifference
+
+## Block
+
+- LayerName: Joint::Block
+- orientation: top
+- width: 20
+- height: 20
+- depth: 12
+- position: 0, 0
+
+## Threaded Hole M4
+
+- thread: M4
+- thread clearance: 0.6
+- depth: through
+- actions: subtract
+
+# Element: Boolean
+
+## Screw M4
+
+- LayerName: Joint::Screw
+- orientation: top
+- position: 30, 0
+
+### Shank
+
+- thread: M4
+- depth: 16
+
+### Head
+
+- radius: 7 / 2
+- z-position: 16 - 0.5
+- depth: 4 + 0.5
+- actions: union
+```
+
+### Cutting into a solid drawn by hand (an Import read as solids)
+
+A shape a list cannot write (a sculpted shell) is saved alone in a model and
+read back as a solid with `- actions: select` beside its `Import`; the other
+parts of the element then cut and join it (`docs/syntax.md`, A model read as
+solids). It parses with no error once the file it names is there.
+
+```markdown
+<!-- A front shell drawn by hand, saved alone in kept/front-shell.3dm, read as
+     a solid centered on the origin, with two M3 clearance holes (3.4 mm, ISO
+     273 medium) cut through it. -->
+
+# Document
+
+- units: mm
+- tolerance: 0.01
+
+# Element: BooleanDifference
+
+## Front Shell
+
+- LayerName: Housing::Front
+- Import: kept/front-shell.3dm
+- position: 0, 0
+- actions: select
+
+## Screw Holes M3
+
+- shape: circle
+- radius: 3.4 / 2
+- depth: through
+- positions: (-25, 0), (25, 0)
+- actions: subtract
+```
+
 ### Tongue and groove, removable (two printed parts)
 
 ```markdown
@@ -563,71 +656,270 @@ that leads into it. Move the opening's cutter above the inner solid.
   `rhino3d-scripts` before a script Rhino runs, `rhino3d-plugins` before
   plugin code.
 
-## 10. Resolve: changing parts from an assembly report
+## 10. Resolve: lists for the changes of an assembly report
 
-Written for `0.0.0-alpha.3.4.0`. `listModeling --assembly-report <folder>`
+Written for `0.0.0-alpha.3.5.0`. `listModeling --assembly-report <folder>`
 writes `assembly-report.md` beside an assembly: a person lists, by section,
-each change (`master`, `issue`, `do`, `affected parts`, and a `process`
-line for the whole report). `listModeling --resolve <folder>` asks the AI
-tool for one Rhino script per entry not yet marked `resolved`, runs each in
-one Rhino, backs a model up before replacing it, and writes a record in
-`resolved/<stamp>/` (`resolution.md`, the prompts, the scripts, the survey
-of each try).
+each change (`master`, `issue`, `do`, `affected parts`), and for the whole
+report how the parts are made and what they must achieve.
+`listModeling --resolve <folder>` asks the AI tool, for each entry not yet
+marked `resolved`, for List Modeling lists: one whole list for each part the
+entry changes. One Rhino, started by the run and kept out of sight until the
+end, checks every list with the List Modeling plugin, and the lists that
+pass every check are written into the output folder. **No part is ever
+changed**: no `.3dm` is edited, backed up or replaced.
+
+Up to `0.0.0-alpha.3.4.0` the AI wrote a Python script that edited the parts
+in Rhino. That route is gone, and with it the script guard, the `context`
+calls, the backups, `prompts/procedures.md`, `src/script.mjs`,
+`rhino/resolve_shapes.py`, `tests/resolve/add-screw.py` and
+`tests/resolve/shapes-check.py`. `references/changing-solids.md` stays as
+knowledge for work on a solid in Rhino; a run does not send it.
 
 ```text
-node tools/listModeling --assembly-report C:\Projects\sample\shelf
-node tools/listModeling --resolve C:\Projects\sample\shelf --dry-run   (the prompts; no AI call)
-node tools/listModeling --resolve C:\Projects\sample\shelf
+node tools/listModeling --assembly-report C:\Projects\sample\display
+node tools/listModeling --resolve C:\Projects\sample\display --dry-run   (starts nothing, writes nothing; shows the first prompt)
+node tools/listModeling --resolve C:\Projects\sample\display
+node tools/listModeling --resolve C:\Projects\sample\display --repair-rounds 5 --close
+dotnet build tools/listCheck/ListCheck.csproj -c Release   (once: without the checker a run stops before Rhino starts)
 ```
+
+Beside the folder (or the report file), `--resolve` takes only
+`--ai-tool`, `--model`, `--effort`, `--timeout`, `--process`,
+`--repair-rounds` (default 3), `--close` and `--dry-run`. A real run needs
+`dotnet` and the built checker, an AI tool that is signed in, and the
+plugin, which the run loads in the Rhino it starts.
+
+### The report
+
+| Key | Where | What it takes |
+| --- | --- | --- |
+| `ai-tool`, `model`, `effort`, `timeout` | the top | as on the command line; a flag wins |
+| `assembly` | the top | the assembly's `.3dm` |
+| `process` | the top | `fdm`, `resin` or `none`; `fdm` and `resin` add a `Made by:` line to the prompt |
+| `output` | the top | the folder the lists go into, from the folder of the report; without it, the folder the command is run in |
+| `goal` | the top | what the parts must achieve; bullets under it continue it |
+| `printed parts` | the top | bullets `- <part path>: <material>` (`pla`, `petg`, `abs`, `asa`, `tpu`, `nylon`, `resin`), or `none` for every part bought; without the line the AI decides which parts are bought, and a part a list changes counts as PLA |
+| `master`, `issue`, `do`, `affected parts` | an entry | affected parts: paths, `add: <words or path>`, `none` or `unknown` |
+| `list` | under a master or an affected part | the list that part starts from, from the folder of the report; a list that is not there stops a real run |
+| `resolved` | the last bullet under a master | the marker a run writes; an entry with one is skipped |
+
+### Files
 
 | Path | What it is |
 | --- | --- |
 | `docs/resolve.md`, `docs/resolve_quickstart.md`, `docs/resolve_cheatsheet.md` | The user pages |
-| `tools/listModeling/src/assemblyReport.mjs` | The report template, with its `process` line |
-| `tools/listModeling/src/resolveReport.mjs` | The run: which entries run, wait or are marked by hand, tries, repair rounds, the give-up round |
+| `tools/listModeling/src/assemblyReport.mjs` | The report grammar: settings, entries, `list:` lines, markers |
+| `tools/listModeling/src/newReport.mjs` | The `--assembly-report` template |
+| `tools/listModeling/src/resolveReport.mjs` | The run: `readReport`, `carryOut`, `resolveEntry` (tries, repair rounds, the give-up round), `checkAnswer`, `writeLists`, `planEntry`, the dry run |
 | `tools/listModeling/src/resolvePrompt.mjs` | The prompt of a try, a repair round and a retry |
-| `tools/listModeling/src/resolveRecord.mjs` | The record `resolution.md` and its outcomes |
-| `tools/listModeling/src/resolveNotes.mjs` | Reads a person's retry notes from the records |
-| `tools/listModeling/rhino/resolve_report.py` | The driver inside Rhino: surveys, runs a script with a `context`, checks and writes |
-| `tools/listModeling/rhino/resolve_shapes.py` | `close_opening` and `thread` for the `context` |
-| `tools/listModeling/prompts/resolve.md` | What the AI is told: the `context` calls and the rules |
-| `tools/listModeling/prompts/procedures.md` | The families of `references/changing-solids.md`, short, for a script |
-| `tools/listModeling/prompts/fit.md` | Sent too; its Threads section holds the `3d-printing` skill's joint rule |
-| `tests/resolve/` | The `resolve` suite: lists for the stand-in parts, the report, the stand-in AI's answers in call order, `check.mjs` |
+| `tools/listModeling/src/resolveAnswer.mjs` | Reads the tags (`readResolveAnswer`, `readFit`) and judges what Rhino measured (`judgeBuild`, `judgeCompare`, `judgePlace`) |
+| `tools/listModeling/src/resolveLists.mjs` | The output folder, the names of the lists, the paths of frozen copies |
+| `tools/listModeling/src/resolveRecord.mjs` | `resolution.md`, its outcomes, and the report's marker |
+| `tools/listModeling/src/resolveNotes.mjs` | Reads earlier records: the last try, its lists, the retry notes |
+| `tools/listModeling/src/rhinoSession.mjs` | Starts the Rhino of the run and talks to it through a mailbox folder |
+| `tools/listModeling/rhino/resolve_report.py` | The script inside Rhino. Requests: `survey`, `build`, `compare`, `place`, `views`, `freeze`, `show`, `note`, `stop`. It reads the parts and builds lists into models of their own; it never changes a part |
+| `tools/listModeling/prompts/resolve.md` | What the AI is told: the tags, the starting list, common changes, fits, when to give up |
+| `tools/listModeling/prompts/fit.md` | Sent too: clearances by process and by material (TPU included), fasteners, threads |
+| `tools/listModeling/prompts/assemble-placing.md` | Sent when the assembly may change |
+| `tests/resolve/` | The `resolve` suite: the stand-in parts' lists and report, the stand-in AI's answers in call order and a retry answer, `add-solid.py`, `add-notes.mjs`, `check.mjs` |
 
-The prompt of a try: `resolve_guide` (`resolve.md`), `procedures`
-(`procedures.md`), `fit_guide` (`fit.md`), the assembly, the parts with
-their object ids, the views to open, the report, what was done earlier in
-the run, the entry, and the process line. A repair round adds the script
-that failed and what went wrong; a give-up round (after `context.cannot`)
-adds why it gave up and asks for another procedure; a retry adds the
-earlier try, the person's notes, the entries the notes name, and what
-changed in the parts since.
+### The prompt
 
-Retry notes: a person writes bullets under an entry of a run's
-`resolution.md` (`retry: true`, `do:`, `user-support:`, `user-resolved:
-true`, `history:` linking a heading under `## User Resolved` with a command
-history and pictures). An entry that could not be done or failed waits
-until its notes ask for a retry; `user-resolved: true` marks it resolved by
-hand with no AI call. A person's way reaches the AI as one idea among the
-procedures, never as the rule (section 4 of `references/changing-solids.md`).
+Each section is in a tag of its own, in this order: `resolve_guide`
+(`resolve.md`), `syntax_reference` (`docs/syntax.md`, whole), three
+`example_list` (`bracket`, `plate-with-feet`, `knob-and-spring`),
+`fit_guide` (`fit.md`, in every run), `placing_guide`
+(`assemble-placing.md`, only when the assembly may change: an `add:`,
+`unknown` affected parts, the assembly among them, or a master the assembly
+does not place yet), `report` (the whole report), `goal` (with the printed
+parts), `entry` (with the lists it may write and where a new part goes),
+`starting_lists`, `other_lists` (the lists of other parts, staged as files
+to open), `coverage`, `assembly`, `parts` (as Rhino measured them),
+`views`, `done_in_this_run`; for a retry `earlier_try`, `person_notes`,
+`named_entries` and `changed_since`; the `Made by:` line; and a closing line
+that asks for the tags. `prompts/guide.md` is not sent.
 
-Rules for changing the resolve texts:
+A repair round repeats all of it and adds `answer_that_failed` (the answer
+with line numbers) and `what_went_wrong`. After an answer that gave up,
+`why_it_gave_up` takes the place of `what_went_wrong`, and the closing line
+asks for another way.
+
+### The answer
+
+Tags, and nothing outside them is read:
+
+```text
+<said>
+- Both shells of parts/housing.3dm are 0.4 mm wider on each side.
+- Screw Holes M3 are new in the Front Shell.
+</said>
+<list part="parts/housing.3dm">
+...the whole list...
+</list>
+<fits>
+- parts/cover.3dm over parts/mount.3dm: grip, 0.1 mm a side, carried by parts/cover.3dm
+</fits>
+<hand_steps>
+- Set 2 M3 x 5.7 heat-set inserts into the back shell.
+</hand_steps>
+```
+
+or `<cannot>why</cannot>`.
+
+- One `<list>` for each part the entry changes, whole, with the path the
+  parts section gives; a repair answer gives every list again. A list for
+  the assembly (`part="assembly.3dm"`) only when a part moves, is added or
+  is swapped: it places every part with `Import` lines.
+- A part added in words (`add: a cable clip`) gets the `.3dm` path the AI
+  chooses, inside the folder of the report.
+- `<said>` names every object changed on purpose, by its name, its layer
+  path or the last level of that path.
+- A line of `<fits>`: `<part> over <part>: <kind>, <amount> mm a side,
+  carried by <part>`, each part by its path from the folder of the report;
+  `in`, `on` or `around` may stand for `over`, and `in` for `mm`. Kinds:
+  `slide`, `snug`, `loose` (clearances), `grip` and `press` (an overlap
+  that is meant).
+- Form problems: a tag the guide does not name, a tag left open, a list for
+  a part the entry may not write, two lists for one part, an empty list, a
+  character outside plain ASCII in a list.
+
+### Where a part's list starts
+
+1. A `list:` line in the report.
+2. Else the list embedded in the part's `.3dm` (the Embedded List panel
+   stores it; `listModeling --run` builds a model without one).
+3. Else none: the AI writes the list from the numbers Rhino measured and the
+   views.
+
+Within one run, a later entry that changes the same part starts from the
+list an earlier entry wrote. The survey builds each starting list out of
+sight and matches its objects with the part's, by layer and name, then by
+place: the coverage. Each object is built the same, built differently (with
+its extents, volume and surface numbers), built but not in the part, or not
+built. An object that is not built is offered as a frozen copy: an
+`Import` of `<part>-kept/<object>.3dm` with the `position` and `z-position`
+that land it where it is. The run writes that file into the output folder
+(the `freeze` request) only when an answer imports it. With `- actions:
+select` the copy is read as solids that the other parts of its element cut
+and join.
+
+### The checks, in order
+
+Each runs only when the ones before passed.
+
+1. **Form**: the tags, as above.
+2. **ListCheck**, the plugin's parser. An `Import` of a part that a list of
+   this run builds counts as found.
+3. **A build** of each list in Rhino, out of sight, into a model of its own.
+   Errors, or nothing built, fail.
+4. **A comparison** of each built part with the part it replaces, or with the
+   list an earlier entry of the run wrote, or, for a new part, with the
+   master it is drawn from. Every object that differs, is extra or is not
+   built must be named in `<said>`. Limits: extents 2 x the tolerance,
+   volume 1 percent, surfaces 0.1 mm (0.004 in).
+5. **The parts placed together**: the assembly, or the assembly list, with
+   every changed part as its list builds it (an `Import` centers a part by
+   its box). Overlaps are judged against the parts as they are before the
+   change: one that is new, or deeper by more than the measuring
+   resolution, fails unless a `grip` or `press` fit declares it. Each
+   declared fit must measure within 0.05 mm of its amount; a clearance fit
+   must not overlap.
+6. When a comparison failed, views of the built part beside the part go
+   with the next round.
+
+A problem goes back to the AI with its numbers, for up to
+`--repair-rounds` more tries (default 3). An answer that gives up gets one
+round, once, that asks for another way; giving up again ends the entry as
+could not be done. Lists are written only when every check passes; an entry
+whose last try still fails ends as failed, with nothing written.
+
+### Output, names and the marker
+
+- A list is named after its part: `<part>.md`, or `<part>-1.md`, `-2` and
+  so on when the name is taken in the output folder, so an owner's file is
+  never written over. A part keeps one name for the whole run: a later
+  entry that changes it again rewrites that list. The assembly's list is
+  named after the assembly (`assembly.md`). Frozen copies go into
+  `<part>-kept/` beside the lists.
+- The record keeps a copy of each list written, as `entry-<n>.<name>`.
+- The report's marker:
+  `- resolved: 2026-12-20 14:05, resolved/2026-12-20-133012/resolution.md, lists: housing.md, mount.md`,
+  with ` (hand steps left)` at the end when steps are left. An entry a
+  person marked resolved gets
+  `- resolved: <date> <time>, by hand, resolved/<stamp>/resolution.md`.
+
+Using a list: open the part in Rhino, select everything and delete it,
+paste the list into the Embedded List panel and run it (or Import File to
+Embedded List); or build it into a new model with `listModeling --run
+<list>`. An assembly list places every part with `Import` lines, so the
+changed parts are built from their lists first; a new part is a step for a
+person, which the record lists.
+
+Rhino stays open at the end unless `--close`: with the assembly as the new
+lists build it (a preview from the record's `built/` folder) when an
+assembly list was written, else with the assembly.
+
+### The record
+
+`resolved/<yyyy-mm-dd-hhmmss>/` beside the report holds `resolution.md`, a
+copy of the report, each try's prompt (`entry-<n>.try-<k>.prompt.md`),
+answer (`.answer.md`) and survey (`.survey.json`), the copies of the lists
+written, and `built/entry-<n>/`: the models built to check, the starting
+lists under `coverage/` and each try under `try-<k>/`. `resolution.md`
+gives the settings and `lists go to:`, then for each entry its outcome
+(done, done with hand steps, could not be done, failed, not done, skipped,
+waiting, done by hand, not reached), the starting lists, the lists (written,
+or not written and why), the checks line by line, the fits as measured, the
+frozen copies, the steps left for a person, and what went wrong in each
+failed try.
+
+Retry notes: a person writes bullets under an entry's outcome in
+`resolution.md` (`retry: true`, `do:`, `user-support:`, `history:` linking
+a heading under `## User Resolved` with a command history and pictures), or
+`user-resolved: true`, which marks it resolved by hand with no AI call. An
+entry that could not be done or failed waits until a note asks for a
+retry. The prompt of a retry holds the lists of the last try (from its
+answers, or the copies the record keeps), what its checks said and its last
+round of what went wrong, then the notes, the entries they name with their
+lists, and what changed in the parts since. A record from
+`0.0.0-alpha.3.4.0` or before still reads; its script is shown as an
+earlier script, from a version that edited parts. A person's way reaches the
+AI as one way among others, never as the rule.
+
+### Threads and solids read from a model
+
+Two features of the plugin that resolve lists lean on (`docs/syntax.md`,
+Threads and A model read as solids; recipes in section 6):
+
+- `- thread: <size>` on a circle part: ISO coarse `M1.6` to `M12`, any ISO
+  size with its pitch (`M3x0.35`), inch `#0` to `1/2`, UNC or UNF. Kept or
+  unioned it is a threaded shank; subtracted, the cutter of a threaded
+  hole. `thread clearance` makes a hole larger across (0.3 mm without it,
+  0.6 mm for a printed hole and a metal screw) or a shank smaller. A bought
+  screw is drawn with it; a printed part under M5 still gets an insert hole,
+  a pilot hole or a nut pocket.
+- An `Import` of a `.3dm` with `- actions: select` and no target reads the
+  model's closed solids as kept solids, so the other parts of the element
+  cut and join them. Frozen copies come in this way.
+
+### Rules for changing the resolve texts
 
 - `prompts/guide.md` is not part of a resolve run and is not changed for
-  it. Advice for resolve scripts goes in `resolve.md` (the context and the
-  rules), `procedures.md` (how to change solids) or `fit.md` (numbers).
-- The family headings of `procedures.md` are the family headings of
-  section 3 of `references/changing-solids.md`; a tool test fails when they
-  differ. Change a family in both.
-- Every `Rhino.` name in `procedures.md` and `resolve.md` must exist in
-  RhinoCommon; the `resolve` suite checks it by reflection inside Rhino.
-- No text names a plug-in. The driver refuses commands of plug-ins that do
-  not ship with Rhino (they may open a window nobody answers) and commands
-  that open or save models.
-- `fit.md`'s numbers stay those of `scripts/fit-calc.mjs`
-  (`test/fit.test.mjs`); its Threads section follows the `3d-printing`
-  skill (`references/fasteners-and-threads.md` section 1).
-- `-Suite resolve` runs the stand-in report in a real Rhino with a stand-in
-  AI; it runs only when named. A live run with a real AI tool costs money
-  for every call.
+  it. Advice for resolve lists goes in `resolve.md`, numbers in `fit.md`,
+  and a new key or shape in the plugin and `docs/syntax.md`, which every
+  run sends whole.
+- `resolve.md` uses only keys, shapes and actions that `docs/syntax.md`
+  holds. `test/resolvePrompt.test.mjs` keeps it plain ASCII and at most 150
+  lines, naming the five tags and the words "starting list", "frozen copy",
+  "thread", "grip", "press" and "give up", with no `context.` and no
+  Python; it fails when `prompts/procedures.md` is there.
+- `fit.md`'s numbers stay those of `scripts/fit-calc.mjs`, its Threads
+  section follows the `3d-printing` skill
+  (`references/fasteners-and-threads.md` section 1), and its materials
+  table is that skill's `references/fits-by-material.md`
+  (`test/fit.test.mjs`). The plugin's `thread` line follows the skill's
+  `scripts/rhino-thread.py`, profile and steps (`test/skills.test.mjs`).
+- `-Suite resolve` builds the stand-in parts from their lists, runs their
+  report in a real Rhino with a stand-in AI, then a retry; it runs only when
+  named. A live run with a real AI tool costs money for every call.

@@ -14,25 +14,38 @@
 
 import { splitKey } from './assemblyReport.mjs';
 import { htmlComment, isNoteLine, keyName, splitLine, unquote } from './configFolder.mjs';
+import { readResolveAnswer } from './resolveAnswer.mjs';
 import { RECORD_FOLDER_NAME, RESOLUTION_FILE_NAME } from './resolveRecord.mjs';
 
-/** The lines the command writes under an entry of a record, by their key as it is compared. */
+/**
+ * The lines the command writes under an entry of a record, by their key as it is compared:
+ * those of a run that writes lists, and those of the earlier runs that ran scripts.
+ */
 const TOOL_KEYS = new Set([
   'section',
   'issue',
   'outcome',
   'tries',
   'aitool',
-  'whatthescriptsaid',
+  'whattheaisaid',
+  'startinglists',
+  'lists',
+  'checks',
+  'fits',
+  'frozencopies',
   'stepsleftforaperson',
+  'picturesleftout',
+  'built',
+  'prompts',
+  'answers',
+  'notesused',
+  'lasttry',
+  // A record of a version that ran scripts and replaced parts.
+  'whatthescriptsaid',
   'written',
   'placedintheassembly',
   'swappedintheassembly',
-  'prompts',
   'scripts',
-  'notesused',
-  'picturesleftout',
-  'lasttry',
 ]);
 
 const RETRY_KEYS = new Set(['retry']);
@@ -66,9 +79,11 @@ const LINK = /!?\[([^\]]*)\]\(([^)\s]+)\)/g;
 /**
  * Reads one resolution.md.
  *
- * Under "## Entry N: <master>" the command writes its own lines: section, issue, outcome,
- * tries, ai tool, the lists of what the script said, steps left, written, placed and
- * swapped, pictures left out, prompts, scripts, notes used and last try. Every other bullet
+ * Under "## Entry N: <master>" the command writes its own lines (TOOL_KEYS): section,
+ * issue, outcome, tries, ai tool, what the AI said, the starting lists, the lists, the
+ * checks, the fits, frozen copies, steps left, pictures left out, built, prompts, answers,
+ * notes used and last try; a record of an earlier version also has what the script said,
+ * written, placed, swapped and scripts. Every other bullet
  * under the entry, at any depth, is a note, and so is every bullet nested under the outcome
  * line or under "notes used", where a retry carries the notes it used forward. A line
  * without a bullet that is indented under a note goes on with that note. "### Entry N, try
@@ -94,6 +109,8 @@ export function parseResolution(text) {
   let entryIndent = null;
   let noteStack = [];
   let lastNote = null;
+  // The "### Entry N, try T: what went wrong" section being read: the text of its first code block.
+  let failure = null;
 
   lines.forEach((raw, index) => {
     const lineNumber = index + 1;
@@ -130,7 +147,12 @@ export function parseResolution(text) {
     const { trimmed, indent, bullet, lineText } = split;
 
     if (fence !== null) {
-      if (trimmed.startsWith(fence)) fence = null;
+      if (trimmed.startsWith(fence)) {
+        fence = null;
+        if (failure) failure.closed = true;
+      } else if (failure && !failure.closed) {
+        failure.lines.push(raw);
+      }
       return;
     }
     if (!bullet && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
@@ -150,6 +172,7 @@ export function parseResolution(text) {
       if (heading) {
         const level = heading[1].length;
         const name = (heading[2] ?? '').trim();
+        failure = null;
         if (level === 2) {
           const found = /^Entry\s+(\d+)\s*:\s*(.+)$/i.exec(name);
           if (found) {
@@ -172,8 +195,17 @@ export function parseResolution(text) {
           return;
         }
         if (mode === 'entry' || mode === 'tool-section') {
-          // "### Entry 2, try 1: what went wrong" and the like belong to the command.
-          mode = level >= 3 && /^Entry\s+\d+\s*,\s*try\s+\d+/i.test(name) ? 'tool-section' : mode;
+          // "### Entry 2, try 1: what went wrong" and the like belong to the command. The
+          // text of its code block is kept with the entry it names.
+          const tried = level >= 3 ? /^Entry\s+(\d+)\s*,\s*try\s+(\d+)\s*(?::\s*(.*))?$/i.exec(name) : null;
+          if (tried) {
+            mode = 'tool-section';
+            const owner = entries.find((candidate) => candidate.number === Number(tried[1]));
+            if (owner) {
+              failure = { try: Number(tried[2]), title: (tried[3] ?? '').trim(), lines: [], closed: false };
+              owner.failures.push(failure);
+            }
+          }
         }
         return;
       }
@@ -216,16 +248,19 @@ export function parseResolution(text) {
       return;
     }
     if (top?.tool) {
-      // A list the command wrote: what the script said, the steps left, written, and so on.
-      // Only its own items are read; what is nested deeper (before and after) is not.
+      // Bullets the command wrote: what the AI said, the lists, the checks, the steps left,
+      // and so on. Only its own items are read; what is nested deeper is not.
       const depthOk = top.childIndent === undefined || indent <= top.childIndent;
       if (top.childIndent === undefined) top.childIndent = indent;
       if (!depthOk) return;
-      if (top.tool === 'whatthescriptsaid') entry.said.push(lineText);
+      if (top.tool === 'whattheaisaid' || top.tool === 'whatthescriptsaid') entry.said.push(lineText);
       else if (top.tool === 'stepsleftforaperson') entry.handSteps.push(lineText);
+      else if (top.tool === 'lists') entry.lists.push(lineText);
+      else if (top.tool === 'checks') entry.checks.push(lineText);
     }
   });
 
+  for (const one of entries) one.failures = one.failures.map((kept) => ({ try: kept.try, title: kept.title, text: kept.lines.join('\n') }));
   return { ...header, entries, histories: readHistories(userLines) };
 }
 
@@ -241,10 +276,14 @@ function newRecordEntry(number, master, line) {
     tries: 0,
     said: [],
     handSteps: [],
+    lists: [],
+    checks: [],
     prompts: [],
+    answers: [],
     scripts: [],
     lastTry: '',
     notes: [],
+    failures: [],
   };
 }
 
@@ -267,6 +306,7 @@ function readToolLine(entry, key) {
       entry.tries = /^\d+$/.test(value) ? Number(value) : 0;
       break;
     case 'prompts':
+    case 'answers':
     case 'scripts':
       entry[key.name] = value === '' ? [] : value.split(',').map((name) => name.trim()).filter(Boolean);
       break;
@@ -483,9 +523,10 @@ export function fateOf(found) {
 // ---- what a retry is told ---------------------------------------------------------------------
 
 /**
- * Everything a retried entry is told about its last try: the outcome and the script of
- * that try, the notes word for word, the histories they link, the pictures to open, the
- * entries they name, and the survey the try kept.
+ * Everything a retried entry is told about its last try: the outcome, the lists and what
+ * the checks found (or, from a version that ran scripts, the script), the notes word for
+ * word, the histories they link, the pictures to open, the entries they name, and the
+ * survey the try kept.
  *
  * Pictures are PNG, JPEG, GIF or WebP files inside the folder of the report, at most 5 MB
  * each and 8 in all; any other is left out, with a line that says why.
@@ -505,7 +546,11 @@ export function retryContext(found, { reportFolder, fs, paths }) {
     }
   };
 
-  // The script of the last try: the one the record keeps for the entry, or the last one it lists.
+  // The lists of the last try, with what its checks found. A record of a version that ran
+  // scripts has no lists: its script is shown, the one the record keeps for the entry, or
+  // the last one it lists.
+  const lists = listsOfTry(section, record, readText, paths);
+  const last = section.failures.filter((kept) => kept.try === section.tries).at(-1) ?? section.failures.at(-1) ?? null;
   const scriptName = section.scripts.at(-1) ?? null;
   const script = scriptName ? readText(paths.join(record.folder, scriptName)) : null;
 
@@ -567,7 +612,12 @@ export function retryContext(found, { reportFolder, fs, paths }) {
     const other = record.read.entries.find((candidate) => candidate.number === number);
     if (!other) continue;
     const otherScript = other.scripts.at(-1) ?? null;
-    named.push({ ...other, script: otherScript ? readText(paths.join(record.folder, otherScript)) : null, scriptName: otherScript });
+    named.push({
+      ...other,
+      lists: listsOfTry(other, record, readText, paths),
+      script: otherScript ? readText(paths.join(record.folder, otherScript)) : null,
+      scriptName: otherScript,
+    });
     if (named.length === MOST_NAMED_ENTRIES) break;
   }
 
@@ -592,6 +642,9 @@ export function retryContext(found, { reportFolder, fs, paths }) {
     outcome: fateOf(found).outcome,
     reason: section.reason,
     said: section.said,
+    lists,
+    checks: section.checks,
+    wrong: last && last.text.trim() ? { try: last.try, title: last.title, text: last.text } : null,
     script,
     scriptName,
     notes: section.notes.filter((note) => !(note.key && RETRY_KEYS.has(note.key))),
@@ -602,6 +655,31 @@ export function retryContext(found, { reportFolder, fs, paths }) {
     named,
     survey,
   };
+}
+
+/**
+ * The lists of the last try of an entry, from its record: those of its last answer that
+ * holds lists (an answer that gave up holds none), or else the copies the record keeps of
+ * the lists it wrote. Each list names its part as the answer wrote it.
+ *
+ * @returns {Array<{ part: string, name: string, text: string }>} `name` is the file it was read from
+ */
+function listsOfTry(section, record, readText, paths) {
+  for (const name of [...(section.answers ?? [])].reverse()) {
+    const text = readText(paths.join(record.folder, name));
+    if (text === null) continue;
+    const same = (written) => written;
+    const taken = readResolveAnswer(text, { listFor: same, partFor: same, show: same });
+    if (taken.lists.length > 0) return taken.lists.map((list) => ({ part: list.written, name, text: list.text }));
+  }
+  const copies = [];
+  for (const line of section.lists ?? []) {
+    const match = /\bfor (.+?)(?:, a new part)?; a copy is (\S+)$/.exec(line);
+    if (!match) continue;
+    const text = readText(paths.join(record.folder, match[2]));
+    if (text !== null) copies.push({ part: match[1], name: match[2], text });
+  }
+  return copies;
 }
 
 /**
@@ -652,10 +730,15 @@ function differs(first, second) {
  * @property {number} tries
  * @property {string[]} said
  * @property {string[]} handSteps
+ * @property {string[]} lists the lines under "lists", as the command wrote them
+ * @property {string[]} checks the lines under "checks"
  * @property {string[]} prompts
- * @property {string[]} scripts
+ * @property {string[]} answers
+ * @property {string[]} scripts in a record of a version that ran scripts
  * @property {string} lastTry
  * @property {Array<{ depth: number, indent: number, text: string, key: string | null, value: string }>} notes
+ * @property {Array<{ try: number, title: string, text: string }>} failures the text of each
+ *   "### Entry N, try T: ..." section, from its code block
  *
  * @typedef {object} Resolution
  * @property {string | null} started
@@ -681,7 +764,10 @@ function differs(first, second) {
  * @property {string} outcome
  * @property {string} reason
  * @property {string[]} said
- * @property {string | null} script
+ * @property {Array<{ part: string, name: string, text: string }>} lists the lists of the last try
+ * @property {string[]} checks what its checks said, as the record has it
+ * @property {{ try: number, title: string, text: string } | null} wrong what went wrong in its last round
+ * @property {string | null} script the script of a record of a version that ran scripts
  * @property {string | null} scriptName
  * @property {object[]} notes without the retry line
  * @property {object[]} histories

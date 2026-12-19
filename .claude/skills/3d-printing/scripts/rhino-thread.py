@@ -6,9 +6,9 @@
 # Run it in Rhino: _-RunPythonScript "<path>\rhino-thread.py"
 # (or open it in the ScriptEditor and press Run).
 #
-# The function between the "thread" marker lines is the same text as the one in
-# tools/listModeling/rhino/resolve_shapes.py, which offers it to resolve scripts
-# as context.thread. Change both together; a tool test compares them.
+# The function between the "thread" marker lines is the one the List Modeling
+# plugin's `thread` line follows, in src/ListModeling/Core/Runtime/ThreadBuilder.cs.
+# Change both together; a tool test holds the plugin against it.
 
 import math
 import os

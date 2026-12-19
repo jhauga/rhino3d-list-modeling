@@ -55,29 +55,17 @@ async function talk(t, words = '', { linger, timeoutMs = 10000, program = FAKE }
   return { session, root, tmpdir, record: () => readJson(recordFile) };
 }
 
-// A folder with an assembly, a master and a part, and an entry request about them.
-function job(root, { script = 'def resolve(context):\n    pass\n', mayChange = 'named' } = {}) {
+// A list of one box, as the AI writes one.
+const LIST = ['# Document', '', '- units: in', '', '# Element: Boolean', '', '## mount', '', '- LayerName: Parts', '- width: 1', '- height: 1', '- depth: 1', ''].join('\n');
+
+// A folder with an assembly and three parts, and a survey request about two of them.
+function job(root) {
   const assembly = writeSample(root, 'assembly.3dm');
   const master = writeSample(root, 'parts/mount.3dm');
   const housing = writeSample(root, 'parts/housing.3dm');
   const lid = writeSample(root, 'parts/lid.3dm');
-  const scriptFile = path.join(root, 'entry-1.py');
-  fs.writeFileSync(scriptFile, script);
-  const request = {
-    kind: 'entry',
-    entry: 1,
-    script: scriptFile,
-    assembly,
-    master,
-    parts: [
-      { name: 'mount.3dm', path: master, mayChange: true },
-      { name: 'housing.3dm', path: housing, mayChange: true },
-      { name: 'lid.3dm', path: lid, mayChange: false },
-    ],
-    mayChange,
-    newPartFolder: path.dirname(master),
-  };
-  return { assembly, master, housing, lid, scriptFile, request };
+  const request = { kind: 'survey', assembly, parts: [master, housing], coverage: false };
+  return { assembly, master, housing, lid, request };
 }
 
 // ---- the names ----------------------------------------------------------------------------
@@ -120,8 +108,12 @@ test('the script that runs inside Rhino is in step with the command', () => {
   assert.doesNotMatch(script, /[^\x0A\x20-\x7E]/, 'the script holds a character outside plain ASCII');
   assert.doesNotMatch(script, /\r/, 'the script has Windows line ends');
   // What the command sends and reads: the kinds of request, and the names in the mailbox.
-  for (const word of ['"survey"', '"entry"', '"stop"', '"session.json"', '"ready.json"', '"request-%d.json"', '"reply-%d.json"', '.resolving.3dm', '".backup"']) {
+  for (const word of ['"survey"', '"build"', '"compare"', '"place"', '"views"', '"freeze"', '"show"', '"note"', '"stop"', '"session.json"', '"ready.json"', '"request-%d.json"', '"reply-%d.json"']) {
     assert.ok(script.includes(word), `the script does not hold ${word}`);
+  }
+  // It changes no part: no script is run, nothing is backed up or replaced.
+  for (const word of ['"entry"', '.resolving.3dm', '".backup"', 'resolve_shapes', 'exec(']) {
+    assert.ok(!script.includes(word), `the script still holds ${word}`);
   }
 });
 
@@ -192,80 +184,97 @@ test('each request is a numbered file, and its reply is waited for', async (t) =
   assert.deepEqual(record().requests.map((kept) => [kept.request.kind, kept.word]), [['survey', 'survey'], ['survey', 'survey']]);
 });
 
-test('an entry that is done: the stand-in leaves a backup of each model it writes, as Rhino does', async (t) => {
-  const { session, root, record } = await talk(t, 'done,done-hand-step');
-  const files = job(root, { script: 'def resolve(context):\n    context.say("done")\n' });
-  const before = fs.readFileSync(files.master);
-
-  const first = await session.send(files.request, 5000);
-  assert.equal(first.reply.outcome, 'done');
-  assert.deepEqual(first.reply.handSteps, []);
-  // The master, the named part that may change, and the assembly. Not the part that may not.
-  assert.deepEqual(first.reply.written, [
-    { path: files.master, backup: path.join(root, 'parts', '.backup', 'mount-01-15-26.3dm') },
-    { path: files.housing, backup: path.join(root, 'parts', '.backup', 'housing-01-15-26.3dm') },
-    { path: files.assembly, backup: path.join(root, '.backup', 'assembly-01-15-26.3dm') },
-  ]);
-  assert.deepEqual(fs.readFileSync(path.join(root, 'parts', '.backup', 'mount-01-15-26.3dm')), before);
-  assert.notDeepEqual(fs.readFileSync(files.master), before);
-  assert.deepEqual(fs.readdirSync(path.join(root, 'parts')).sort(), ['.backup', 'housing.3dm', 'lid.3dm', 'mount.3dm']);
-  assert.deepEqual(Object.keys(first.reply.changes), [files.master, files.housing, files.assembly]);
-
-  // A second entry on the same day gets backups of its own: a name that is taken is never reused.
-  const second = await session.send({ ...files.request, entry: 2 }, 5000);
-  assert.equal(second.reply.outcome, 'done');
-  assert.equal(second.reply.handSteps.length, 1);
-  assert.equal(second.reply.written[0].backup, path.join(root, 'parts', '.backup', 'mount-01-15-26-2.3dm'));
-
-  // The stand-in read the script it was given.
-  assert.equal(record().requests[0].scriptText, 'def resolve(context):\n    context.say("done")\n');
-});
-
-test('an entry whose affected parts are not known leaves the choice of parts to the script: the stand-in writes the master', async (t) => {
-  const { session, root } = await talk(t, 'done');
-  const files = job(root, { mayChange: 'any' });
-  const { reply } = await session.send(files.request, 5000);
-  assert.deepEqual(reply.written.map((file) => file.path), [files.master, files.assembly]);
-});
-
-test('the other ways an entry can come out: failed, cannot, a part that may not change, and a failure of the script in Rhino', async (t) => {
-  const { session, root } = await talk(t, 'failed,cannot,cannot-final,refused-part,driver-error');
+test('a build, a comparison and a placement: the stand-in answers each as the script in Rhino does, and writes what it built', async (t) => {
+  const { session, root, record } = await talk(t);
   const files = job(root);
+  const out = path.join(root, 'resolved', '2026-01-15-093000', 'built', 'entry-1', 'try-1', 'mount.3dm');
+
+  const build = (await session.send({ kind: 'build', items: [{ name: 'mount.3dm', text: LIST, baseFolder: root, out, like: files.master }] }, 5000)).reply;
+  assert.equal(build.ok, true);
+  assert.deepEqual(build.built.map((one) => [one.name, one.errors, one.objects.length, one.written]), [['mount.3dm', [], 1, out]]);
+  assert.equal(fs.existsSync(out), true);
+
+  const compare = (await session.send({ kind: 'compare', pairs: [{ part: files.master, built: out }] }, 5000)).reply;
+  assert.deepEqual(compare.compared.map((one) => [one.part, one.built, one.counts]), [[files.master, out, { same: 1 }]]);
+
+  const fit = { line: 'housing.3dm in mount.3dm: slide, 0.2 mm a side, carried by mount.3dm', a: files.housing, b: out, kind: 'slide', amount: 0.2 };
+  const place = (await session.send({ kind: 'place', assembly: files.assembly, swap: { [files.master]: out }, measure: [out], fits: [fit] }, 5000)).reply;
+  assert.deepEqual(place.overlaps, []);
+  assert.deepEqual(place.fits.map((one) => [one.line, Math.round(one.gap * 25.4 * 1000) / 1000, one.found]), [[fit.line, 0.2, true]]);
+
+  // The stand-in keeps what it was asked, in order.
+  assert.deepEqual(record().requests.map((kept) => kept.request.kind), ['build', 'compare', 'place']);
+});
+
+test('the other ways a check comes out: a build with errors, one that builds nothing, an object built differently, an overlap, a fit that is off, and a failure of the script in Rhino', async (t) => {
+  const { session, root } = await talk(t, 'build-error,build-empty,different,overlap,fit-off,driver-error');
+  const files = job(root);
+  const item = { name: 'mount.3dm', text: LIST, baseFolder: root, like: files.master };
   const listing = () => fs.readdirSync(root, { recursive: true }).sort();
   const before = listing();
 
-  const failed = (await session.send(files.request, 5000)).reply;
-  assert.deepEqual([failed.ok, failed.outcome, failed.reason], [true, 'failed', 'The script raised an error.']);
-  assert.match(failed.error, /^Traceback \(most recent call last\):\n {2}File "entry-1\.py", line 3, in resolve\n/);
-  assert.deepEqual(failed.written, []);
+  const failed = (await session.send({ kind: 'build', items: [item] }, 5000)).reply;
+  assert.deepEqual([failed.ok, failed.built[0].errors.length, failed.built[0].objects.length], [true, 1, 0]);
+  const empty = (await session.send({ kind: 'build', items: [item] }, 5000)).reply;
+  assert.deepEqual([empty.built[0].errors.length, empty.built[0].objects.length], [0, 0]);
 
-  const cannot = (await session.send(files.request, 5000)).reply;
-  assert.deepEqual([cannot.ok, cannot.outcome, cannot.final, cannot.reason], [true, 'cannot', false, 'the entry asks for a command that opens a window']);
+  const different = (await session.send({ kind: 'compare', pairs: [{ part: files.master, built: files.housing }] }, 5000)).reply;
+  assert.deepEqual(different.compared[0].counts, { same: 1, different: 1 });
+  assert.deepEqual(different.compared[0].objects.at(-1).part.name, 'Wall');
 
-  // A script that gives up for good says so: context.cannot(reason, final=True).
-  const final = (await session.send(files.request, 5000)).reply;
-  assert.deepEqual([final.ok, final.outcome, final.final, final.reason], [true, 'cannot', true, 'the part the entry names is not in the folder']);
-  assert.equal(failed.final, false);
+  const overlap = (await session.send({ kind: 'place', assembly: files.assembly, measure: [files.master] }, 5000)).reply;
+  assert.deepEqual(overlap.overlaps.map((pair) => [pair.a, pair.b, pair.overlap]), [['mount.3dm', 'lcd.3dm', true]]);
+  const off = (await session.send({ kind: 'place', assembly: files.assembly, fits: [{ line: 'a fit', a: files.master, b: files.housing, kind: 'snug', amount: 0.1 }] }, 5000)).reply;
+  assert.equal(off.fits[0].gap, 0);
 
-  const refused = (await session.send(files.request, 5000)).reply;
-  assert.equal(refused.outcome, 'failed');
-  assert.deepEqual(refused.checks, ['lid.3dm is not a part this entry may change. Use context.look(name) to read it.']);
-
-  const broken = (await session.send(files.request, 5000)).reply;
+  const broken = (await session.send({ kind: 'compare', pairs: [] }, 5000)).reply;
   assert.equal(broken.ok, false);
   assert.match(broken.problem, /^Traceback /);
-  assert.equal(broken.outcome, undefined);
 
-  // None of the four wrote anything.
+  // Nothing was written: no request gave an out.
   assert.deepEqual(listing(), before);
 });
 
-test('every key of the stand-in\'s entry reply is one the script in Rhino writes', async (t) => {
-  const { session, root } = await talk(t, 'done');
+test('views of a built part beside its part, and a frozen copy: the stand-in writes the files it is asked for', async (t) => {
+  const { session, root } = await talk(t);
   const files = job(root);
-  const { reply } = await session.send(files.request, 5000);
+  const folder = path.join(root, 'staging');
+  fs.mkdirSync(folder);
+  const views = (await session.send({ kind: 'views', items: [{ part: files.master, built: files.housing, folder, prefix: 'try-1-1-beside', names: ['perspective', 'front'] }] }, 5000)).reply;
+  assert.deepEqual(views.views, [path.join(folder, 'try-1-1-beside-perspective.png'), path.join(folder, 'try-1-1-beside-front.png')]);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['try-1-1-beside-front.png', 'try-1-1-beside-perspective.png']);
+
+  const out = path.join(root, 'mount-kept', 'logo.3dm');
+  const freeze = (await session.send({ kind: 'freeze', part: files.master, object: { name: 'Logo', layer: 'Parts' }, out }, 5000)).reply;
+  assert.equal(freeze.out, out);
+  assert.equal(fs.existsSync(out), true);
+});
+
+test('every key of the stand-in\'s replies to a build, a comparison and a placement is one the script in Rhino writes', async (t) => {
+  const { session, root } = await talk(t, 'different,overlap');
+  const files = job(root);
+  const out = path.join(root, 'built', 'mount.3dm');
   const script = fs.readFileSync(DRIVER, 'utf8');
-  for (const key of Object.keys(reply)) {
+  const keys = (value, found = new Set()) => {
+    if (Array.isArray(value)) value.forEach((item) => keys(item, found));
+    else if (value && typeof value === 'object') {
+      for (const [key, inner] of Object.entries(value)) {
+        // The keys of a map of files are paths, not names the script writes.
+        if (!/[\\/]/.test(key)) found.add(key);
+        keys(inner, found);
+      }
+    }
+    return found;
+  };
+  const replies = [
+    (await session.send({ kind: 'build', items: [{ name: 'mount.3dm', text: LIST, baseFolder: root, out, like: files.master }] }, 5000)).reply,
+    (await session.send({ kind: 'compare', pairs: [{ part: files.master, built: out }] }, 5000)).reply,
+    (await session.send({ kind: 'place', assembly: files.assembly, measure: [out], fits: [{ line: 'a fit', a: out, b: files.housing, kind: 'slide', amount: 0.2 }] }, 5000)).reply,
+  ];
+  // The fit is sent back with the keys the command gave it.
+  const sent = new Set(['line', 'amount']);
+  for (const key of keys(replies)) {
+    if (sent.has(key)) continue;
     assert.ok(script.includes(`"${key}"`), `the script in Rhino writes no "${key}"`);
   }
 });

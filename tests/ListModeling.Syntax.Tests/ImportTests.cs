@@ -344,11 +344,12 @@ namespace ListModeling.Syntax.Tests
       Assert.False(part.IsImport);
     }
 
+    // "- Import: shelf.3dm" with "- actions: select" and no target reads the model as
+    // solids; ImportSolidsTests has it.
     [Theory]
     [InlineData("- Import: shelf.3dm\n- select: Plate\n")]
     [InlineData("- select: Plate\n- Import: shelf.3dm\n")]
-    [InlineData("- Import: shelf.3dm\n- actions: select\n")]
-    public void AHeaderCannotImportAndSelect(string lines)
+    public void AHeaderCannotImportAndSelectATarget(string lines)
     {
       var doc = Parse(lines);
       var error = Assert.Single(doc.Diagnostics, d => d.Level == DiagnosticLevel.Error);

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.5.0] - 2026-12-19
+
+### Added
+
+- Resolve runs write a List Modeling list for each part an entry changes,
+  named after the part, in the report's `output` folder or the folder the
+  command runs in, with `-1`, `-2` when the name is taken; and an assembly
+  list when parts move, are added or are swapped. The `resolved:` line of an
+  entry names the lists it wrote.
+- Every list is checked before it is written: its form, ListCheck, a build
+  in Rhino, a comparison with the part it replaces, and the overlaps and
+  declared fits with the parts around it. An overlap the parts had before is
+  not held against a change; a grip or press fit declares one that is meant.
+- Each part starts from a list: the one a `list:` line of the report names,
+  else the one embedded in the part. The run builds it first and tells the AI
+  what it builds of the part, object by object, and offers a frozen copy of
+  an object it does not build.
+- Report settings `output`, `goal`, `printed parts` (with materials) and a
+  `list:` line for a part's starting list.
+- The `thread` line in lists, for ISO and inch threads, outside and inside;
+  an `Import` with `actions: select` reads a model's solids, which the list
+  can cut.
+- Fits by material in the `3d-printing` skill and the fit text, TPU
+  included.
+
+### Changed
+
+- A resolve run no longer changes or backs up model files: no part is
+  replaced, and nothing is written into `.backup` folders.
+- A retry is told the lists of the last try, what its checks said and its
+  last round; a record of an earlier version still reads.
+- Resolve runs get three repair rounds by default, up from two.
+- Screw joints in FDM parts can use heat-set inserts with threaded screws.
+- The resolve suite checks lists on a stand-in assembly with a cover, a hand
+  made solid and a retry, and that no model changes.
+
+### Removed
+
+- The script route of resolve runs, `rhino/resolve_shapes.py`,
+  `prompts/procedures.md` and `src/script.mjs`.
+
 ## [0.0.0-alpha.3.4.0] - 2026-12-18
 
 ### Added

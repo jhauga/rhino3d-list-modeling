@@ -186,7 +186,8 @@ The command line of List Modeling. It does five jobs:
   a report of changes     --assembly-report writes an assembly-report.md to fill in:
                           one entry for each change an assembly needs
   an assembly resolved    --resolve carries the entries of a report out: the AI tool
-                          writes a script for each, and Rhino runs it on the parts
+                          writes the lists of the parts each one changes, and Rhino
+                          checks them; no part is changed
 
 Usage: listModeling [options] [image ...]
        ${USAGE.new}
@@ -223,7 +224,7 @@ Usage: listModeling [options] [image ...]
                            run, always gets
       --no-check           do not check the list with the parser
       --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds});
-                           with --resolve, how often a script that failed does (default ${DEFAULTS.resolveRepairRounds})
+                           with --resolve, how often lists that failed their checks do (default ${DEFAULTS.resolveRepairRounds})
       --dry-run            print what would be sent and the command that would run; call nothing
   -h, --help               this text and the saved settings
   -v, --version
@@ -272,13 +273,16 @@ Each entry names the part a change starts in (master), what changed (issue), wha
 do (do), and the parts that must follow (affected parts): paths, "add: <a new part>",
 none, or unknown. A report that is there is never written over.
 
---resolve carries a report out, entry by entry. The AI tool answers each entry with a
-Python script, and the command runs that script in a Rhino it starts. A script runs
-with your rights; a guard turns down one that reaches for files, programs or the
-network, and every script is kept. A script that fails goes back to the AI. Each part
-that changes is backed up in a folder .backup beside it and then replaced, and a run
-writes only inside the folder of the report. The record of a run is in the folder
-resolved beside the report, and a finished entry gets a line "resolved" in the report.
+--resolve carries a report out, entry by entry. The AI tool answers each entry with
+List Modeling lists: one for each part the entry changes, and one for the assembly
+when parts move, are added or swapped. A Rhino the command starts builds each list
+out of sight, compares it with the part, and places it among the other parts; the
+parser checks every list first, so the checker must be built. Lists that fail a
+check go back to the AI. A list that passes is written into the output folder of the
+report (the current folder without one), named after its part. No part is changed:
+build a list into its part yourself, with --run or the Embedded List panel. The
+record of a run is in the folder resolved beside the report, and a finished entry gets
+a line "resolved" in the report.
 
 Without "npm link", write "node" and the path of this tool's folder in place of
 listModeling.

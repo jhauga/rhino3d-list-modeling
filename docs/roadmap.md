@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.4.0
+## Current state: 0.0.0-alpha.3.5.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -134,6 +134,26 @@ second skill for AI agents, on 3D printing, joins the modeling skill in the
 repository, and a new report says how its parts are made. The retry has not
 been tried with a real AI tool yet.
 
+The twelfth alpha has a resolve run write lists in place of changing parts.
+For each entry the AI writes the List Modeling list of every part the entry
+changes, and a list of the assembly when parts move, are added or are
+swapped. Each part starts from a list, the one a `list` line of the report
+names or the one the part carries, and Rhino builds it first so the AI
+knows what it builds of the part, object by object. Every list the AI writes
+is read by the parser, built in Rhino out of sight, compared with the part it
+replaces, and placed among the other parts, where new overlaps and declared
+fits are measured; what fails goes back to the AI with the numbers, three
+times by default. Only lists that pass every check are written, into an
+output folder the report names, and no part is changed or backed up any
+more. A report can also give a goal, and the parts that are printed with
+their materials. The plugin gains a `thread` line for ISO and inch threads,
+as a screw or as the cutter of a threaded hole, and an `Import` with
+`actions: select` that reads a model's solids so a list can cut them. The
+3d-printing skill and the text on fits gain fits by material, TPU included.
+The lists have not been tried with a real AI tool yet: the answers the test
+suite checks were written by hand, for stand-in parts. See
+[resolve.md](resolve.md) and [syntax.md](syntax.md#threads).
+
 ## Expanding the syntax
 
 The syntax was designed so new element types and actions slot in without
@@ -205,6 +225,11 @@ than extruding a profile, and `revolve` followed. `actions` reads as how a part
 is made (`extrude`, `curve`, `pipe`, `revolve`) followed by what its solid does
 (`subtract`, `union`, `inlay`), which leaves room for the next generators, such
 as `sweep`, without new syntax.
+
+Threads followed as a `thread` line on a circle part rather than a new
+action: the size, such as `M3` or `1/4-20`, gives the diameter and the
+pitch, and the part's action says whether it is a screw or the cutter of a
+threaded hole. The rules are in [syntax.md](syntax.md#threads).
 
 ## Sibling plugin
 

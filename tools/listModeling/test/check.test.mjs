@@ -49,6 +49,17 @@ test('ListCheck: every example list of the repository reads without an error', w
   }
 });
 
+test('ListCheck: every list in the fit text reads with no error and no warning', withChecker, () => {
+  const text = fs.readFileSync(path.join(TOOL_DIR, 'prompts', 'fit.md'), 'utf8').replace(/\r\n/g, '\n');
+  const lists = [...text.matchAll(/^```markdown\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
+  assert.ok(lists.length >= 1, 'prompts/fit.md holds no list in a markdown fence');
+  for (const [index, list] of lists.entries()) {
+    const result = listCheck(['-'], list);
+    assert.equal(result.status, 0, `list ${index + 1}: ${result.stdout}`);
+    assert.equal(result.stdout.trim(), 'ListCheck: 0 errors, 0 warnings, 0 info lines.', `list ${index + 1}`);
+  }
+});
+
 test('ListCheck: the malformed fixture gives its errors with their lines and exit code 1', withChecker, () => {
   const result = listCheck([path.join('tests', 'fixtures', 'malformed.md')]);
   assert.equal(result.status, 1);

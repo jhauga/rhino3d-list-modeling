@@ -10,30 +10,32 @@ src/ListModeling/             Plugin source (RhinoCommon, Eto panel)
     ImportFiles.cs            Import: the kinds of file, and how a written path becomes a full one
     ImportCheck.cs            Import: looks for the files of a list on the disk, for the checker
     MeshFile.cs               Reads an .stl or .obj file into plain numbers
+    ThreadSizes.cs            The thread line: the ISO and inch sizes a list can name, and their pitches
   Core/Runtime/               Geometry builder and list runner
-    ListRunner.Imports.cs     Import: makes the block of a file and places its instances
+    ListRunner.Imports.cs     Import: makes the block of a file and places its instances, or reads a model's solids
+    ThreadBuilder.cs          The thread line: a thread as one closed solid, after the 3d-printing skill's script
   Core/Generate/              List generation from a selection
   Commands/                   ListModeling and ListModelingPanel commands
   Views/                      Eto panel with the embedded list editor
   ListModelingScriptObject.cs Object returned by GetPlugInObject
-tools/listModeling/           Command line tool (Node.js): a list from a picture or from the parts of an assembly, a model from a list, a new config folder, an assembly report, and a report carried out in Rhino
+tools/listModeling/           Command line tool (Node.js): a list from a picture or from the parts of an assembly, a model from a list, a new config folder, an assembly report, and the lists of a report's changes, checked in Rhino
   src/assemble.mjs            An assembly run: parts and sketches, the list parts, the paths in the list
-  src/assemblyReport.mjs      A report of changes to an assembly: its entries, its paths, what a run may write
-  src/resolveReport.mjs       A resolve run: one entry after the other, with the AI tool and one Rhino
+  src/assemblyReport.mjs      A report of changes to an assembly: its settings, its entries, its paths and the lists it names
+  src/resolveReport.mjs       A resolve run: one entry after the other, with the AI tool and one Rhino, and the checks of each answer
+  src/resolveAnswer.mjs       A resolve run: takes an answer apart and judges what Rhino measured of its lists
+  src/resolveLists.mjs        A resolve run: the output folder, the names of the lists, the frozen copies
   src/resolveNotes.mjs        A resolve run: reads earlier records, the last try of an entry and the notes a person wrote under it
-  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and for a resolve run how to write a script and the ways to change solids (procedures.md)
+  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and for a resolve run how to write the lists of an entry (resolve.md)
   rhino/run_list.py           The script that builds a list inside Rhino for --run
-  rhino/resolve_report.py     The script that measures, runs scripts, checks and saves inside Rhino for --resolve
-  rhino/resolve_shapes.py     Helpers resolve_report.py hands to a script: an ISO thread, and closing an opening in a solid
+  rhino/resolve_report.py     The script inside Rhino for --resolve: measures the parts, builds lists out of sight, compares and places them; changes no model
 tools/listCheck/              Console program that checks a list with the plugin's parser
 tests/                        Unit, tool, smoke, regression, UI and run suites, and three that run on request
   fixtures/imports/           The files the fixture imports.md brings in: a list and a STEP file
-  resolve/electronics/        The resolve suite's example: lists of stand-in parts, the list of their assembly, a report, the answers of a stand-in AI for two runs, and a person's notes for the second
-  resolve/check.mjs           Reads what a resolve run left and says what holds; --retry for the second run
+  resolve/electronics/        The resolve suite's example: lists of nine stand-in parts and a cover, the list of their assembly, a report, the answers of a stand-in AI for two runs, and a person's notes for the second
+  resolve/check.mjs           Reads what a resolve run left and says what holds; --retry for the second run, --hash for the models before it
   resolve/add-notes.mjs       Writes the notes into the record of the first run, as a person would
-  resolve/add-screw.py        Places a screw in a part between the two runs, in Rhino
-  resolve/shapes-check.py     Checks the helpers of resolve_shapes.py in Rhino
-  resolve/built/, ported/     Models of the resolve suite and of a working example; git ignores both
+  resolve/add-solid.py        Gives the built housing a solid its list does not build, and that list, in Rhino, as a person would
+  resolve/built/, ported/     The models the suite builds and the lists its runs write, and a place for a copy of a real assembly; git ignores both
 docs/                         The documentation site: install, usage, syntax, command line, List From Image, Assemble, Resolve, development, roadmap and sibling compatibility
   _config.yml                 The site's title, description and theme
   _layouts/default.html       The page layout: the theme's own, with the top bar in it
@@ -75,17 +77,18 @@ Three more suites run only when they are named. `progress` grades the list in
 `tests/progress.md` against the model it is meant to build. `image` has a
 real AI tool make lists from the test images, which costs usage, and builds
 them in Rhino. `resolve` builds the stand-in parts of
-`tests/resolve/electronics` and their assembly from lists, then calls
-`listModeling --resolve` on them twice for real. In the first run Rhino runs
-the scripts that a stand-in AI gives from the repository, three entries give
-up, and `tests/resolve/check.mjs` reads the report, the record, the backups
-and the models that are left. `tests/resolve/add-notes.mjs` then writes a
-person's notes into that record and `tests/resolve/add-screw.py` places a
-screw, and the second run tries one entry again with the notes, marks one
-resolved by hand and lets one wait; `check.mjs --retry` reads what it left.
-Last, `tests/resolve/shapes-check.py` checks the helpers of
-`rhino/resolve_shapes.py` in Rhino. It calls no AI and starts Rhino fourteen
-times. See
+`tests/resolve/electronics` and their assembly from lists, and
+`tests/resolve/add-solid.py` gives the housing a solid its list does not
+build, as a person would. Then it calls `listModeling --resolve` on them twice
+for real, with a stand-in AI that gives whole answers kept in the repository.
+In the first run Rhino builds and checks the lists of seven entries: some
+answers fail a check or give up and are tried again, and one entry could not
+be done. `tests/resolve/check.mjs` reads the report, the record and the lists
+written, and finds every model as it was before the run.
+`tests/resolve/add-notes.mjs` then writes a person's notes into that record,
+and the second run tries that entry again with the notes; `check.mjs
+--retry` reads what it left. It calls no AI and starts Rhino fourteen times.
+See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
 for the layout, the golden file workflow and the two checks that have to be
 done by hand.
@@ -101,8 +104,9 @@ has two:
   fits for 3D printed parts, fastener sizes, list recipes that cut those
   features, and the ways to change a solid that is already there.
 - `.claude/skills/3d-printing/` holds what prints on FDM and resin printers,
-  which joint suits a screw size, a Rhino script for ISO threads, molded part
-  features with STL assets, and exporting and checking STL or 3MF from Rhino.
+  fits by material (TPU included), which joint suits a screw size, a Rhino
+  script for ISO threads, molded part features with STL assets, and
+  exporting and checking STL or 3MF from Rhino.
 
 ```text
 .claude/skills/rhino3d-modeling/
@@ -113,7 +117,7 @@ has two:
   evals/                      Three test cases: prompt.md, case.yaml and graders/ each
 .claude/skills/3d-printing/
   SKILL.md                    When to use it, clearances by process, joints for screws, part features, export
-  references/                 Fasteners and threads, plastic part design, Rhino, a glossary
+  references/                 Fasteners and threads, fits by material, plastic part design, Rhino, a glossary
   scripts/rhino-thread.py     An ISO thread in Rhino 8, run in the Script Editor
   scripts/check-stl.py        Checks an exported STL
   assets/                     15 STL files of part features
@@ -129,94 +133,106 @@ has two:
   the AI gets, takes its two tables from that script.
   `tools/listModeling/test/fit.test.mjs` fails on any number that differs,
   with the row and both values, so the tool suite needs the skill folder.
-  Change a number in the skill and in `fit.md` together.
+  Change a number in the skill and in `fit.md` together. Its materials
+  table is the table of the 3d-printing skill's
+  `references/fits-by-material.md`, row by row, and the same test holds the
+  two equal.
 - `tools/listModeling/test/skills.test.mjs` keeps the two skills in step:
   the clearance holes, tap drills, nuts, heads, inserts, inch screws, pilot
   holes and FDM fits of `3d-printing` against `fit-calc.mjs`, the box of
   each STL asset against its table, the links and plain ASCII of every text,
   and the thread between the `# --- thread: begin ---` and
-  `# --- thread: end ---` lines of `scripts/rhino-thread.py`, which must be
-  the same text as in `rhino/resolve_shapes.py`. Change the thread in both.
-- `tools/listModeling/prompts/procedures.md`, the ways to change solids that
-  a resolve run sends, is the short form of the modeling skill's
-  `references/changing-solids.md`. `resolvePrompt.test.mjs` checks that it
-  is plain ASCII and short, has the families of that file, and names only
-  `context` calls a script gets.
+  `# --- thread: end ---` lines of `scripts/rhino-thread.py`, whose profile
+  and steps the plugin's `Core/Runtime/ThreadBuilder.cs` must follow. Change
+  the thread in both.
 - `tools/listModeling/test/noPlugin.test.mjs` fails when any tracked text
-  names the thread plug-in that resolve runs once used. Resolve uses Rhino's
-  own tools and `context.thread`.
+  names the thread plug-in that resolve runs once used. A list makes a
+  thread with the plugin's own `thread` line.
 - The skill's own test is not part of a suite:
   `node --test .claude/skills/rhino3d-modeling/scripts/fit-calc.test.mjs`.
   Name the file: with Node.js 24, a folder after `--test` is read as a file.
 - The AI tool that List From Image, Assemble and Resolve start does not read
   the skills. It works in a temporary folder that holds copies of the inputs
-  and nothing else; what it needs from them reaches it as `fit.md` and, in a
-  resolve run, `procedures.md`.
+  and nothing else; what it needs from them reaches it as `fit.md`.
 
 ## A resolve run in Rhino
 
-`listModeling --resolve` runs scripts an AI wrote, inside one Rhino, with
-nobody at the screen. `rhino/resolve_report.py` does that work, under Python
-3.9 (`#! python3` on its first line) and with RhinoCommon only.
+`listModeling --resolve` builds the lists an AI wrote inside one Rhino, out
+of sight, with nobody at the screen, and changes no model.
+`rhino/resolve_report.py` does that work, under Python 3.9 (`#! python3` on
+its first line), with RhinoCommon and the List Modeling plugin. It answers
+the requests `survey`, `build`, `compare`, `place`, `views`, `freeze`,
+`show`, `note` and `stop`;
 [How `--resolve` talks to Rhino](command-line.md#how---resolve-talks-to-rhino)
-on the Command Line page has the files the command and the script share.
-These calls were tried in Rhino 8 and open no window:
+on the Command Line page has their fields and the files the command and the
+script share. These calls were tried in Rhino 8 and open no window:
 
 | For | Call |
 | --- | --- |
+| The plugin | `PlugIn.LoadPlugIn(id)` when `PlugIn.Find(id)` finds nothing, then `from ListModeling.Core import ListStore` and `from ListModeling.Core.Runtime import ListRunner`. The classes are reached only once the plugin is loaded. |
 | A model with no window | `RhinoDoc.OpenHeadless(path)`. It does not become the active document, several can be open at once, and an assembly opened this way loads its linked blocks. |
-| Saving it | `doc.Write3dmFile(path, FileWriteOptions())`. With the List Modeling plugin loaded, the list a model carries is written back. |
-| A new part | `RhinoDoc.CreateHeadless(None)`, then `Write3dmFile`. |
-| A linked block brought up to date | `UpdateLinkedInstanceDefinition(index, path, True, True)` in the open assembly, after the part's file was replaced. |
-| A command in a part | `RhinoApp.RunScript(doc.RuntimeSerialNumber, macro, False)`. It runs in that document and leaves the active one alone. A command that needs picked objects does nothing there. |
+| The list a model carries | `ListStore.GetText(doc.RuntimeSerialNumber)` on a model opened with no window. |
+| A list built out of sight | `RhinoDoc.CreateHeadless(None)`, given the units and the tolerance of the part it replaces, then `ListRunner.RunText(doc, text, name, baseFolder)`. `ListStore.ReplaceText` gives the model the list, and `doc.Write3dmFile(path, FileWriteOptions())` saves it with the list in it. |
 | Every object | `doc.Objects.GetObjectList(settings)` with normal, locked and hidden objects on. A plain loop over `doc.Objects` leaves out the hidden ones. |
+| Two parts measured against each other | A mesh of each within the model's tolerance (`MeshingParameters.FastRenderMesh` with its `Tolerance` set), points of one surface (the vertices and the face centers) brought to the other with `Mesh.ClosestPoint`, and `IsPointInside` for the sign. `Intersection.MeshMeshFast` finds where two surfaces cross, so an overlap is measured densely only there. |
 | A shaded picture | `_-Open` the model in the window, set the projection and the display mode `Shaded` on the active viewport, `ZoomExtents`, `Redraw`, then `ViewCapture` with the grid and the axes off. `_-New _None` afterwards lets go of the model. |
 
 What to know before changing the script:
 
-- A script error inside `exec` is caught and becomes a reply. An error
-  outside `try` ends in a window that waits for a person.
-- A command of a plug-in that does not ship with Rhino may open a window,
-  so `context.command` refuses it (`plugin_commands()` reads them once from
-  Rhino's list of installed plug-ins), together with the commands that
-  open, save or leave a model.
-- `Replace` and `Delete` return False for a hidden or a locked object until
-  it is shown or unlocked.
-- `Brep.TransformComponent` moves a face and keeps a solid closed, and it is
-  exact only beside flat faces. Beside a round face it can leave an edge
-  that no longer lies on its faces, while `IsValid` and `IsSolid` stay True.
-  Rhino records it in `edge.Tolerance`, which is what the check after a
-  script reads.
-- `BrepFace.NormalAt` points out of the solid. The normal of the plane from
-  `TryGetPlane` does not until `OrientationIsReversed` is taken into
-  account.
+- Every request is handled inside `try`. An error there becomes a reply with
+  its traceback and `"ok": false`, which ends the run. An error outside
+  `try` ends in a window that waits for a person.
+- The script never saves a part or the assembly. A model it opened with no
+  window is let go with `Dispose()`, and one it opened in the window for a
+  picture is marked unchanged before `_-New _None`.
+- A built model is made in the units and at the tolerance of the part it
+  replaces, so the two are compared in the same units. A new part, which has
+  no model, is built in the units of the assembly.
+- The comparison pairs objects by layer and name first, then by the nearest
+  center within half the diagonal of the larger box. A placed block is
+  judged by its box only. More than three objects of one layer and name that
+  find no partner are given as one, with their count.
 - A model that Rhino shows keeps a lock file, `<name>.3dm.rhl`, for a moment
-  after it is let go. The script waits for it to go before it writes.
+  after it is let go. The script waits for it to go.
 - A Rhino model that Rhino saved holds details of the machine it was saved
   on. The models of the resolve suite are built from lists on each machine
   and are never added to the repository.
 
-`rhino/resolve_shapes.py` holds two helpers that `resolve_report.py` imports
-and hands to a script. It runs with `sys.dont_write_bytecode` set, so no
-`__pycache__` is written beside it, and a failed import leaves the other
-calls of `context` working.
+## Threads in Rhino
 
-| Call | What it does |
-| --- | --- |
-| `context.thread(start, end, diameter, pitch, inside=False, clearance=None, tolerance=None)` | A closed ISO thread from `start` to `end`: a closed profile swept on `NurbsCurve.CreateSpiral` with `SweepOneRail` and a roadlike up direction, capped, joined to a core cylinder and cut to length. `inside=True` gives the cutter of a threaded hole, to subtract from the part. The clearance is diametral, 0.3 mm in the master's units by default, and the tolerance is the master's. |
-| `context.close_opening(brep, tolerance, removed=None)` | Closes a solid whose faces were taken out. It rebuilds a removed round face from its underlying surface when `removed` holds it, fills inner loops with `RemoveHoles`, then tries a flat cap, a piece of a neighbouring surface, an edge surface for two to four sides, and a patch, and joins at the tolerance, then at 10 times it. It does not merge coplanar faces, which can change the volume. |
-| `context.cannot(reason, final=False)` | Ends the script as given up. The run asks once more for another way, unless `final=True` says nothing else can work. |
+The `thread` line of a list (see [Threads](syntax.md#threads)) is read by
+`Core/Syntax/ThreadSizes.cs`: ISO coarse sizes from M1.6 to M12 by ISO 261,
+any ISO size with its pitch written (`M3x0.35`), and unified inch sizes from
+`#0` to `1/2`, UNC and UNF. `Core/Runtime/ThreadBuilder.cs` builds the
+thread as one closed solid and follows the 3d-printing skill's tested
+`scripts/rhino-thread.py`:
 
-How the families of changes were tried, and the calls each relies on, is in
-the modeling skill's `references/changing-solids.md`.
+- The ISO profile: a depth of 5/8 of the 60-degree triangle, a crest flat of
+  P/8, and the ridge sunk 0.1 x P into the core, so the two join cleanly.
+- The helix is interpolated through points on the exact helix, over whole
+  turns past both ends. Rhino's own spiral fits the document's tolerance,
+  and at an inch document's tolerance it left an M3 thread 2 percent short
+  of its volume.
+- `SweepOneRail` with `SetRoadlikeUpDirection` sweeps the profile,
+  `CapPlanarHoles` closes it, `Brep.CreateBooleanUnion` joins it to its core,
+  and `Brep.CreateBooleanIntersection` with a cylinder cuts it to length, so
+  both ends are flat. Each boolean is tried with the cylinder's seam turned
+  0.37 of a turn, then 0.61, because a seam on the line where the ridge's end
+  caps lie made the union fail.
+- `Transform.PlaneToPlane` moves the thread onto its axis. A hole's cutter
+  is made larger across by the clearance, 0.3 mm unless `thread clearance`
+  says otherwise; a shank is made smaller by it, and takes none by default.
 
 ## Imports in Rhino
 
 A part with an `Import` line becomes a block and its instances, in
-`Core/Runtime/ListRunner.Imports.cs`. A list is often run with nobody at the
-screen, by `listModeling --run` or by a test, so nothing there may open a
-window: a window in a scripted Rhino waits for a person and the run never
-returns. These calls were tried in Rhino 8 and open none:
+`Core/Runtime/ListRunner.Imports.cs`; with `actions: select` and no target,
+a Rhino model is read as solids instead (see
+[A model read as solids](syntax.md#a-model-read-as-solids)). A list is often
+run with nobody at the screen, by `listModeling --run` or by a test, so
+nothing there may open a window: a window in a scripted Rhino waits for a
+person and the run never returns. These calls were tried in Rhino 8 and open
+none:
 
 | For | Call |
 | --- | --- |
@@ -225,6 +241,7 @@ returns. These calls were tried in Rhino 8 and open none:
 | A block brought up to date | `ModifyGeometry(index, geometries, attributes)` for an embedded block, `UpdateLinkedInstanceDefinition(index, path, true, true)` for a linked one. Both work while the block has instances. |
 | An instance | `doc.Objects.AddInstanceObject(index, transform, attributes)` |
 | A STEP file | `Rhino.FileIO.FileStp.Read(path, doc, new FileStpReadOptions())`. It adds objects to the model: take the ones whose ids were not there before the call. |
+| A model read as solids | `Rhino.FileIO.File3dm.Read(path)`, after `ReadArchiveVersion` said Rhino can read it. Of its objects, the visible ones on visible layers that are a closed `Brep`, or an `Extrusion` turned into one with `ToBrep(true)`, are kept and scaled by `RhinoMath.UnitScale` from the file's units to the model's. No block and no link is made. A hidden object is left out, and a visible one that is no closed solid is counted and left out with one warning. |
 | A model for a test | `new Rhino.FileIO.File3dm()`, its settings, layers and objects, then `Write(path, 8)`. The file holds no detail of the machine, and Rhino 8 links it. |
 
 These open a window and are never called:

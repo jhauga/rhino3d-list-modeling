@@ -2,18 +2,18 @@
 # -*- coding: utf-8 -*-
 """
 Runs inside Rhino for "listModeling --resolve". It stays in one Rhino for a whole run and
-answers the requests the command leaves in a folder, the mailbox.
+answers the requests the command leaves in a folder, the mailbox. It never changes a part
+or the assembly: it reads them, builds lists into models of their own, and measures.
 
 Rhino is started with /runscript, which is given the command -_RunPythonScript and the
-full path of this file. The first line makes Rhino 8 run it under Python 3. Only
-RhinoCommon is used. The List Modeling plugin is not needed; when it is installed it is
-loaded first, so that the list a model holds is still in the model after it is written.
+full path of this file. The first line makes Rhino 8 run it under Python 3. The List
+Modeling plugin is loaded first: it reads the list a model carries and builds lists.
 
 The mailbox is named by the environment variable _LIST_MODELING_RESOLVE_SESSION. In it:
 
     session.json       written by the command before Rhino starts:
                          root      the folder a run may write in
-                         stamp     the date in the names of backups, as MM-DD-YY
+                         record    the folder the run keeps its record in
                          viewSize  the width and height of a captured view
                          pluginId  the id of the List Modeling plugin
     ready.json         written here once this script is running
@@ -26,11 +26,18 @@ when the folder is gone because the command has ended.
 
 Requests, by their "kind":
 
-    survey   describes an assembly and some of its parts, and captures views
-    entry    runs the script of one entry of a report, checks what it did, and writes the
-             models it changed, each after a backup
+    survey   describes the assembly and the parts named, each with the list it starts
+             from (a "list:" line of the report, or the list the model carries) and what
+             that list builds of it, and captures views
+    build    builds lists into models of their own, written where the request says
+    compare  compares built models with the parts they replace, object by object
+    place    places the parts as the assembly or an assembly list does, built models in
+             place of the parts they replace, and measures overlaps and declared fits
+    views    pictures of a built model beside the part it replaces
+    freeze   writes one object of a part alone into a model of its own
+    show     opens a model in the window, with notes, when the run ends
     note     writes a line in Rhino's command line, for the person who looks at the window
-    stop     ends the loop, and closes Rhino or opens the assembly in it
+    stop     ends the loop, and closes Rhino or opens a model in it
 
 Every reply has "kind", "ok", "problem" and "seconds". "ok" is false only when this script
 itself failed; "problem" then holds the traceback. Every request is handled inside try,
@@ -41,19 +48,18 @@ of them. A view can only be captured of the document in the window, so for a cap
 model is opened there, and a new empty document takes its place afterwards.
 """
 
-import hashlib
 import json
-import linecache
 import math
 import os
-import re
-import shutil
 import sys
 import time
 import traceback
 
 import Rhino
 import System
+
+# No __pycache__ folder beside the tool's files.
+sys.dont_write_bytecode = True
 
 SESSION_VARIABLE = "_LIST_MODELING_RESOLVE_SESSION"
 POLL_SECONDS = 0.2
@@ -64,64 +70,6 @@ MOST_OBJECTS = 60
 MOST_SOLIDS_FOR_VOLUME = 60
 # The groups of round faces that are listed for one object.
 MOST_ROUNDS = 12
-
-# Commands that save, open or leave a model, or run other scripts. The run does the first
-# three itself, after its checks and a backup.
-FILE_COMMANDS = (
-    "save", "saveas", "savesmall", "saveastemplate", "incrementalsave", "export", "exportwithorigin",
-    "open", "new", "import", "insert", "revert", "exit", "worksession",
-    "runscript", "runpythonscript", "loadscript", "readcommandfile", "scripteditor", "editpythonscript",
-)
-
-IMPORT_DESCRIPTION = "List Modeling import: "
-PLAIN_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
-
-# close_opening and iso_thread, which the context offers, live beside this file. Rhino puts
-# the folder of a script it runs first on sys.path; it is put there again in case it did not.
-# An import that fails here would end in a window that waits for a person, so it is caught,
-# and the two context calls say what went wrong when a script asks for them.
-SHAPES_PROBLEM = ""
-# No __pycache__ folder beside the tool's files.
-sys.dont_write_bytecode = True
-try:
-    if "__file__" in globals():
-        _here = os.path.dirname(os.path.abspath(__file__))
-        if _here not in sys.path:
-            sys.path.insert(0, _here)
-    import resolve_shapes
-except Exception:
-    resolve_shapes = None
-    SHAPES_PROBLEM = traceback.format_exc().strip().splitlines()[-1]
-
-# The commands of the plug-ins that do not ship with Rhino, by their English name in lower
-# case. A plug-in command may open a window that waits for a person, so a script may not run
-# one. Read once, when a script first runs a command.
-_PLUGIN_COMMANDS = None
-
-
-def plugin_commands():
-    """The English names, in lower case, of the commands of every installed plug-in that does
-    not ship with Rhino, each with the name of its plug-in. A plug-in that is installed but not
-    loaded is listed too."""
-    global _PLUGIN_COMMANDS
-    if _PLUGIN_COMMANDS is None:
-        found = {}
-        PlugIn = Rhino.PlugIns.PlugIn
-        try:
-            for item in PlugIn.GetInstalledPlugIns():
-                try:
-                    info = PlugIn.GetPlugInInfo(item.Key)
-                    if info is None or info.ShipsWithRhino:
-                        continue
-                    for name in PlugIn.GetEnglishCommandNames(item.Key) or []:
-                        found[str(name).lower()] = str(item.Value)
-                except Exception:
-                    continue
-        except Exception:
-            pass
-        _PLUGIN_COMMANDS = found
-    return _PLUGIN_COMMANDS
-
 
 # ---- files ------------------------------------------------------------------------------
 
@@ -148,18 +96,6 @@ def is_inside(path, folder):
     path = os.path.normcase(os.path.realpath(path))
     folder = os.path.normcase(os.path.realpath(folder)).rstrip("\\/")
     return path.startswith(folder + os.sep)
-
-
-def backup_path(path, stamp):
-    """Where the copy of a model goes before the model is replaced. A name that is taken is never reused."""
-    folder = os.path.join(os.path.dirname(path), ".backup")
-    name, ending = os.path.splitext(os.path.basename(path))
-    candidate = os.path.join(folder, "%s-%s%s" % (name, stamp, ending))
-    count = 2
-    while os.path.exists(candidate):
-        candidate = os.path.join(folder, "%s-%s-%d%s" % (name, stamp, count, ending))
-        count += 1
-    return candidate
 
 
 # ---- what a model holds -------------------------------------------------------------------
@@ -351,82 +287,6 @@ def inventory(doc):
     }
 
 
-def loosest_edge(geometry):
-    """How far Rhino itself says an edge of a solid may be off the faces it joins: the largest over its edges."""
-    if not isinstance(geometry, Rhino.Geometry.Brep):
-        return 0.0
-    loosest = 0.0
-    for edge in geometry.Edges:
-        if edge.Tolerance > loosest:
-            loosest = float(edge.Tolerance)
-    return loosest
-
-
-def data_print(geometry):
-    """A number that changes when the shape does, also when its box and its counts stay as they were."""
-    try:
-        return int(geometry.DataCRC(0))
-    except Exception:
-        return 0
-
-
-def state_of(doc):
-    """What is compared before and after a script: counts, the box around everything, and a print of every object."""
-    count = 0
-    solids = 0
-    union = Rhino.Geometry.BoundingBox.Unset
-    prints = {}
-    loose = {}
-    closed = []
-    for item in all_objects(doc):
-        geometry = item.Geometry
-        box = tight_box(geometry)
-        if box.IsValid:
-            union.Union(box)
-        count += 1
-        solid = is_closed(geometry)
-        if solid:
-            solids += 1
-            closed.append(geometry)
-        facts = [kind_of(geometry), solid, box_values(box), int(item.Attributes.LayerIndex), str(item.Name or ""), bool(item.IsHidden)]
-        if isinstance(geometry, Rhino.Geometry.Brep):
-            facts += [int(geometry.Faces.Count), int(geometry.Edges.Count), data_print(geometry)]
-            loose[str(item.Id)] = loosest_edge(geometry)
-        elif isinstance(geometry, Rhino.Geometry.Mesh):
-            facts += [int(geometry.Vertices.Count), int(geometry.Faces.Count), data_print(geometry)]
-        elif isinstance(geometry, Rhino.Geometry.InstanceReferenceGeometry):
-            facts += [str(geometry.ParentIdefId), xform_rows(geometry.Xform)]
-        else:
-            facts += [data_print(geometry)]
-        prints[str(item.Id)] = json.dumps(facts, sort_keys=True)
-    volume = None
-    if 0 < len(closed) <= MOST_SOLIDS_FOR_VOLUME:
-        total = 0.0
-        for geometry in closed:
-            one = volume_of(geometry)
-            if one is None:
-                total = None
-                break
-            total += one
-        volume = None if total is None else number(total, 9)
-    links = sorted("%s|%s" % (str(definition.Name), str(definition.SourceArchive or "")) for definition in linked_definitions(doc))
-    digest = hashlib.sha1(json.dumps([sorted(prints.items()), links], sort_keys=True).encode("utf-8")).hexdigest()
-    return {
-        "objects": count,
-        "solids": solids,
-        "box": box_values(union),
-        "volume": volume,
-        "units": units_of(doc),
-        "print": digest,
-        "prints": prints,
-        "loose": loose,
-    }
-
-
-def shown_state(state):
-    return {key: state[key] for key in ("objects", "solids", "box", "volume", "units")}
-
-
 def linked_definitions(doc):
     linked = []
     for definition in doc.InstanceDefinitions.GetList(True):
@@ -436,10 +296,6 @@ def linked_definitions(doc):
         if kind == Rhino.DocObjects.InstanceDefinitionUpdateType.Linked or kind == Rhino.DocObjects.InstanceDefinitionUpdateType.LinkedAndEmbedded:
             linked.append(definition)
     return linked
-
-
-def instances_of(doc, definition_index):
-    return [item for item in all_objects(doc) if isinstance(item, Rhino.DocObjects.InstanceObject) and item.InstanceDefinition is not None and item.InstanceDefinition.Index == definition_index]
 
 
 def block_box(item):
@@ -560,34 +416,496 @@ def capture_views(model, names, folder, prefix, size):
     return written
 
 
-# ---- survey -----------------------------------------------------------------------------------
+# ---- the plugin -----------------------------------------------------------------------------
+
+# The List Modeling plugin builds every list. Its classes are reached once it is loaded.
+PLUGIN = {"version": "", "problem": "", "ListStore": None, "ListRunner": None}
+
+
+def load_plugin(session):
+    """Loads the List Modeling plugin and reaches its list store and its runner. Returns its version, or an empty text."""
+    try:
+        plugin_id = System.Guid(session.get("pluginId", ""))
+        if Rhino.PlugIns.PlugIn.Find(plugin_id) is None:
+            Rhino.PlugIns.PlugIn.LoadPlugIn(plugin_id)
+        if Rhino.PlugIns.PlugIn.Find(plugin_id) is None:
+            PLUGIN["problem"] = "The List Modeling plugin is not installed in this Rhino, so no list can be built."
+            return ""
+        scripting = Rhino.RhinoApp.GetPlugInObject("ListModeling")
+        from ListModeling.Core import ListStore
+        from ListModeling.Core.Runtime import ListRunner
+        PLUGIN["ListStore"] = ListStore
+        PLUGIN["ListRunner"] = ListRunner
+        PLUGIN["version"] = "" if scripting is None else str(scripting.Version)
+        return PLUGIN["version"]
+    except Exception:
+        PLUGIN["problem"] = "The List Modeling plugin could not be loaded: " + traceback.format_exc().strip().splitlines()[-1]
+        return ""
+
+
+def need_plugin():
+    if PLUGIN["ListRunner"] is None:
+        raise RuntimeError(PLUGIN["problem"] or "The List Modeling plugin is not loaded.")
+
+
+def list_in(doc):
+    """The list a model carries, or an empty text."""
+    if PLUGIN["ListStore"] is None:
+        return ""
+    try:
+        return str(PLUGIN["ListStore"].GetText(doc.RuntimeSerialNumber) or "")
+    except Exception:
+        return ""
+
+
+def open_model(path):
+    doc = Rhino.RhinoDoc.OpenHeadless(path)
+    if doc is None:
+        raise RuntimeError("Rhino did not open the model: " + path)
+    return doc
+
+
+UNIT_SYSTEMS = {
+    "millimeters": Rhino.UnitSystem.Millimeters,
+    "centimeters": Rhino.UnitSystem.Centimeters,
+    "meters": Rhino.UnitSystem.Meters,
+    "inches": Rhino.UnitSystem.Inches,
+    "feet": Rhino.UnitSystem.Feet,
+}
+
+
+def build_list(text, name, base_folder, units, tolerance, out=None):
+    """
+    Builds a list into a new model with no window, in the units and at the tolerance given,
+    as a person would by running it on an empty model of that part. With out, the model is
+    written there and carries the list. Returns the model, still open, and what the run said.
+    """
+    need_plugin()
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    doc.ModelUnitSystem = units
+    doc.ModelAbsoluteTolerance = tolerance
+    started = time.time()
+    report = PLUGIN["ListRunner"].RunText(doc, text, name, base_folder or None)
+    said = {
+        "errors": [str(line) for line in report.Errors],
+        "warnings": [str(line) for line in report.Warnings],
+        "messages": [str(line) for line in report.Messages],
+        "seconds": round(time.time() - started, 2),
+    }
+    PLUGIN["ListStore"].ReplaceText(doc.RuntimeSerialNumber, text)
+    if out:
+        folder = os.path.dirname(out)
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder)
+        if not doc.Write3dmFile(out, Rhino.FileIO.FileWriteOptions()):
+            raise RuntimeError("Rhino did not write the built model: " + out)
+        said["written"] = out
+    return doc, said
+
+
+# ---- shapes, and how far apart two are ---------------------------------------------------------
+
+# How many points of a shape's surface are measured against another shape.
+MOST_SAMPLES = 20000
+
+
+class Shape(object):
+    """One object of a model that has a surface: a brep (extrusions are made breps) or a mesh."""
+
+    def __init__(self, item, geometry, layer, name, transform=None):
+        self.id = str(item.Id) if item is not None else ""
+        self.layer = layer
+        self.name = name
+        brep = None
+        mesh = None
+        if isinstance(geometry, Rhino.Geometry.Extrusion):
+            brep = geometry.ToBrep(True)
+        elif isinstance(geometry, Rhino.Geometry.Brep):
+            brep = geometry.DuplicateBrep()
+        elif isinstance(geometry, Rhino.Geometry.Mesh):
+            mesh = geometry.DuplicateMesh()
+        elif isinstance(geometry, Rhino.Geometry.SubD):
+            mesh = Rhino.Geometry.Mesh.CreateFromSubD(geometry, 2)
+        if transform is not None:
+            if brep is not None:
+                brep.Transform(transform)
+            if mesh is not None:
+                mesh.Transform(transform)
+        self.brep = brep
+        self.mesh = mesh
+        self.kind = "brep" if brep is not None else "mesh"
+        target = brep if brep is not None else mesh
+        self.box = target.GetBoundingBox(True) if target is not None else Rhino.Geometry.BoundingBox.Unset
+        self.closed = bool(brep.IsSolid) if brep is not None else bool(mesh is not None and mesh.IsClosed)
+        if isinstance(geometry, Rhino.Geometry.InstanceReferenceGeometry) and item is not None:
+            # A placed block, whole: judged by its box only.
+            self.kind = "block"
+            self.box = block_box(item)
+            if transform is not None and self.box.IsValid:
+                self.box.Transform(transform)
+        self._volume = None
+        self._samples = None
+        self._fine = None
+
+    @property
+    def usable(self):
+        return (self.brep is not None or self.mesh is not None or self.kind == "block") and self.box.IsValid
+
+    def volume(self):
+        if self._volume is None and self.closed:
+            self._volume = volume_of(self.brep if self.brep is not None else self.mesh)
+        return self._volume
+
+    def fine_mesh(self, tolerance):
+        """A mesh of the surface within the tolerance of the model, made once. A brep's own
+        closest point is exact but slow on a solid of many faces; this mesh is within the
+        tolerance, far inside the limits a comparison uses."""
+        if self._fine is None:
+            if self.mesh is not None:
+                self._fine = self.mesh
+            else:
+                # The fast render settings, held to the tolerance: on a board of 1654 faces this took
+                # 0.7 s and 76,000 points, where the default settings took 11 to 19 s and 720,000.
+                parameters = Rhino.Geometry.MeshingParameters.FastRenderMesh
+                parameters.Tolerance = tolerance
+                mesh = Rhino.Geometry.Mesh()
+                for piece in Rhino.Geometry.Mesh.CreateFromBrep(self.brep, parameters) or []:
+                    mesh.Append(piece)
+                self._fine = mesh
+        return self._fine
+
+    def samples(self, tolerance):
+        """Points on the surface: the vertices of its fine mesh and the centers of its faces, at
+        most MOST_SAMPLES, spread evenly. The centers matter: a hole's wall meshed with one row of
+        faces has its vertices only on its rims, which lie on the faces of a solid without the
+        hole; its centers are halfway down."""
+        if self._samples is None:
+            mesh = self.fine_mesh(tolerance)
+            points = [Rhino.Geometry.Point3d(vertex) for vertex in mesh.Vertices]
+            points += [mesh.Faces.GetFaceCenter(index) for index in range(mesh.Faces.Count)]
+            if len(points) > MOST_SAMPLES:
+                step = len(points) / float(MOST_SAMPLES)
+                points = [points[int(index * step)] for index in range(MOST_SAMPLES)]
+            self._samples = points
+        return self._samples
+
+    def closest(self, point, tolerance):
+        return self.fine_mesh(tolerance).ClosestPoint(point)
+
+    def inside(self, point, tolerance):
+        if not self.closed:
+            return False
+        if self.brep is not None:
+            return bool(self.brep.IsPointInside(point, tolerance, True))
+        return bool(self.mesh.IsPointInside(point, tolerance, True))
+
+    def describe(self, with_volume=True):
+        described = {"layer": self.layer, "name": self.name, "kind": self.kind, "closed": self.closed,
+                     "box": box_values(self.box)}
+        if with_volume:
+            described["volume"] = self.volume()
+        return described
+
+
+def shapes_of(doc, transform=None, scale=1.0, shown_only=True, blocks=True):
+    """The objects of a model that have a surface, as Shapes, in the coordinates of the model
+    or moved by transform after scale. Block instances are taken apart into their objects,
+    kept whole with blocks "whole" (judged by their box), or left out without blocks."""
+    shapes = []
+    others = 0
+    move = transform
+    if abs(scale - 1.0) > 1e-12:
+        scaling = Rhino.Geometry.Transform.Scale(Rhino.Geometry.Point3d.Origin, scale)
+        move = scaling if transform is None else transform * scaling
+    for item in all_objects(doc):
+        if shown_only and not item.Visible:
+            continue
+        layer = layer_path(doc, item.Attributes.LayerIndex)
+        name = str(item.Name or "")
+        if isinstance(item, Rhino.DocObjects.InstanceObject):
+            if not blocks:
+                continue
+            if blocks == "whole":
+                shape = Shape(item, item.Geometry, layer, name, move)
+                if shape.usable:
+                    shapes.append(shape)
+                continue
+            for geometry, inner in block_members(item):
+                whole = inner if move is None else move * inner
+                shape = Shape(None, geometry, layer, name, whole)
+                if shape.usable:
+                    shapes.append(shape)
+            continue
+        shape = Shape(item, item.Geometry, layer, name, move)
+        if shape.usable:
+            shapes.append(shape)
+        else:
+            others += 1
+    return shapes, others
+
+
+def block_members(item, depth=0):
+    """The objects of a placed block with the transform that puts each where it shows."""
+    found = []
+    definition = item.InstanceDefinition
+    if definition is None or depth > 8:
+        return found
+    for member in definition.GetObjects():
+        if isinstance(member, Rhino.DocObjects.InstanceObject):
+            for geometry, inner in block_members(member, depth + 1):
+                found.append((geometry, item.InstanceXform * inner))
+        elif isinstance(member.Geometry, (Rhino.Geometry.Brep, Rhino.Geometry.Extrusion, Rhino.Geometry.Mesh)):
+            found.append((member.Geometry, item.InstanceXform))
+    return found
+
+
+def one_way(first, second, tolerance, signed=True, reach=None):
+    """
+    The points of first measured against second: the largest distance, and with signed the
+    smallest signed distance (less than 0 when a point of first is inside second), with
+    where. With reach, only the points within that much of second's box are measured, and
+    the smallest is None when none is.
+    """
+    farthest = 0.0
+    nearest = None
+    nearest_at = None
+    grown = None
+    if reach is not None:
+        grown = Rhino.Geometry.BoundingBox(second.box.Min, second.box.Max)
+        grown.Inflate(reach)
+    for point in first.samples(tolerance):
+        if grown is not None and not grown.Contains(point):
+            continue
+        found = second.closest(point, tolerance)
+        distance = point.DistanceTo(found)
+        if distance > farthest:
+            farthest = distance
+        if signed:
+            value = -distance if second.inside(point, tolerance) else distance
+            if nearest is None or value < nearest:
+                nearest = value
+                nearest_at = point
+    return farthest, nearest, nearest_at
+
+
+def boxes_near(first, second, margin):
+    grown = Rhino.Geometry.BoundingBox(first.Min, first.Max)
+    grown.Inflate(margin)
+    return (grown.Min.X <= second.Max.X and second.Min.X <= grown.Max.X and
+            grown.Min.Y <= second.Max.Y and second.Min.Y <= grown.Max.Y and
+            grown.Min.Z <= second.Max.Z and second.Min.Z <= grown.Max.Z)
+
+
+def point_values(point):
+    return None if point is None else [number(point.X), number(point.Y), number(point.Z)]
+
+
+# ---- comparing a built part with the part it replaces ---------------------------------------------
+
+
+def limits_for(doc, limits):
+    """The limits of a comparison in the model's units: extents within 2 x the tolerance,
+    volume within 1 percent, surfaces within 0.1 mm, unless the request says otherwise."""
+    tolerance = float(doc.ModelAbsoluteTolerance)
+    per_mm = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, doc.ModelUnitSystem)
+    limits = limits or {}
+    return {
+        "extents": float(limits.get("extents", 2 * tolerance)),
+        "volume": float(limits.get("volume", 0.01)),
+        "surface": float(limits.get("surfaceMm", 0.1)) * per_mm,
+    }
+
+
+def compare_shapes(old, new, tolerance, limits):
+    """The numbers of one pair: how far their boxes, their volumes and their surfaces are apart."""
+    extents = 0.0
+    for first, second in ((old.box.Min, new.box.Min), (old.box.Max, new.box.Max)):
+        extents = max(extents, abs(first.X - second.X), abs(first.Y - second.Y), abs(first.Z - second.Z))
+    if old.kind == "block" or new.kind == "block":
+        # A block is judged by its box; only another block can be the same as one.
+        same = old.kind == new.kind and extents <= limits["extents"]
+        return {"extents": number(extents, 6), "volume": [None, None], "volumeChange": None, "surface": None, "same": bool(same)}
+    volume_change = None
+    old_volume, new_volume = old.volume(), new.volume()
+    if old_volume and new_volume is not None:
+        volume_change = (new_volume - old_volume) / old_volume
+    forth, _, _ = one_way(old, new, tolerance, signed=False)
+    back, _, _ = one_way(new, old, tolerance, signed=False)
+    surface = max(forth, back)
+    same = (extents <= limits["extents"] and surface <= limits["surface"] and
+            (volume_change is None or abs(volume_change) <= limits["volume"]))
+    return {
+        "extents": number(extents, 6),
+        "volume": [old_volume, new_volume],
+        "volumeChange": None if volume_change is None else number(volume_change, 6),
+        "surface": number(surface, 6),
+        "same": bool(same),
+    }
+
+
+def match_shapes(old_shapes, new_shapes):
+    """Pairs the objects of two models: by layer and name first, then by the nearest center.
+    Returns the pairs and what is left of each side."""
+    pairs = []
+    old_left = list(old_shapes)
+    new_left = list(new_shapes)
+
+    def key(shape):
+        return (shape.layer.lower(), shape.name.lower())
+
+    for old in list(old_left):
+        if not old.name:
+            continue
+        candidates = [new for new in new_left if key(new) == key(old)]
+        if not candidates:
+            continue
+        center = old.box.Center
+        best = min(candidates, key=lambda new: new.box.Center.DistanceTo(center))
+        pairs.append((old, best, "name"))
+        old_left.remove(old)
+        new_left.remove(best)
+
+    # What is left is paired nearest first, as long as the centers are within half the larger box.
+    options = []
+    for old in old_left:
+        for new in new_left:
+            distance = old.box.Center.DistanceTo(new.box.Center)
+            reach = 0.5 * max(old.box.Diagonal.Length, new.box.Diagonal.Length)
+            if distance <= reach:
+                options.append((distance, old, new))
+    options.sort(key=lambda option: option[0])
+    for distance, old, new in options:
+        if old in old_left and new in new_left:
+            pairs.append((old, new, "place"))
+            old_left.remove(old)
+            new_left.remove(new)
+    return pairs, old_left, new_left
+
+
+# More objects of one layer and name than this, left unmatched, are given as one group.
+MOST_ALIKE = 3
+
+
+def unmatched(status, side, shapes):
+    """The objects one side has and the other does not, each with its box; many of one layer
+    and name are one entry with their count and the box around them all."""
+    groups = {}
+    order = []
+    for shape in shapes:
+        key = (shape.layer, shape.name, shape.kind)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(shape)
+    entries = []
+    for key in order:
+        members = groups[key]
+        if len(members) <= MOST_ALIKE:
+            entries += [{"status": status, side: shape.describe(False)} for shape in members]
+            continue
+        box = Rhino.Geometry.BoundingBox.Unset
+        for shape in members:
+            box.Union(shape.box)
+        entries.append({"status": status, "count": len(members),
+                        side: {"layer": key[0], "name": key[1], "kind": key[2], "box": box_values(box)}})
+    return entries
+
+
+def compare_models(old_doc, new_doc, limits=None):
+    """
+    How a built model differs from the part it replaces, object by object. Each object of the
+    part is "same", "different" (with numbers), or "not built"; each object only the built
+    model has is "extra". The units of the two must be the same: a built model is made in
+    the part's units.
+    """
+    tolerance = float(old_doc.ModelAbsoluteTolerance)
+    scale = Rhino.RhinoMath.UnitScale(new_doc.ModelUnitSystem, old_doc.ModelUnitSystem)
+    limits = limits_for(old_doc, limits)
+    old_shapes, old_others = shapes_of(old_doc, blocks="whole")
+    new_shapes, new_others = shapes_of(new_doc, scale=scale, blocks="whole")
+    pairs, missing, extra = match_shapes(old_shapes, new_shapes)
+    objects = []
+    for old, new, how in pairs:
+        numbers = compare_shapes(old, new, tolerance, limits)
+        entry = {"status": "same" if numbers["same"] else "different", "matchedBy": how,
+                 "part": old.describe(), "built": new.describe()}
+        entry.update(numbers)
+        objects.append(entry)
+    objects += unmatched("not built", "part", missing)
+    objects += unmatched("extra", "built", extra)
+    counts = {}
+    for entry in objects:
+        counts[entry["status"]] = counts.get(entry["status"], 0) + entry.get("count", 1)
+    return {
+        "units": units_of(old_doc),
+        "limits": {"extents": number(limits["extents"], 6), "volume": limits["volume"], "surface": number(limits["surface"], 6)},
+        "counts": counts,
+        "objects": objects,
+        "otherObjects": {"part": old_others, "built": new_others},
+    }
+
+
+# ---- requests ---------------------------------------------------------------------------------------
 
 
 def survey(request, session):
+    """
+    The assembly, the parts the request names, each with the list it starts from and what
+    that list builds of it (its coverage), and the views. A part's list is the one the
+    request gives (a "list:" line of the report) or else the one the model carries.
+    """
     reply = {"assembly": None, "parts": {}, "views": [], "viewProblem": ""}
     times = {}
 
     started = time.time()
-    doc = Rhino.RhinoDoc.OpenHeadless(request["assembly"])
-    if doc is None:
-        raise RuntimeError("Rhino did not open the assembly: " + request["assembly"])
+    doc = open_model(request["assembly"])
     try:
         reply["assembly"] = describe_assembly(doc)
+        reply["assembly"]["list"] = list_in(doc)
     finally:
         doc.Dispose()
     times["assembly"] = round(time.time() - started, 1)
 
-    started = time.time()
+    given = dict((os.path.normcase(os.path.realpath(key)), value) for key, value in request.get("lists", {}).items())
+    coverage_folder = request.get("coverageFolder")
     for path in request.get("parts", []):
+        started = time.time()
         part = Rhino.RhinoDoc.OpenHeadless(path)
         if part is None:
             reply["parts"][path] = {"problem": "Rhino did not open it"}
             continue
+        stages = {"open": round(time.time() - started, 1)}
         try:
-            reply["parts"][path] = inventory(part)
+            mark = time.time()
+            described = inventory(part)
+            stages["inventory"] = round(time.time() - mark, 1)
+            source, text, folder = "none", "", os.path.dirname(path)
+            listed = given.get(os.path.normcase(os.path.realpath(path)))
+            if listed:
+                source, text, folder = "report", listed["text"], listed.get("folder") or folder
+            else:
+                text = list_in(part)
+                if text.strip():
+                    source = "embedded"
+            described["list"] = {"source": source, "lines": len(text.splitlines()), "text": text}
+            if text.strip() and request.get("coverage", True) and PLUGIN["ListRunner"] is not None:
+                out = None
+                if coverage_folder:
+                    out = os.path.join(coverage_folder, os.path.splitext(os.path.basename(path))[0] + ".3dm")
+                mark = time.time()
+                built, said = build_list(text, os.path.basename(path), folder, part.ModelUnitSystem, part.ModelAbsoluteTolerance, out)
+                stages["build"] = round(time.time() - mark, 1)
+                try:
+                    mark = time.time()
+                    described["coverage"] = {"build": said, "compare": compare_models(part, built, request.get("limits"))}
+                    stages["compare"] = round(time.time() - mark, 1)
+                finally:
+                    built.Dispose()
+            described["times"] = stages
+            reply["parts"][path] = described
         finally:
             part.Dispose()
-    times["parts"] = round(time.time() - started, 1)
+        times[os.path.basename(path)] = round(time.time() - started, 1)
 
     views = request.get("views")
     if views:
@@ -598,639 +916,554 @@ def survey(request, session):
             if views.get("master"):
                 reply["views"] += capture_views(views["master"], ["perspective", "front"], views["folder"], "master", size)
         except Exception:
-            # A survey without pictures is still a survey: the numbers are what a script is written from.
+            # A survey without pictures is still a survey: the numbers are what a list is written from.
             reply["viewProblem"] = traceback.format_exc()
         times["views"] = round(time.time() - started, 1)
     reply["times"] = times
     return reply
 
 
-# ---- one entry ----------------------------------------------------------------------------------
+def units_and_tolerance(item):
+    """The units and tolerance to build an item in: those of the model it is like, or those it names."""
+    like = item.get("like")
+    if like:
+        doc = open_model(like)
+        try:
+            return doc.ModelUnitSystem, float(doc.ModelAbsoluteTolerance)
+        finally:
+            doc.Dispose()
+    units = UNIT_SYSTEMS.get(str(item.get("units", "inches")).lower(), Rhino.UnitSystem.Inches)
+    tolerance = float(item.get("tolerance", 0.001 if units == Rhino.UnitSystem.Inches else 0.01))
+    return units, tolerance
 
 
-class Cannot(Exception):
-    """Raised by context.cannot: the script gives up. With final, the entry cannot be done at
-    all (a part or an object it names is missing) and no other try is made; without it, the
-    run may ask once more for a script that takes another way."""
+def build(request, session):
+    """Builds each list of the request into a model of its own, written where the request says."""
+    need_plugin()
+    built = []
+    for item in request.get("items", []):
+        started = time.time()
+        units, tolerance = units_and_tolerance(item)
+        doc, said = build_list(item["text"], item.get("name", "list"), item.get("baseFolder"), units, tolerance, item.get("out"))
+        try:
+            shapes, others = shapes_of(doc)
+            said["objects"] = [shape.describe() for shape in shapes]
+            said["otherObjects"] = others
+            said["units"] = units_of(doc)
+            said["tolerance"] = number(tolerance, 9)
+        finally:
+            doc.Dispose()
+        said["name"] = item.get("name", "")
+        said["seconds"] = round(time.time() - started, 2)
+        built.append(said)
+    return {"built": built}
 
-    def __init__(self, reason, final=False):
-        Exception.__init__(self, reason)
-        self.final = bool(final)
+
+def compare(request, session):
+    """Compares each built model with the part it replaces."""
+    results = []
+    for pair in request.get("pairs", []):
+        started = time.time()
+        old = open_model(pair["part"])
+        new = open_model(pair["built"])
+        try:
+            result = compare_models(old, new, pair.get("limits"))
+        finally:
+            new.Dispose()
+            old.Dispose()
+        result["part"] = pair["part"]
+        result["built"] = pair["built"]
+        result["seconds"] = round(time.time() - started, 2)
+        results.append(result)
+    return {"compared": results}
 
 
-class Refused(Exception):
-    """Raised when a script asks for something an entry may not do."""
+def placements_of(doc):
+    """What an assembly places: each block with the file it links and its transform, and its own objects."""
+    placed = []
+    for item in all_objects(doc):
+        if not item.Visible or not isinstance(item, Rhino.DocObjects.InstanceObject):
+            continue
+        definition = item.InstanceDefinition
+        placed.append({
+            "file": "" if definition is None else str(definition.SourceArchive or ""),
+            "block": "" if definition is None else str(definition.Name),
+            "name": str(item.Name or ""),
+            "xform": item.InstanceXform,
+            "item": item,
+        })
+    return placed
 
 
-class EntryRun(object):
-    """The models of one try of one entry. They are opened when they are first asked for."""
+# Points of one placed part that are measured against another, at most, in the region
+# where their boxes meet: densely where their surfaces cross or a fit is declared, and
+# coarsely for the gap of two parts that do not cross.
+MOST_PLACE_SAMPLES = 20000
+COARSE_PLACE_SAMPLES = 3000
 
-    def __init__(self, request, session):
-        self.request = request
-        self.session = session
-        self.root = session["root"]
-        self.parts = request.get("parts", [])
-        self.new_part_folder = request.get("newPartFolder") or os.path.dirname(request["master"])
-        self.docs = {}       # by real path: { doc, path, before, mayChange, new }
-        self.new_parts = []  # paths, in the order they were made
-        self.actions = []
-        self.said = []
-        self.hand_steps = []
-        self.fewer_solids = False
-        self.assembly_path = request["assembly"]
-        self.master_path = request["master"]
+# Where the time of a place request goes, for its reply: meshing, and the points asked of
+# the solids themselves.
+PLACE_TIMES = {"mesh": 0.0, "inside": 0.0, "asked": 0}
 
-    # -- opening --
 
-    def key(self, path):
-        return os.path.normcase(os.path.realpath(path))
+def item_mesh(item, tolerance):
+    """
+    One mesh of every shape of a placed part, for its distances: fine for a part that is
+    measured or named in a fit, and for any other part the file's own render meshes, or a
+    coarse mesh where a face has none.
+    """
+    if "mesh" in item:
+        return item["mesh"]
+    meshing = time.time()
+    mesh = Rhino.Geometry.Mesh()
+    for shape in item["shapes"]:
+        if shape.mesh is not None:
+            mesh.Append(shape.mesh)
+            continue
+        # The inside test of signed_gap reads the normals of the faces, which must point out
+        # of the solid: a solid that is oriented inward has its mesh turned.
+        inward = shape.brep.IsSolid and shape.brep.SolidOrientation == Rhino.Geometry.BrepSolidOrientation.Inward
+        pieces = None
+        if not item["fine"]:
+            cached = []
+            for face in shape.brep.Faces:
+                piece = face.GetMesh(Rhino.Geometry.MeshType.Render)
+                if piece is None:
+                    cached = None
+                    break
+                # A face's own mesh follows its surface, not the face: a reversed face is turned.
+                if face.OrientationIsReversed:
+                    piece = piece.DuplicateMesh()
+                    piece.Flip(True, True, True)
+                cached.append(piece)
+            if cached:
+                pieces = cached
+            else:
+                parameters = Rhino.Geometry.MeshingParameters.FastRenderMesh
+        else:
+            parameters = Rhino.Geometry.MeshingParameters.Default
+            parameters.Tolerance = tolerance
+            parameters.MaximumEdgeLength = max(shape.box.Diagonal.Length / 40.0, 1e-6)
+        if pieces is None:
+            pieces = list(Rhino.Geometry.Mesh.CreateFromBrep(shape.brep, parameters) or [])
+        for piece in pieces:
+            if inward:
+                piece = piece.DuplicateMesh()
+                piece.Flip(True, True, True)
+            mesh.Append(piece)
+    item["mesh"] = mesh
+    PLACE_TIMES["mesh"] += time.time() - meshing
+    return mesh
 
-    def open(self, path, may_change):
-        key = self.key(path)
-        if key in self.docs:
-            return self.docs[key]["doc"]
-        doc = Rhino.RhinoDoc.OpenHeadless(path)
-        if doc is None:
-            raise Refused("Rhino did not open " + path)
-        self.docs[key] = {"doc": doc, "path": path, "before": state_of(doc), "mayChange": may_change, "new": False}
-        return doc
 
-    def close(self):
-        for entry in self.docs.values():
+def item_faces(item, tolerance):
+    """
+    The faces of a placed part's mesh as plain numbers, made once: for each face its corners
+    as tuples, its box (low and high corner) and its area.
+    """
+    if "faces" not in item:
+        mesh = item_mesh(item, tolerance)
+        corners = [(float(vertex.X), float(vertex.Y), float(vertex.Z)) for vertex in mesh.Vertices]
+        faces = []
+        for index in range(mesh.Faces.Count):
+            face = mesh.Faces[index]
+            ids = (face.A, face.B, face.C, face.D) if face.IsQuad else (face.A, face.B, face.C)
+            points = [corners[at] for at in ids]
+            low = tuple(min(point[k] for point in points) for k in range(3))
+            high = tuple(max(point[k] for point in points) for k in range(3))
+            area = triangle_area(points[0], points[1], points[2])
+            if len(points) == 4:
+                area += triangle_area(points[0], points[2], points[3])
+            faces.append((points, low, high, area))
+        item["faces"] = faces
+    return item["faces"]
+
+
+def triangle_area(a, b, c):
+    u = [b[k] - a[k] for k in range(3)]
+    v = [c[k] - a[k] for k in range(3)]
+    cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    return 0.5 * math.sqrt(sum(value * value for value in cross))
+
+
+def distance(first, second):
+    return math.sqrt(sum((first[k] - second[k]) ** 2 for k in range(3)))
+
+
+def face_points(points, spacing):
+    """
+    Points spread over one mesh face, no farther apart than spacing, and at least one row
+    along a face however narrow it is: a mesh of a long side (an extruded wall, a wire) has
+    vertices only at its ends, and these points measure it along its length.
+    """
+    a, b, c = points[0], points[1], points[2]
+    found = []
+    if len(points) == 4:
+        d = points[3]
+        across = max(1, int(math.ceil(max(distance(a, b), distance(d, c)) / spacing)))
+        along = max(1, int(math.ceil(max(distance(b, c), distance(a, d)) / spacing)))
+        for i in range(across):
+            s = (i + 0.5) / across
+            low = [a[k] + (b[k] - a[k]) * s for k in range(3)]
+            high = [d[k] + (c[k] - d[k]) * s for k in range(3)]
+            for j in range(along):
+                t = (j + 0.5) / along
+                found.append(tuple(low[k] + (high[k] - low[k]) * t for k in range(3)))
+    else:
+        count = max(1, int(math.ceil(max(distance(a, b), distance(b, c), distance(c, a)) / spacing)))
+        for i in range(count):
+            for j in range(count - i):
+                s = (i + 1.0 / 3.0) / count
+                t = (j + 1.0 / 3.0) / count
+                found.append(tuple(a[k] + (b[k] - a[k]) * s + (c[k] - a[k]) * t for k in range(3)))
+    return found
+
+
+def region_samples(item, region, spacing, tolerance, most=None):
+    """
+    Points on a placed part's surface inside a region (a box): the corners of the faces that
+    reach into it and points spread over those faces, no farther apart than spacing, or
+    farther when the region would take more than most (MOST_PLACE_SAMPLES).
+    """
+    most = most or MOST_PLACE_SAMPLES
+    low = (region.Min.X, region.Min.Y, region.Min.Z)
+    high = (region.Max.X, region.Max.Y, region.Max.Z)
+    chosen = [face for face in item_faces(item, tolerance) if all(face[1][k] <= high[k] and face[2][k] >= low[k] for k in range(3))]
+    area = sum(face[3] for face in chosen)
+    room = max(most - 4 * len(chosen), most // 4)
+    spacing = max(spacing, math.sqrt(area / float(room)))
+    inside = lambda point: all(low[k] <= point[k] <= high[k] for k in range(3))
+    points = set()
+    for face in chosen:
+        for point in face[0]:
+            if inside(point):
+                points.add(point)
+        for point in face_points(face[0], spacing):
+            if inside(point):
+                points.add(point)
+    return [Rhino.Geometry.Point3d(*point) for point in points]
+
+
+def signed_gap(first, second, reach, tolerance, within=None, most=None):
+    """
+    The smallest signed distance from the points of one placed part to another, within
+    reach of the other's box: less than 0 at a point inside one of its closed solids. The
+    points are those of the region where the two boxes, grown by reach, meet (and within, a
+    box, when it is given), spread at most reach apart, at most most of them. The distance
+    is to the other's mesh. A point that lies within the box of
+    one of the other's closed solids and not clearly in front of the face of the mesh nearest
+    to it is asked of the solids themselves: only those few points, since asking a solid of
+    thousands takes minutes, and a mesh's normals alone are not to be trusted (a thread's
+    can point in).
+    """
+    grown = Rhino.Geometry.BoundingBox(second["box"].Min, second["box"].Max)
+    grown.Inflate(reach)
+    near = Rhino.Geometry.BoundingBox(first["box"].Min, first["box"].Max)
+    near.Inflate(reach)
+    region = Rhino.Geometry.BoundingBox.Intersection(grown, near)
+    if region.IsValid and within is not None:
+        region = Rhino.Geometry.BoundingBox.Intersection(region, within)
+    if not region.IsValid:
+        return None, None
+    target = item_mesh(second, tolerance)
+    if target.FaceNormals.Count != target.Faces.Count:
+        target.FaceNormals.ComputeFaceNormals()
+    solids = [shape.box for shape in second["shapes"] if shape.closed]
+    nearest, where = None, None
+    for point in region_samples(first, region, max(reach, tolerance), tolerance, most):
+        found = target.ClosestMeshPoint(point, 0.0)
+        if found is None:
+            continue
+        at = found.Point
+        distance_to = point.DistanceTo(at)
+        inside = False
+        if any(box.Contains(point) for box in solids):
+            # Clearly in front of the nearest face is outside. Behind it, or beside it (in its
+            # plane, past its edge), the solids are asked.
+            normal = target.FaceNormals[found.FaceIndex]
+            facing = (point.X - at.X) * normal.X + (point.Y - at.Y) * normal.Y + (point.Z - at.Z) * normal.Z
+            if facing <= 0.2 * distance_to:
+                asked = time.time()
+                inside = any(shape.closed and shape.box.Contains(point) and shape.inside(point, tolerance) for shape in second["shapes"])
+                PLACE_TIMES["inside"] += time.time() - asked
+                PLACE_TIMES["asked"] += 1
+        value = -distance_to if inside else distance_to
+        if nearest is None or value < nearest:
+            nearest, where = value, point
+    return nearest, where
+
+
+def place(request, session):
+    """
+    Places the parts as the assembly (or an assembly list built for the request) places them,
+    with each part the request swaps for its built model, and measures: every overlap between
+    a part it measures (every part, with "measureAll") and any part near it, and each fit the
+    request declares (the narrowest gap, or the deepest overlap when it is less than 0).
+    """
+    started = time.time()
+    margin = float(request.get("margin", 0))
+    if request.get("assemblyList"):
+        given = request["assemblyList"]
+        units, tolerance = units_and_tolerance(given)
+        doc, said = build_list(given["text"], "assembly", given.get("baseFolder"), units, tolerance, given.get("out"))
+    else:
+        doc = open_model(request["assembly"])
+        said = None
+    try:
+        tolerance = float(doc.ModelAbsoluteTolerance)
+        if margin <= 0:
+            margin = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, doc.ModelUnitSystem) * 1.0
+        swaps = dict((os.path.normcase(os.path.realpath(key)), value) for key, value in request.get("swap", {}).items())
+        measured = set(os.path.normcase(os.path.realpath(path)) for path in request.get("measure", []))
+        # An assembly list that moves or adds parts has every part measured, each against all near it.
+        measure_all = bool(request.get("measureAll"))
+        cache = {}
+        items = []
+        for placed in placements_of(doc):
+            file = placed["file"]
+            real = os.path.normcase(os.path.realpath(file)) if file else ""
+            source = swaps.get(real, file)
+            label = os.path.basename(file) or placed["block"]
+            if source and os.path.exists(source):
+                if source not in cache:
+                    part = open_model(source)
+                    try:
+                        scale = Rhino.RhinoMath.UnitScale(part.ModelUnitSystem, doc.ModelUnitSystem)
+                        cache[source] = (part, scale)
+                    except Exception:
+                        part.Dispose()
+                        raise
+                part, scale = cache[source]
+                shapes, _ = shapes_of(part, placed["xform"], scale)
+            else:
+                shapes = [Shape(None, geometry, "", label, inner) for geometry, inner in block_members(placed["item"])]
+            items.append({"label": label, "file": real, "swapped": real in swaps, "shapes": [s for s in shapes if s.usable],
+                          "measure": measure_all or real in measured})
+        # A part the assembly does not place yet (a new part) goes where it was drawn.
+        for path in request.get("add", []):
+            part = open_model(path)
             try:
-                entry["doc"].Dispose()
-            except Exception:
-                pass
-        self.docs = {}
+                scale = Rhino.RhinoMath.UnitScale(part.ModelUnitSystem, doc.ModelUnitSystem)
+                shapes, _ = shapes_of(part, None, scale)
+            finally:
+                part.Dispose()
+            real = os.path.normcase(os.path.realpath(path))
+            items.append({"label": os.path.basename(path), "file": real, "swapped": False, "added": True,
+                          "shapes": [s for s in shapes if s.usable], "measure": measure_all or real in measured})
+        own, _ = shapes_of(doc, blocks=False)
+        own = [shape for shape in own if shape.closed]
+        for shape in own:
+            items.append({"label": shape.name or shape.layer, "file": "", "swapped": False, "shapes": [shape], "measure": measure_all})
 
-    def path_of(self, name, for_change):
-        """The file a script means by a name: a part of the entry, by file name or by path."""
-        written = str(name).replace("/", os.sep).replace("\\", os.sep)
-        lower = written.lower()
-        matches = []
-        for part in self.parts:
-            path = part["path"]
-            if os.path.basename(path).lower() == lower or path.lower() == lower or path.lower().endswith(os.sep + lower):
-                matches.append(part)
-        if len(matches) > 1:
-            raise Refused("%s is the name of more than one part of this entry. Give more of its path." % name)
-        if len(matches) == 1:
-            return matches[0]
-        for path in self.new_parts:
-            if os.path.basename(path).lower() == lower:
-                return {"path": path, "mayChange": True}
-        if not for_change:
-            for folder in (os.path.dirname(self.master_path), os.path.dirname(self.assembly_path), self.root):
-                candidate = os.path.join(folder, written)
-                if os.path.isfile(candidate) and candidate.lower().endswith(".3dm"):
-                    return {"path": candidate, "mayChange": False}
-            # A file the assembly links, wherever it lies.
-            for definition in linked_definitions(self.open(self.assembly_path, True)):
-                source = str(definition.SourceArchive or "")
-                if os.path.basename(source).lower() == lower and os.path.isfile(source):
-                    return {"path": source, "mayChange": False}
-        return None
+        # A part that is measured, or named in a fit, is meshed finely; any other coarsely.
+        fit_files = set()
+        for fit in request.get("fits", []):
+            fit_files.add(os.path.normcase(os.path.realpath(fit["a"])))
+            fit_files.add(os.path.normcase(os.path.realpath(fit["b"])))
+        for item in items:
+            item["fine"] = item["measure"] or item["file"] in fit_files
+            item["spacing"] = margin
+            item["box"] = Rhino.Geometry.BoundingBox.Unset
+            for shape in item["shapes"]:
+                item["box"].Union(shape.box)
 
-    # -- what the script reaches through the context --
+        def gap_between(first, second, reach, within=None, most=None):
+            """The smallest signed distance between two placed parts, within reach; None when they are farther apart."""
+            nearest, where = None, None
+            for one, other in ((first, second), (second, first)):
+                signed, at = signed_gap(one, other, reach, tolerance, within, most)
+                if signed is not None and (nearest is None or signed < nearest):
+                    nearest, where = signed, at
+            return nearest, where
 
-    def part(self, name):
-        found = self.path_of(name, True)
+        def overlap_between(first, second):
+            """
+            The signed gap of two placed parts for the overlaps: where their surfaces cross,
+            measured densely around the crossing lines, where the deepest point is; where they
+            do not, coarsely, for the gap.
+            """
+            lines = Rhino.Geometry.Intersect.Intersection.MeshMeshFast(item_mesh(first, tolerance), item_mesh(second, tolerance))
+            if lines:
+                crossing = Rhino.Geometry.BoundingBox.Empty
+                for line in lines:
+                    crossing.Union(line.From)
+                    crossing.Union(line.To)
+                crossing.Inflate(3 * margin)
+                return gap_between(first, second, margin, crossing)
+            return gap_between(first, second, margin, None, COARSE_PLACE_SAMPLES)
+
+        PLACE_TIMES.update({"mesh": 0.0, "inside": 0.0, "asked": 0})
+        times = {"placed": round(time.time() - started, 1)}
+        overlaps = []
+        for index, first in enumerate(items):
+            for second in items[index + 1:]:
+                if not (first["measure"] or second["measure"]):
+                    continue
+                if not first["box"].IsValid or not second["box"].IsValid or not boxes_near(first["box"], second["box"], margin):
+                    continue
+                gap, where = overlap_between(first, second)
+                if gap is None or gap > margin:
+                    continue
+                overlaps.append({"a": first["label"], "b": second["label"], "gap": number(gap, 6), "at": point_values(where),
+                                 "overlap": bool(gap < -tolerance)})
+
+        times["overlaps"] = round(time.time() - started - times["placed"], 1)
+        fits = []
+        fit_reach = float(request.get("fitReach", 0)) or 5 * margin
+        by_file = {}
+        for item in items:
+            by_file.setdefault(item["file"], []).append(item)
+        for fit in request.get("fits", []):
+            first = by_file.get(os.path.normcase(os.path.realpath(fit["a"])), [])
+            second = by_file.get(os.path.normcase(os.path.realpath(fit["b"])), [])
+            nearest, where = None, None
+            for a in first:
+                for b in second:
+                    gap, at = gap_between(a, b, fit_reach)
+                    if gap is not None and (nearest is None or gap < nearest):
+                        nearest, where = gap, at
+            entry = dict(fit)
+            entry.update({"gap": None if nearest is None else number(nearest, 6), "at": point_values(where),
+                          "found": bool(first) and bool(second)})
+            fits.append(entry)
+
+        reply = {"units": units_of(doc), "tolerance": number(tolerance, 9), "margin": number(margin, 6),
+                 "placed": [{"label": item["label"], "file": item["file"], "swapped": item["swapped"], "added": item.get("added", False),
+                             "shapes": len(item["shapes"])} for item in items],
+                 "overlaps": overlaps, "fits": fits, "assemblyList": said}
+        times["fits"] = round(time.time() - started - times["placed"] - times["overlaps"], 1)
+        times.update({"meshing": round(PLACE_TIMES["mesh"], 1), "insideTests": round(PLACE_TIMES["inside"], 1), "pointsAsked": PLACE_TIMES["asked"]})
+        reply["times"] = times
+        for part, _ in cache.values():
+            part.Dispose()
+    finally:
+        doc.Dispose()
+    reply["seconds"] = round(time.time() - started, 2)
+    return reply
+
+
+def views(request, session):
+    """
+    Pictures of a built part beside the part it replaces: both in one model, the part on the
+    left and the built model on the right, captured from the views the request names.
+    """
+    size = session.get("viewSize", [800, 450])
+    written = []
+    for item in request.get("items", []):
+        side = Rhino.RhinoDoc.CreateHeadless(None)
+        try:
+            built = open_model(item["built"])
+            side.ModelUnitSystem = built.ModelUnitSystem
+            side.ModelAbsoluteTolerance = built.ModelAbsoluteTolerance
+            right, _ = shapes_of(built)
+            left = []
+            if item.get("part"):
+                old = open_model(item["part"])
+                scale = Rhino.RhinoMath.UnitScale(old.ModelUnitSystem, built.ModelUnitSystem)
+                left, _ = shapes_of(old, scale=scale)
+                old.Dispose()
+            built.Dispose()
+            width = 0.0
+            for shape in left + right:
+                width = max(width, shape.box.Max.X - shape.box.Min.X)
+            shift = Rhino.Geometry.Transform.Translation(width * 1.3, 0, 0)
+            for shape in left:
+                side.Objects.Add(shape.brep if shape.brep is not None else shape.mesh)
+            for shape in right:
+                geometry = shape.brep.DuplicateBrep() if shape.brep is not None else shape.mesh.DuplicateMesh()
+                if left:
+                    geometry.Transform(shift)
+                side.Objects.Add(geometry)
+            model = os.path.join(item["folder"], item["prefix"] + "-beside.3dm")
+            if not side.Write3dmFile(model, Rhino.FileIO.FileWriteOptions()):
+                raise RuntimeError("Rhino did not write the model of the views: " + model)
+        finally:
+            side.Dispose()
+        written += capture_views(model, item.get("names", ["perspective", "front"]), item["folder"], item["prefix"], size)
+    return {"views": written}
+
+
+def freeze(request, session):
+    """Writes one object of a part alone into a model of its own, where it is, in the part's units."""
+    doc = open_model(request["part"])
+    try:
+        wanted = request.get("object", {})
+        found = None
+        for item in all_objects(doc):
+            if wanted.get("id") and str(item.Id) == wanted["id"]:
+                found = item
+                break
+            if not wanted.get("id") and str(item.Name or "") == wanted.get("name", "") and \
+                    layer_path(doc, item.Attributes.LayerIndex).lower() == wanted.get("layer", "").lower():
+                found = item
+                break
         if found is None:
-            raise Refused("%s is not a part of this entry. A script changes the master and the parts the entry names; context.look(name) opens another model to read." % name)
-        if not found.get("mayChange"):
-            raise Refused("%s is not a part this entry may change. Use context.look(name) to read it." % name)
-        if not is_inside(found["path"], self.root):
-            raise Refused("%s lies outside the folder of the report, where a run changes nothing. Use context.look(name) to read it." % name)
-        return self.open(found["path"], True)
-
-    def look(self, name):
-        found = self.path_of(name, False)
-        if found is None:
-            raise Refused("%s was not found among the parts of this entry, beside the master, beside the assembly or in the folder of the report." % name)
-        key = self.key(found["path"])
-        if key in self.docs:
-            return self.docs[key]["doc"]
-        return self.open(found["path"], False)
-
-    def new_part(self, file_name):
-        name = str(file_name).strip()
-        if not name.lower().endswith(".3dm"):
-            name += ".3dm"
-        if not PLAIN_FILE_NAME.match(name):
-            raise Refused("%s is no plain file name. A new part gets a name of letters, digits, spaces, dots, hyphens and underscores, without a folder." % file_name)
-        path = os.path.join(self.new_part_folder, name)
-        if os.path.exists(path) or self.key(path) in self.docs:
-            raise Refused("%s exists already beside the master. A new part needs a name that is free." % name)
-        if not is_inside(path, self.root):
-            raise Refused("%s would lie outside the folder of the report." % name)
-        doc = Rhino.RhinoDoc.CreateHeadless(None)
-        assembly = self.open(self.assembly_path, True)
-        doc.ModelUnitSystem = assembly.ModelUnitSystem
-        doc.ModelAbsoluteTolerance = assembly.ModelAbsoluteTolerance
-        self.docs[self.key(path)] = {"doc": doc, "path": path, "before": state_of(doc), "mayChange": True, "new": True}
-        self.new_parts.append(path)
-        return doc
-
-    def file_for_assembly(self, name):
-        """The model a script wants in the assembly: a part of the entry, a new part, or a model of the folder."""
-        found = self.path_of(name, False)
-        if found is None:
-            raise Refused("%s was not found, so it cannot be put into the assembly." % name)
-        path = found["path"]
-        # A model that is there already is judged now. A new part is written by this Rhino later.
-        if os.path.isfile(path):
-            version = Rhino.FileIO.File3dm.ReadArchiveVersion(path)
-            if version <= 0 or version > Rhino.RhinoApp.ExeVersion * 10:
-                raise Refused("%s cannot be linked by this Rhino: its archive version is %d." % (os.path.basename(path), version))
-        return path
-
-    def placements(self, name):
-        found = self.path_of(name, False)
-        if found is None:
-            raise Refused("%s was not found among the parts of this entry." % name)
-        assembly = self.open(self.assembly_path, True)
-        xforms = []
-        for definition in linked_definitions(assembly):
-            if same_path(str(definition.SourceArchive or ""), found["path"]):
-                xforms += [Rhino.Geometry.Transform(item.InstanceXform) for item in instances_of(assembly, definition.Index)]
-        return xforms
-
-    def owns(self, doc):
-        return any(entry["doc"] is doc or entry["doc"].RuntimeSerialNumber == doc.RuntimeSerialNumber for entry in self.docs.values())
+            raise RuntimeError("the object to freeze was not found in " + request["part"])
+        alone = Rhino.RhinoDoc.CreateHeadless(None)
+        try:
+            alone.ModelUnitSystem = doc.ModelUnitSystem
+            alone.ModelAbsoluteTolerance = doc.ModelAbsoluteTolerance
+            attributes = Rhino.DocObjects.ObjectAttributes()
+            attributes.Name = str(found.Name or "")
+            path = layer_path(doc, found.Attributes.LayerIndex)
+            if path:
+                attributes.LayerIndex = add_layer(alone, path)
+            alone.Objects.Add(found.Geometry.Duplicate(), attributes)
+            out = request["out"]
+            folder = os.path.dirname(out)
+            if folder and not os.path.isdir(folder):
+                os.makedirs(folder)
+            if not alone.Write3dmFile(out, Rhino.FileIO.FileWriteOptions()):
+                raise RuntimeError("Rhino did not write the frozen copy: " + out)
+        finally:
+            alone.Dispose()
+        return {"out": out, "box": box_values(tight_box(found.Geometry)), "units": units_of(doc)}
+    finally:
+        doc.Dispose()
 
 
-class Context(object):
-    """What a script gets as its one argument."""
-
-    def __init__(self, run):
-        self._run = run
-
-    @property
-    def master(self):
-        return self._run.open(self._run.master_path, True)
-
-    @property
-    def assembly(self):
-        return self._run.open(self._run.assembly_path, True)
-
-    def part(self, name):
-        return self._run.part(name)
-
-    def look(self, name):
-        return self._run.look(name)
-
-    def new_part(self, file_name):
-        return self._run.new_part(file_name)
-
-    def placement(self, name):
-        found = self._run.placements(name)
-        if not found:
-            raise Refused("%s is not placed in the assembly." % name)
-        return found[0]
-
-    def placements(self, name):
-        return self._run.placements(name)
-
-    def place(self, name, transform, layer=None, label=None):
-        self._run.actions.append({
-            "kind": "place",
-            "file": self._run.file_for_assembly(name),
-            "name": str(name),
-            "xform": Rhino.Geometry.Transform(transform),
-            "layer": None if layer is None else str(layer),
-            "label": None if label is None else str(label),
-        })
-
-    def replace(self, old_name, new_name, adjust=None, layer=None, label=None):
-        old = self._run.path_of(old_name, False)
-        if old is None:
-            raise Refused("%s was not found among the parts of this entry." % old_name)
-        if not self._run.placements(old_name):
-            raise Refused("%s is not placed in the assembly, so nothing can take its place." % old_name)
-        self._run.actions.append({
-            "kind": "replace",
-            "old": old["path"],
-            "oldName": str(old_name),
-            "file": self._run.file_for_assembly(new_name),
-            "name": str(new_name),
-            "adjust": None if adjust is None else Rhino.Geometry.Transform(adjust),
-            "layer": None if layer is None else str(layer),
-            "label": None if label is None else str(label),
-        })
-
-    def command(self, doc, macro):
-        text = str(macro).strip()
-        if not (text.startswith("-") or text.startswith("_-")):
-            raise Refused('The command "%s" is not written with a dash. Only a command that asks at the command line can run with nobody there, such as "_-BooleanDifference".' % text)
-        written = re.split(r"[\s(]", text, 1)[0].lstrip("_-!")
-        word = written.lower()
-        if word in plugin_commands():
-            raise Refused(
-                "%s comes from a plug-in. A resolve run does not run plug-in commands, which may open a window "
-                "that nobody answers. Do it with RhinoCommon, or leave it with context.hand_step." % written
-            )
-        if word in FILE_COMMANDS:
-            raise Refused("The command %s saves, opens or leaves a model, or runs another script. A script changes the documents it is given; the run saves them." % word)
-        if not self._run.owns(doc):
-            raise Refused("context.command takes a document of this entry: context.master, context.part(name), a new part or context.assembly.")
-        return bool(Rhino.RhinoApp.RunScript(doc.RuntimeSerialNumber, text, False))
-
-    def objects(self, doc):
-        """Every object of a document, the hidden and the locked ones too."""
-        return all_objects(doc)
-
-    def layer_of(self, doc, item):
-        """The full path of the layer an object is on, such as "Housing::front-shell"."""
-        return layer_path(doc, item.Attributes.LayerIndex)
-
-    def layer(self, doc, path):
-        """The index of a layer by its full path. A layer that is not there is made."""
-        if not self._run.owns(doc):
-            raise Refused("context.layer takes a document of this entry.")
-        return find_or_add_layer(doc, str(path))
-
-    def say(self, text, fewer_solids=False):
-        self._run.said.append(str(text))
-        if fewer_solids:
-            self._run.fewer_solids = True
-
-    def hand_step(self, text):
-        self._run.hand_steps.append(str(text))
-
-    def cannot(self, reason, final=False):
-        """Gives up: nothing this script did is written. final=True when nothing else can work,
-        such as a part or an object the entry names that is missing; without it the run may ask
-        once more for a script that takes another way."""
-        raise Cannot(str(reason), final)
-
-    def close_opening(self, brep, tolerance, removed=None):
-        """Closes the openings of a solid whose faces were taken out: brep holds the faces that
-        are kept, removed the faces taken out that a feature had notched (a curved one is made
-        again from its own surface). Gives back one valid closed solid, or None, and says which
-        way closed each opening."""
-        if resolve_shapes is None:
-            raise Refused("context.close_opening is not available in this run: " + SHAPES_PROBLEM)
-        return resolve_shapes.close_opening(brep, tolerance, removed, self.say)
-
-    def thread(self, start, end, diameter, pitch, inside=False, clearance=None, tolerance=None):
-        """An ISO metric thread (60-degree flanks) as one closed solid from start to end: the
-        outside of a bolt, or with inside=True the cutter of a threaded hole. clearance is the
-        diametral clearance this part takes, by default 0.3 mm in the master's units; tolerance
-        is the master's by default. The numbers are in the units of the document it goes in."""
-        if resolve_shapes is None:
-            raise Refused("context.thread is not available in this run: " + SHAPES_PROBLEM)
-        doc = self.master
-        if tolerance is None:
-            tolerance = float(doc.ModelAbsoluteTolerance)
-        if clearance is None:
-            clearance = 0.3 * Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, doc.ModelUnitSystem)
-        return resolve_shapes.iso_thread(start, end, diameter, pitch, inside, clearance, tolerance)
-
-    def units(self, doc):
-        return units_of(doc)
-
-    def tolerance(self, doc):
-        return float(doc.ModelAbsoluteTolerance)
-
-
-def script_trace(name):
-    """The traceback of a failed script: its own lines and the error, without the lines of this file."""
-    kind, value, trace = sys.exc_info()
-    frames = [frame for frame in traceback.extract_tb(trace) if frame.filename == name]
-    lines = ["Traceback (most recent call last):"] if frames else []
-    for frame in frames:
-        lines.append('  File "%s", line %s, in %s' % (name, frame.lineno, frame.name))
-        if frame.line:
-            lines.append("    " + frame.line.strip())
-    lines += [line.rstrip("\n") for line in traceback.format_exception_only(kind, value)]
-    return "\n".join(lines)
-
-
-def find_or_add_layer(doc, path):
-    """The index of a layer by its full path, such as "Assembly::Switch". Missing levels are made."""
-    index = doc.Layers.FindByFullPath(path, -1)
-    if index >= 0:
-        return index
+def add_layer(doc, path):
+    """The index of a layer path in a model, made when it is not there."""
     parent = System.Guid.Empty
-    so_far = ""
-    for name in [piece.strip() for piece in path.split("::") if piece.strip()]:
-        so_far = name if so_far == "" else so_far + "::" + name
-        index = doc.Layers.FindByFullPath(so_far, -1)
-        if index < 0:
+    index = -1
+    for name in path.split("::"):
+        found = None
+        for layer in doc.Layers:
+            if not layer.IsDeleted and str(layer.Name) == name and layer.ParentLayerId == parent:
+                found = layer
+                break
+        if found is None:
             layer = Rhino.DocObjects.Layer()
             layer.Name = name
-            if parent != System.Guid.Empty:
-                layer.ParentLayerId = parent
+            layer.ParentLayerId = parent
             index = doc.Layers.Add(layer)
-        parent = doc.Layers.FindIndex(index).Id
+            found = doc.Layers.FindIndex(index)
+        index = found.Index
+        parent = found.Id
     return index
 
 
-def definition_for(doc, file):
-    """The linked block of a file in an assembly. It is made when the assembly has none."""
-    for definition in linked_definitions(doc):
-        if same_path(str(definition.SourceArchive or ""), file):
-            return definition.Index
-    version = Rhino.FileIO.File3dm.ReadArchiveVersion(file)
-    if version <= 0 or version > Rhino.RhinoApp.ExeVersion * 10:
-        raise Refused("%s cannot be linked: its archive version is %d." % (os.path.basename(file), version))
-    name = os.path.basename(file)
-    taken = set(str(definition.Name).lower() for definition in doc.InstanceDefinitions.GetList(True) if definition is not None)
-    count = 2
-    while name.lower() in taken:
-        name = "%s (%d)" % (os.path.basename(file), count)
-        count += 1
-    relative = os.path.relpath(file, os.path.dirname(str(doc.Path))) if doc.Path else os.path.basename(file)
-    description = IMPORT_DESCRIPTION + relative.replace("\\", "/")
-    empty = System.Collections.Generic.List[Rhino.Geometry.GeometryBase]()
-    index = doc.InstanceDefinitions.Add(name, description, Rhino.Geometry.Point3d.Origin, empty)
-    if index < 0:
-        raise Refused("Rhino refused a block for %s." % os.path.basename(file))
-    reference = Rhino.FileIO.FileReference.CreateFromFullAndRelativePaths(file, relative)
-    if not doc.InstanceDefinitions.ModifySourceArchive(index, reference, Rhino.DocObjects.InstanceDefinitionUpdateType.Linked, True):
-        doc.InstanceDefinitions.Delete(index, True, True)
-        raise Refused("%s could not be read as a linked block." % os.path.basename(file))
-    return index
+def show(request, session):
+    """Opens a model in the window, for the person who looks at it when the run ends, with the notes given."""
+    active = Rhino.RhinoDoc.ActiveDoc
+    if active is not None:
+        active.Modified = False
+    Rhino.RhinoApp.RunScript('_-Open "' + request["model"] + '"', False)
+    for line in request.get("notes", []):
+        Rhino.RhinoApp.WriteLine("List Modeling: " + str(line))
+    doc = Rhino.RhinoDoc.ActiveDoc
+    return {"shown": doc is not None and same_path(str(doc.Path or ""), request["model"])}
 
 
-def carry_out(run, assembly, reply):
-    """The places and swaps a script asked for, once the parts are written."""
-    for action in run.actions:
-        index = definition_for(assembly, action["file"])
-        if action["kind"] == "place":
-            attributes = Rhino.DocObjects.ObjectAttributes()
-            if action["layer"]:
-                attributes.LayerIndex = find_or_add_layer(assembly, action["layer"])
-            if action["label"]:
-                attributes.Name = action["label"]
-            added = assembly.Objects.AddInstanceObject(index, action["xform"], attributes)
-            if added == System.Guid.Empty:
-                raise Refused("%s could not be placed in the assembly." % action["name"])
-            reply["placed"].append({"part": action["file"], "layer": action["layer"] or layer_path(assembly, attributes.LayerIndex)})
-            continue
-
-        swapped = 0
-        emptied = []
-        for definition in linked_definitions(assembly):
-            if not same_path(str(definition.SourceArchive or ""), action["old"]):
-                continue
-            for item in instances_of(assembly, definition.Index):
-                xform = item.InstanceXform if action["adjust"] is None else item.InstanceXform * action["adjust"]
-                attributes = item.Attributes.Duplicate()
-                if action["layer"]:
-                    attributes.LayerIndex = find_or_add_layer(assembly, action["layer"])
-                # The name of what was there says nothing about what is there now.
-                attributes.Name = action["label"] if action["label"] else os.path.splitext(os.path.basename(action["file"]))[0]
-                added = assembly.Objects.AddInstanceObject(index, xform, attributes)
-                if added == System.Guid.Empty:
-                    raise Refused("%s could not be placed where %s was." % (action["name"], action["oldName"]))
-                assembly.Objects.Delete(item.Id, True)
-                swapped += 1
-            emptied.append(definition.Index)
-        if swapped == 0:
-            raise Refused("%s is not placed in the assembly, so nothing could take its place." % action["oldName"])
-        # A block that is placed nowhere any more would keep its file linked for nothing.
-        for old_index in emptied:
-            if old_index != index and not instances_of(assembly, old_index):
-                assembly.InstanceDefinitions.Delete(old_index, True, True)
-        reply["replaced"].append({"old": action["old"], "new": action["file"], "count": swapped})
-
-
-def check_try(run):
-    """What is wrong with what a script left behind, in words. An empty list is a good try."""
-    failed = []
-    changed = False
-    for entry in run.docs.values():
-        doc = entry["doc"]
-        name = os.path.basename(entry["path"])
-        after = state_of(doc)
-        entry["after"] = after
-        entry["changed"] = after["print"] != entry["before"]["print"]
-        if entry["new"]:
-            if after["objects"] == 0:
-                failed.append("The new part %s is empty." % name)
-            changed = True
-            continue
-        if not entry["changed"]:
-            continue
-        changed = True
-        if not entry["mayChange"]:
-            failed.append("%s was opened to read and was changed. This entry may not change it." % name)
-            continue
-        before = entry["before"]
-        if after["units"] != before["units"]:
-            failed.append("%s was in %s and is now in %s. A part keeps its units." % (name, before["units"], after["units"]))
-        if after["solids"] < before["solids"] and not run.fewer_solids:
-            failed.append(
-                "%s had %d closed solids and now has %d. A solid that is no longer closed is a mistake. "
-                "When fewer solids are meant, because two were joined or one was taken out, say so: context.say(text, fewer_solids=True)."
-                % (name, before["solids"], after["solids"])
-            )
-        # Only what the script made or changed is judged: what was there before is its owner's.
-        for item in all_objects(doc):
-            if after["prints"].get(str(item.Id)) == before["prints"].get(str(item.Id)):
-                continue
-            geometry = item.Geometry
-            if geometry is None or not geometry.IsValid:
-                failed.append("%s: the object %s (%s) is not valid." % (name, str(item.Id), kind_of(geometry)))
-                continue
-            # Rhino calls a solid valid while an edge of it hangs loose, as long as the edge
-            # says how loose it is. That happens where a face was moved beside a round one.
-            tolerance = float(doc.ModelAbsoluteTolerance)
-            loosest = after["loose"].get(str(item.Id), 0.0)
-            if loosest > 2.0 * max(tolerance, before["loose"].get(str(item.Id), 0.0)):
-                failed.append(
-                    "%s: an edge of %s is up to %s %s off the faces it joins, and the tolerance of the part is %s. "
-                    "A face that was moved has bent a round face beside it. Make this change another way: "
-                    "scale the solid, or join a new solid on or cut one away."
-                    % (name, ("\"%s\"" % item.Name) if item.Name else "the object %s" % str(item.Id), number(loosest), units_of(doc), number(tolerance))
-                )
-    if not changed and not run.actions and not run.hand_steps:
-        failed.append("The script changed nothing and left no step for a person.")
-    return failed
-
-
-def locked(path):
-    return os.path.exists(path + ".rhl")
-
-
-def write_models(run, reply):
-    """Writes what changed: each part beside its name first, then a backup and the swap, then the assembly."""
-    stamp = run.session.get("stamp", time.strftime("%m-%d-%y"))
-    assembly_key = run.key(run.assembly_path)
-    assembly_entry = run.docs.get(assembly_key)
-    parts = [entry for key, entry in run.docs.items() if key != assembly_key and entry["mayChange"] and (entry["new"] or entry["changed"])]
-    replaced = [entry["path"] for entry in parts if not entry["new"]]
-    # The assembly is written when it changed, when a part it links was replaced, or when a script placed something.
-    links_one = assembly_entry is not None and any(
-        same_path(str(definition.SourceArchive or ""), path) for definition in linked_definitions(assembly_entry["doc"]) for path in replaced
-    )
-    assembly_touched = assembly_entry is not None and (assembly_entry["changed"] or bool(run.actions) or links_one)
-
-    targets = [entry["path"] for entry in parts] + ([run.assembly_path] if assembly_touched else [])
-    in_the_way = []
-    for path in targets:
-        if not is_inside(path, run.root):
-            in_the_way.append("%s lies outside the folder of the report, where a run changes nothing." % path)
-        elif locked(path):
-            in_the_way.append("%s is open in Rhino (%s.rhl is beside it). Close it in Rhino first." % (path, path))
-    if in_the_way:
-        return in_the_way
-
-    # 1. Every part beside its name. Nothing is replaced before all of them are there.
-    beside = []
-    try:
-        for entry in parts:
-            temporary = entry["path"][:-4] + ".resolving.3dm"
-            if os.path.exists(temporary):
-                os.remove(temporary)
-            if not entry["doc"].Write3dmFile(temporary, Rhino.FileIO.FileWriteOptions()) or not os.path.isfile(temporary):
-                raise RuntimeError("Rhino did not write " + entry["path"])
-            beside.append((entry, temporary))
-    except Exception:
-        for _, temporary in beside:
-            if os.path.exists(temporary):
-                os.remove(temporary)
-        raise
-
-    # 2. A backup of each part that was there, then the swap.
-    for entry, temporary in beside:
-        backup = ""
-        if not entry["new"]:
-            backup = backup_path(entry["path"], stamp)
-            os.makedirs(os.path.dirname(backup), exist_ok=True)
-            shutil.copy2(entry["path"], backup)
-        os.replace(temporary, entry["path"])
-        reply["written"].append({"path": entry["path"], "backup": backup})
-        if entry["new"]:
-            reply["newParts"].append(entry["path"])
-
-    # 3. The assembly: its blocks of the parts that were replaced are read anew, then what the script asked for.
-    if assembly_touched:
-        assembly = assembly_entry["doc"]
-        for definition in linked_definitions(assembly):
-            source = str(definition.SourceArchive or "")
-            if any(same_path(source, path) for path in replaced):
-                updated = assembly.InstanceDefinitions.UpdateLinkedInstanceDefinition(definition.Index, source, True, True)
-                reply["updated"].append({"block": str(definition.Name), "ok": bool(updated)})
-        carry_out(run, assembly, reply)
-
-        temporary = run.assembly_path[:-4] + ".resolving.3dm"
-        if os.path.exists(temporary):
-            os.remove(temporary)
-        if not assembly.Write3dmFile(temporary, Rhino.FileIO.FileWriteOptions()) or not os.path.isfile(temporary):
-            raise RuntimeError("Rhino did not write " + run.assembly_path)
-        backup = backup_path(run.assembly_path, stamp)
-        os.makedirs(os.path.dirname(backup), exist_ok=True)
-        shutil.copy2(run.assembly_path, backup)
-        assembly_after = state_of(assembly)
-        assembly_entry["after"] = assembly_after
-        assembly_entry["changed"] = True
-        os.replace(temporary, run.assembly_path)
-        reply["written"].append({"path": run.assembly_path, "backup": backup})
-    return []
-
-
-def run_entry(request, session):
-    reply = {
-        "entry": request.get("entry"),
-        "outcome": "failed",
-        "reason": "",
-        "error": "",
-        "said": [],
-        "handSteps": [],
-        "checks": [],
-        "changes": {},
-        "written": [],
-        "newParts": [],
-        "placed": [],
-        "replaced": [],
-        "updated": [],
-        "modified": {},
-        "final": False,
-    }
-    script = request["script"]
-    name = os.path.basename(script)
-    run = EntryRun(request, session)
-    try:
-        with open(script, "r", encoding="utf-8-sig") as handle:
-            code = handle.read()
-        context = Context(run)
-        # The master and the assembly are opened before the script runs, so their state before is known.
-        run.open(run.master_path, True)
-        run.open(run.assembly_path, True)
-
-        try:
-            # With its lines known under its name, a traceback of the script shows the line that failed.
-            linecache.cache[name] = (len(code), None, code.splitlines(True), name)
-            namespace = {"__name__": "resolve_script", "Rhino": Rhino, "System": System, "math": math}
-            exec(compile(code, name, "exec"), namespace)
-            resolve = namespace.get("resolve")
-            if not callable(resolve):
-                reply["reason"] = "The script defines no function resolve(context)."
-                reply["checks"].append(reply["reason"])
-                return reply
-            resolve(context)
-        except Cannot as stop:
-            reply["outcome"] = "cannot"
-            reply["reason"] = str(stop)
-            reply["final"] = stop.final
-            return reply
-        except Refused as refused:
-            reply["reason"] = str(refused)
-            reply["error"] = script_trace(name)
-            reply["checks"].append(str(refused))
-            return reply
-        except Exception:
-            reply["error"] = script_trace(name)
-            reply["reason"] = "The script raised an error."
-            return reply
-        finally:
-            reply["said"] = list(run.said)
-            reply["handSteps"] = list(run.hand_steps)
-
-        failed = check_try(run)
-        for entry in run.docs.values():
-            reply["modified"][entry["path"]] = bool(entry["doc"].Modified)
-        if not failed:
-            try:
-                failed = write_models(run, reply)
-            except Exception as error:
-                # What was replaced before this stays replaced, and the reply says which files those are.
-                failed = ["Writing the models did not work: %s" % str(error).strip().splitlines()[-1]]
-                reply["error"] = traceback.format_exc()
-        for entry in run.docs.values():
-            if entry.get("changed") or entry["new"]:
-                reply["changes"][entry["path"]] = {
-                    "before": shown_state(entry["before"]),
-                    "after": shown_state(entry.get("after", entry["before"])),
-                    "new": entry["new"],
-                }
-        if failed:
-            reply["checks"] = failed
-            reply["reason"] = failed[0]
-            return reply
-        reply["outcome"] = "done"
-        return reply
-    finally:
-        run.close()
-
-
-# ---- the mailbox ------------------------------------------------------------------------------------
-
-
-def load_plugin(session):
-    """Loads the List Modeling plugin when it is installed. Returns its version, or an empty text."""
-    try:
-        plugin_id = System.Guid(session.get("pluginId", ""))
-        if Rhino.PlugIns.PlugIn.Find(plugin_id) is None:
-            Rhino.PlugIns.PlugIn.LoadPlugIn(plugin_id)
-        if Rhino.PlugIns.PlugIn.Find(plugin_id) is None:
-            return ""
-        scripting = Rhino.RhinoApp.GetPlugInObject("ListModeling")
-        return "" if scripting is None else str(scripting.Version)
-    except Exception:
-        return ""
+REQUESTS = {
+    "survey": survey,
+    "build": build,
+    "compare": compare,
+    "place": place,
+    "views": views,
+    "freeze": freeze,
+    "show": show,
+}
 
 
 def handle(request, session):
@@ -1238,10 +1471,8 @@ def handle(request, session):
     kind = request.get("kind", "")
     reply = {"kind": kind, "ok": True, "problem": ""}
     try:
-        if kind == "survey":
-            reply.update(survey(request, session))
-        elif kind == "entry":
-            reply.update(run_entry(request, session))
+        if kind in REQUESTS:
+            reply.update(REQUESTS[kind](request, session))
         elif kind == "note":
             # A line for the person who looks at this window, which stays empty while the
             # models are worked on out of sight.
@@ -1273,11 +1504,12 @@ def main():
         "rhino": str(Rhino.RhinoApp.Version),
         "pluginLoaded": version != "",
         "pluginVersion": version,
+        "pluginProblem": PLUGIN["problem"],
         "processId": os.getpid(),
     })
     Rhino.RhinoApp.WriteLine(
         "List Modeling: listModeling --resolve works through this Rhino. It opens the models out of sight, "
-        "so this window stays empty until the run ends and shows the assembly."
+        "so this window stays empty until the run ends. It changes no part: it writes lists."
     )
 
     last = None

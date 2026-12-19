@@ -19,6 +19,7 @@ import {
   retryContext,
   whatNotesAsk,
 } from '../src/resolveNotes.mjs';
+import { resolutionText } from '../src/resolveRecord.mjs';
 import { tempDir, writeSample } from './helpers.mjs';
 
 // A record as a person leaves it after adding notes (placeholder data).
@@ -340,4 +341,96 @@ test('the survey a try kept is read, and what changed in the parts since is foun
   writeSample(folder, 'resolved/2026-01-15-093000/entry-2.try-3.survey.json', JSON.stringify({ parts: before }));
   const told = retryContext(lastTry({ master: 'a.3dm', issue: 'x' }, readRecords(folder, { fs, paths: path })), machine(folder));
   assert.deepEqual(told.survey, { parts: before });
+});
+
+// ---- a record of a run that wrote lists ----------------------------------------------------------
+
+const BOX = (name, width) => ['# Document', '', '- units: in', '', '# Element: Boolean', '', `## ${name}`, '', '- LayerName: Parts', `- width: ${width}`, '- height: 1', '- depth: 1'].join('\n');
+const TAGGED = (part, list, said = 'Grew the walls.') => ['<said>', `- ${said}`, '</said>', `<list part="${part}">`, list, '</list>', ''].join('\n');
+
+// A record as a run that writes lists leaves it: entry 1 wrote its list, entry 2 gave up in
+// its second round after a list that failed a check, and a person asks for a retry of entry 2.
+function listRecord() {
+  const text = resolutionText({
+    reportName: 'assembly-report.md',
+    started: new Date(2026, 0, 15, 9, 30, 0),
+    settings: { aiTool: 'claude', timeout: 'none, no limit', repairRounds: 3, process: 'fdm' },
+    output: 'the folder of the report',
+    entries: [
+      {
+        number: 1,
+        master: 'parts/base.3dm',
+        issues: ['the walls are longer'],
+        outcome: 'done',
+        tries: 1,
+        said: ['Moved the walls out by 0.5 mm.'],
+        lists: ['base.md (written), 12 lines, for parts/base.3dm; a copy is entry-1.base.md'],
+        checks: ['form: passed', 'ListCheck: passed'],
+        answers: ['entry-1.try-1.answer.md'],
+      },
+      {
+        number: 2,
+        master: 'parts/bracket.3dm',
+        issues: ['take the top tab off'],
+        outcome: 'could not be done',
+        reason: 'the tab cannot be told apart from the arch',
+        tries: 2,
+        lists: ['not written: the answer gave up'],
+        checks: ['form: passed', 'ListCheck: passed', 'build of parts/bracket.3dm: 1 objects', 'compare parts/bracket.3dm with the part: 1 different'],
+        answers: ['entry-2.try-1.answer.md', 'entry-2.try-2.answer.md'],
+        failures: [
+          { try: 1, text: 'In the list of parts/bracket.3dm, "Parts" "Arch" comes out different from the part: extents 0.25 (limit 0.002), in inches.\n' },
+          { try: 2, text: 'the tab cannot be told apart from the arch', gaveUp: true },
+        ],
+      },
+    ],
+  });
+  const lines = text.split('\n');
+  const outcome = lines.indexOf('- outcome: could not be done (the tab cannot be told apart from the arch)');
+  lines.splice(outcome + 1, 0, '  - retry: true', '  - do: keep the arch of Entry 1 and cut the tab with a box');
+  return lines.join('\n');
+}
+
+test('a record of a run that wrote lists reads back: its lists, checks and answers, and what went wrong in each round', () => {
+  const read = parseResolution(listRecord());
+  const [first, second] = read.entries;
+  assert.deepEqual(first.notes, []);
+  assert.deepEqual(first.lists, ['base.md (written), 12 lines, for parts/base.3dm; a copy is entry-1.base.md']);
+  assert.deepEqual(first.answers, ['entry-1.try-1.answer.md']);
+  assert.deepEqual(first.failures, []);
+  assert.deepEqual(second.checks.at(-1), 'compare parts/bracket.3dm with the part: 1 different');
+  assert.deepEqual(second.failures, [
+    { try: 1, title: 'what went wrong', text: 'In the list of parts/bracket.3dm, "Parts" "Arch" comes out different from the part: extents 0.25 (limit 0.002), in inches.' },
+    { try: 2, title: 'why it gave up', text: 'the tab cannot be told apart from the arch' },
+  ]);
+  assert.deepEqual(second.notes.map((note) => note.key), ['retry', 'do']);
+});
+
+test('what a retry is told after a run that wrote lists: the lists of its last answer that holds any, its checks, and its last round', (t) => {
+  const folder = folderWith(t, [['2026-01-15-093000', listRecord()]]);
+  const record = (name, text) => writeSample(folder, `resolved/2026-01-15-093000/${name}`, text);
+  record('entry-2.try-1.answer.md', TAGGED('parts/bracket.3dm', BOX('Arch', 2)));
+  record('entry-2.try-2.answer.md', '<said>\n- The tab is part of the arch.\n</said>\n<cannot>the tab cannot be told apart from the arch</cannot>\n');
+  // Entry 1 kept no answer, only the copy of the list it wrote.
+  record('entry-1.base.md', BOX('Base', 3));
+
+  const found = lastTry({ master: 'parts/bracket.3dm', issue: 'take the top tab off' }, readRecords(folder, { fs, paths: path }));
+  assert.equal(fateOf(found).fate, 'retry');
+  const told = retryContext(found, machine(folder));
+  // The answer that gave up holds no list, so the lists come from the answer before it.
+  assert.deepEqual(told.lists.map((list) => ({ ...list, text: list.text.trimEnd() })), [{ part: 'parts/bracket.3dm', name: 'entry-2.try-1.answer.md', text: BOX('Arch', 2) }]);
+  assert.deepEqual(told.checks, ['form: passed', 'ListCheck: passed', 'build of parts/bracket.3dm: 1 objects', 'compare parts/bracket.3dm with the part: 1 different']);
+  assert.deepEqual(told.wrong, { try: 2, title: 'why it gave up', text: 'the tab cannot be told apart from the arch' });
+  assert.equal(told.script, null);
+  assert.deepEqual(told.notes.map((note) => note.key), ['do']);
+  // The entry the notes name comes with the list it wrote, from the copy in the record.
+  assert.deepEqual(told.named.map((entry) => [entry.number, entry.lists]), [[1, [{ part: 'parts/base.3dm', name: 'entry-1.base.md', text: BOX('Base', 3) }]]]);
+});
+
+test('a retry of a try whose record keeps neither answers nor copies is told no list, and no round', (t) => {
+  const folder = folderWith(t, [['2026-01-15-093000', listRecord()]]);
+  const told = retryContext(lastTry({ master: 'parts/bracket.3dm', issue: 'take the top tab off' }, readRecords(folder, { fs, paths: path })), machine(folder));
+  assert.deepEqual(told.lists, []);
+  assert.deepEqual(told.named[0].lists, []);
+  assert.equal(told.wrong.try, 2);
 });

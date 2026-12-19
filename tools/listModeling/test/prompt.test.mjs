@@ -425,7 +425,8 @@ test('the fit text holds no long dash, no character outside plain ASCII and no p
 });
 
 test('every key, shape and action the fit text names is in the syntax reference', () => {
-  const text = fs.readFileSync(FIT_FILE, 'utf8');
+  // A list in a code fence is checked by the parser (test/check.test.mjs), not here.
+  const text = fs.readFileSync(FIT_FILE, 'utf8').replace(/^```[\s\S]*?^```$/gm, '');
   const named = [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
   assert.ok(named.length >= 5, 'the fit text names hardly anything in backticks');
 

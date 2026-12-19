@@ -65,12 +65,11 @@ tests/
     configFiles/                one folder with a prompt.md for each config folder case, three of them of an assembly
     outputFiles/                lists the suite writes to a file (ignored)
   resolve/                      what the resolve suite reads and writes
-    electronics/                the example: lists/ of nine stand-in parts, assembly.md, assembly-report.md, answers/ and retry-answers/ of the stand-in AI, notes/ a person writes for the retry
-    check.mjs                   reads what a resolve run left, one PASS or FAIL line for each check; --retry for the second run
+    electronics/                the example: lists/ of nine stand-in parts and a cover, assembly.md, assembly-report.md, answers/ and retry-answers/ of the stand-in AI, notes/ a person writes for the retry
+    check.mjs                   reads what a resolve run left, one PASS or FAIL line for each check; --retry for the second run, --hash for the models before it
     add-notes.mjs               writes the notes of electronics/notes/ into the record of the first run, as a person would
-    add-screw.py                runs in Rhino once: places a 2-56 screw in the mount between the two runs, as a person would
-    shapes-check.py             runs in Rhino once: the helpers of a resolve script, the plug-in guard, the RhinoCommon names of the AI texts
-    built/                      the models the suite builds and resolves (ignored)
+    add-solid.py                runs in Rhino once: gives the built housing a solid its list does not build, and that list, as a person would
+    built/                      the models the suite builds, and the lists the runs write (ignored)
     ported/                     a place for a copy of a real assembly, to try the command by hand (ignored)
   artifacts/                    reports, screenshots, generated lists (ignored)
 tools/listModeling/test/        the tool suite, beside the tool it tests
@@ -453,80 +452,80 @@ Everything is written to `tests/artifacts/list-modeling/`:
 
 `-Suite resolve` calls `listModeling --resolve` for real, with a real Rhino
 behind it and a stand-in in place of the AI tool. It runs only when it is
-named, because it starts Rhino fourteen times. It calls no AI. It does this:
+named, because it starts Rhino fourteen times. It calls no AI. A resolve run
+writes lists and changes no part, and the suite checks both. It does this:
 
 1. builds the list checker and, unless `-SkipBuild` is given, the plugin;
 2. empties `tests/resolve/built/` and copies the lists of
-   `tests/resolve/electronics/` into it: the nine parts into `parts/`, and
-   `assembly.md`;
-3. builds each part and then the assembly with
-   `node tools/listModeling --run <list> --close`, one Rhino for each, and
-   keeps a copy of the ten models in `tests/artifacts/resolve/built-models/`;
-4. copies `assembly-report.md` beside the built assembly;
-5. runs `node tools/listModeling --resolve tests/resolve/built --close` with
-   the stand-in AI of the tool suite, which gives the eleven answers of
+   `tests/resolve/electronics/` into it: the nine parts into `parts/`, the
+   cover the report adds into `sketch/`, and `assembly.md`;
+3. builds each part and the cover with
+   `node tools/listModeling --run <list> --close`, one Rhino for each;
+4. finishes the housing by hand, as a person would, with
+   `tests/resolve/add-solid.py` in a Rhino of its own: a solid its list does
+   not build (the Strain Relief), and the list itself, which the housing then
+   carries (`--run` builds a model without one);
+5. builds the assembly, which links the models of the parts, and keeps a
+   copy of the eleven models in `tests/artifacts/resolve/built-models/`;
+6. copies `assembly-report.md` beside the built assembly, and has
+   `tests/resolve/check.mjs --hash` keep the hash of every model;
+7. runs `node tools/listModeling --resolve tests/resolve/built --close` in
+   that folder, so the lists it writes land there, with the stand-in AI of
+   the tool suite, which gives the twelve answers of
    `tests/resolve/electronics/answers/` in the order of their numbers, and
    with a settings folder of its own, so the settings you saved are neither
-   read nor changed. Three entries end as could not be done, so the run
-   ends with exit code 1, as it should;
-6. runs `node tests/resolve/check.mjs tests/resolve/built`, which reads what
-   the run left;
-7. writes a person's notes into the record of that run with
-   `node tests/resolve/add-notes.mjs tests/resolve/built`: entry 2 asks for
-   a retry, with a do line, a note that names entry 1 and a history with two
-   pictures, and entry 7 says `user-resolved: true`;
-8. places a 2-56 screw in `parts/mount.3dm` on a layer Screws, as a person
-   would, with `tests/resolve/add-screw.py` in a Rhino of its own;
-9. runs `--resolve` a second time with the answer of
-   `tests/resolve/electronics/retry-answers/`, which ends with exit code 0:
-   entry 2 is tried again with the notes, entry 7 is marked resolved by hand
-   with no AI call, and entry 8 waits;
-10. runs `node tests/resolve/check.mjs tests/resolve/built --retry`, which
-   reads what the second run left: the markers, the record with the notes
-   carried forward, the history and its pictures, the prompt of the retry
-   with the earlier try, the notes and pictures, entry 1 and the screw as
-   new, and the mount without its tab;
-11. starts Rhino once more with `tests/resolve/shapes-check.py`, on the mount
-   as it was built: `close_opening` takes its tab off and fills a hole
-   drilled through its arch, `thread` cuts an M8 thread, the guard refuses a
-   command of an installed plug-in that does not ship with Rhino, and every
-   RhinoCommon name of `prompts/resolve.md` and `prompts/procedures.md` is
-   looked up. Each check is one PASS, FAIL or SKIP line.
+   read nor changed. Entry 4 ends as could not be done, so the run ends with
+   exit code 1, as it should;
+8. runs `node tests/resolve/check.mjs tests/resolve/built --models ...`,
+   which reads what the run left;
+9. writes a person's notes into the record of that run with
+   `node tests/resolve/add-notes.mjs tests/resolve/built`: entry 4 asks for a
+   retry, with a do line, a note that names entry 3 and a history with two
+   pictures;
+10. runs `--resolve` a second time with the answer of
+    `tests/resolve/electronics/retry-answers/`, which ends with exit code 0:
+    entry 4 is tried again with the notes, and its list takes the name
+    `housing-1.md`, as `housing.md` is the first run's;
+11. runs `check.mjs --retry`, which reads what the second run left: the
+    markers, the record with the notes carried forward, the history and its
+    pictures, and the prompt of the retry with the lists of the last try,
+    what its checks said, the notes, the pictures and entry 3 with its lists.
 
-With `-SkipGenerate`, steps 2 and 3 build nothing. The models an earlier run
+With `-SkipGenerate`, steps 3 to 5 build nothing. The models an earlier run
 kept are put back as they were built, so a change to the command or to the
-script inside Rhino is tried in one Rhino, in about half a minute.
+script inside Rhino is tried without building the stand-ins again.
 
 The example is an assembly of stand-in parts: simple solids with the names,
 the sizes and the places of the parts of an electronics assembly, and only
-the features the report changes. The answers are whole answers as an AI tool
-gives them, each with one Python script, written by hand. Each script finds
-what it changes by layer, shape and size. The first answer fails on purpose,
-so the run has to send it back. The answers for entries 2 and 8 give up with
-`context.cannot`, so the run asks once more for another way, and give up
-again; the answer for entry 7 gives up for good, with `final=True`.
+the features the report changes. The report has the shape of the report of
+the owner's example: a goal, printed parts with the cover in TPU, and seven
+entries. The mount and the circuit board start from the lists the report
+names on `list:` lines; the housing from the list it carries. The answers
+are whole answers as an AI tool gives them, in the tags of the guide, with
+whole lists.
 
-| Entry | What its script does | What the checker looks at |
+| Entry | What its answers do | What the checker looks at |
 | --- | --- | --- |
-| 1 | The first try raises an error. The second stretches the mount so that its outside walls stand 0.015 further out on each side, lifts everything from its arch up by 0.015, and moves the outside walls of the housing out by the same. | The mount is 0.030 wider and 0.015 taller, the housing 0.030 wider, each within 0.002; two tries, and the error of the first in the record. |
-| 2 | In the first run, both tries measure the tab and give up. In the second run, with the person's notes, the script takes the tab with its hole off the mount, with the face of the arch it notched, and closes the shell with `context.close_opening`, which makes the arch whole again; the screw the person placed stays. | First run: could not be done after two tries, why the first gave up, the second prompt holds `why_it_gave_up` and the procedures. Second run: one try; the top of the mount is lower by the height of the tab, its solids stay closed, `close_opening` said it made the arch again. |
-| 3 | Takes the FDM rule, as the report gives no process: an M2 thread does not print, so two holes become the pilot holes of a thread-forming M2 screw, and driving the screws is a step for a person. | The housing lost volume; one step is left; the marker says `(hand steps left)`. |
-| 4 | Joins a block with a screw hole into each bottom corner of both shells. | The housing gained volume and its solids stay closed. |
-| 5 | Cuts a slot and a pocket for a slide switch, swaps the switch in for the button in the assembly, makes a new small circuit board and places it, and lays two mock wires on the circuit board. | No button and one switch in the assembly; the new part is there and placed once; the circuit board has two more objects. |
-| 6 | Makes the four standoffs 0.05 longer and moves the motherboard and the two boards on it in the assembly. | The standoffs end 0.05 further on; the two boards moved by 0.05 and the display did not. |
-| 7 | Gives up for good: the slide has no front edge of its own. | Could not be done after one try. Second run: marked resolved by hand from the first record, no AI call. |
-| 8 | Gives up twice: a stop would close the slot. | Could not be done after two tries. Second run: it waits, as no note asks for a retry. |
+| 1 | The first list holds a width that is no number. The second grows the shells of the mount and their openings 0.015 on each side and at the arch, and the shells of the housing by the same, and builds the Strain Relief its starting list did not. | Two tries, the parser's error in the record; both lists written; the coverage line of each part and the frozen copy the prompt offers. |
+| 2 | Gives up once; the next answer takes the tab and its hole out of the list entry 1 wrote. | Two tries, why the first gave up, and the mount started from the list of entry 1. |
+| 3 | Joins the shells with M2 x 16 screws into M2 x 3 heat-set inserts in the posts, and the mount to the housing with M2 x 8 screws into inserts in floor bosses, the screws drawn with the `thread` line. The first answer leaves the Strain Relief out. | Two tries, the comparison's finding in the record, the threaded screws built, a step left for a person. |
+| 4 | The first list names the thread M2.2, which the parser does not know; then gives up twice. | Could not be done after three tries. Second run: tried again with the notes, from the housing as it is; done in one try, written as `housing-1.md`. |
+| 5 | A slot and a cradle for the slide switch in place of the button, mock wires on the circuit board, a new small circuit board, and the first assembly list. | The new part built and compared with nothing, the assembly list compared with the assembly, a step to build the new part. |
+| 6 | Moves the motherboard, the ESP32 and the buck converter 0.1 further back, with longer standoffs and a pocket in the back wall. | The assembly list compared with the one entry 5 wrote. |
+| 7 | Makes the cover from the one in `sketch/`, sized to grip the mount by 0.1 mm a side as entry 1 grew it, and adds it to the assembly list, with a declared grip fit. | The fit measures an overlap of 0.1 mm within 0.05; the cover is compared with the one it is drawn from. |
 
-The checker also looks at the first run as a whole: five lines `resolved` in
-the report, a record with eight entries and every script, a backup for every
-replaced model, the help comment under the three entries that could not be
-done, a survey for every try, eleven calls of the AI tool, and no
-half-written model or lock file left behind. For the second run it looks for
+The checker also looks at the first run as a whole: six lines `resolved` in
+the report, each with the record and its lists; exactly the lists
+`assembly-1.md` (the folder holds `assembly.md` already), `circuitBoard.md`,
+`cover.md`, `housing.md`, `mount.md` and `smallCircuitBoard.md` beside the
+report, each the copy the record keeps of it, in plain ASCII; a record with
+seven entries and every answer and prompt; the help comment under entry 4;
+twelve calls of the AI tool; no model of the folder changed; and no lock,
+half-written or frozen-copy file left behind. For the second run it looks for
 seven lines `resolved`, one call of the AI tool, and the pictures of the
-notes beside the views when it was asked. It reads the saved models with the tool's optional package
-for Rhino models; without that package those checks are skipped and said so.
-The suite passes when the first run ends with exit code 1, the second with
-0, and no line of the checker says FAIL.
+notes beside the views when it was asked. The suite passes when the first
+run ends with exit code 1, the second with 0, and no line of the checker
+says FAIL.
 
 The models are saved by Rhino and hold details of the machine, which is why
 `tests/resolve/built/` is ignored. The log of the run and the calls of the

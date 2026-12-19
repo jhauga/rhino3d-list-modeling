@@ -29,7 +29,9 @@ Modeling syntax.
 | Clearance per fit (press to printed in place), FDM and resin | rhino3d-modeling | `references/3d-printing-fits.md` |
 | Fastener sizes: clearance holes, tap drills, pilot holes, inserts, nut pockets, counterbores | rhino3d-modeling | `references/fasteners.md`, `scripts/fit-calc.mjs` |
 | Rhino objects, commands, arrays, assemblies, List Modeling lists | rhino3d-modeling | `SKILL.md`, its references |
-| Changing solids that already exist (resolve entries) | rhino3d-modeling | `references/changing-solids.md` |
+| Changing solids that already exist, in Rhino | rhino3d-modeling | `references/changing-solids.md` |
+| The lists of a resolve entry (`listModeling --resolve`) | rhino3d-modeling | `references/list-modeling-repo.md` section 10 |
+| Fits by material (PLA, PETG, ABS, ASA, nylon, TPU), and a TPU part that grips a rigid one | 3d-printing | `references/fits-by-material.md` |
 | Which joint suits a screw size and a process | 3d-printing | `references/fasteners-and-threads.md` section 1 |
 | Printed threads, and the Rhino thread script | 3d-printing | section 6, `references/rhino.md` section 7 |
 | Thread tables, inch and metric, and fastener types | 3d-printing | `references/fasteners-and-threads.md` |
@@ -76,6 +78,14 @@ The published resin figures are larger than `rhino3d-modeling`'s resin fits;
 they are general guides for any resin printer, and the fit table assumes a
 tuned one. Print the coupon of `rhino3d-modeling`'s
 `references/3d-printing-fits.md` when a resin fit matters.
+
+**By material** (`references/fits-by-material.md`): PLA, PETG, ABS, ASA
+and nylon take the same clearances. ABS, ASA and nylon shrink more (about
+0.7% as printed for ABS and ASA), which the slicer's shrink factor makes up,
+so every part is modeled at its true size. TPU prints oversize and has its
+own table: a TPU sleeve with no lip grips a rigid part when its opening is
+0.1 mm a side smaller, and the TPU part carries the fit whenever it meets a
+rigid one. No heat-set insert goes into TPU.
 
 What FDM does to a size:
 
@@ -143,6 +153,10 @@ to M16 and #0 to 1-1/2 in are in `references/fasteners-and-threads.md`.
   diameter, pitch, inside, clearance, tolerance)` makes the bolt's outside or
   the hole's cutter as one closed solid between two points.
   `references/rhino.md` section 7 has how it works and what a run measured.
+- **In a list.** `- thread: M8` on a circle part draws the same thread in a
+  List Modeling list: a shank, or the cutter of a threaded hole when the part
+  subtracts, with `- thread clearance:` for the clearance across (0.3 mm on a
+  hole unless written). ISO M1.6 to M12 and inch #0 to 1/2 in.
 
 ## 7. Orientation and parts that assemble
 
@@ -201,13 +215,15 @@ behind them, and its box as Rhino reads it.
 
 ## 9. In resolve runs
 
-A resolve run (`listModeling --resolve`) asks an AI tool for a Rhino script
-per entry of an assembly report. What this skill decides reaches that AI
-through two texts of `tools/listModeling/prompts/`: `fit.md`, whose Threads
-section repeats the rule of section 5, and `procedures.md`. The driver's
-`context.thread` is this skill's `iso_thread`, the same text (a tool test
-compares them). A thread plug-in named in a report is not used: a run does
-not run plug-in commands, which may open a window nobody answers.
+A resolve run (`listModeling --resolve`) asks an AI tool for List Modeling
+lists that rebuild each part an entry of an assembly report changes, checks
+each list in Rhino against the part and the parts around it, and writes the
+lists that pass; it never changes a part. What this skill decides reaches that
+AI through `tools/listModeling/prompts/fit.md`: its Materials section (from
+`references/fits-by-material.md`), its Threads section (the rule of section 5
+and the `thread` line) and its heat-set insert recipe. A thread plug-in named
+in a report is not used: a list draws a thread with its `thread` line, which
+follows this skill's `iso_thread` (a tool test compares the two profiles).
 
 ## 10. Scripts and references
 
@@ -226,6 +242,10 @@ References:
   which joint for which screw, inch and metric thread tables, clearance
   holes, tap drills, nuts, cap screws, heat-set inserts, thread-forming
   screws, printed thread geometry, fastener types.
+- [references/fits-by-material.md](references/fits-by-material.md): fits
+  by material and pair of materials, which part carries the clearance, how
+  TPU prints, the TPU sleeve that grips a rigid part worked out, shrinkage,
+  and heat-set inserts by material.
 - [references/rhino.md](references/rhino.md): scripts, units, headless
   documents, export, checks, the tested plate script, the thread script, and
   the assets in Rhino and in a list.

@@ -280,7 +280,12 @@ namespace ListModeling.Core.Runtime
       public ObjectAttributes SourceAttributes;
       /// <summary>Select only: true once a union or a cut has changed the solid, so the object needs replacing.</summary>
       public bool Changed;
+      /// <summary>Why the solid could not be made, when a builder said so; null otherwise.</summary>
+      public string Problem;
     }
+
+    /// <summary>The diametral clearance of a thread's cutter when the list gives none, in millimeters.</summary>
+    const double DefaultThreadClearanceMm = 0.3;
 
     /// <summary>Selected objects already replaced in the element being run; later pieces of the same one are added beside it.</summary>
     readonly HashSet<Guid> _replaced = new HashSet<Guid>();
@@ -388,6 +393,13 @@ namespace ListModeling.Core.Runtime
         if (part.IsSequence)
           continue;
 
+        // An import read as solids brings a model's solids in as kept solids of the element.
+        if (part.IsImport && part.ImportsSolids)
+        {
+          bases.AddRange(ImportSolids(part, report));
+          continue;
+        }
+
         // An import places a file as a block. It is kept as it is and takes no part in
         // the element's unions and cuts.
         if (part.IsImport)
@@ -424,7 +436,7 @@ namespace ListModeling.Core.Runtime
 
           if (built.Solid == null)
           {
-            report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): could not build a closed solid.");
+            report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): could not build a closed solid{(built.Problem == null ? "" : $" ({built.Problem})")}.");
             continue;
           }
 
@@ -699,7 +711,7 @@ namespace ListModeling.Core.Runtime
         cutter.Solid = Extrude(cutter, shift, axis * cutter.Depth);
         if (cutter.Solid == null)
         {
-          report.Errors.Add($"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): could not build a closed solid.");
+          report.Errors.Add($"Part '{cutter.Part.DisplayName}' (line {cutter.Part.Line}): could not build a closed solid{(cutter.Problem == null ? "" : $" ({cutter.Problem})")}.");
           cutters.Remove(cutter);
         }
       }
@@ -902,8 +914,9 @@ namespace ListModeling.Core.Runtime
       if (needsDepth && !through)
       {
         built.Solid = Extrude(built, Vector3d.Zero, depthDirection * depth);
-        built.CanExtend = built.Solid != null && part.EdgeBlocks.Count == 0;
-        if (built.Solid != null && part.EdgeBlocks.Count > 0)
+        built.CanExtend = built.Solid != null && (part.EdgeBlocks.Count == 0 || part.Thread != null);
+        // A thread takes no edge treatment; the parser warned about it.
+        if (built.Solid != null && part.EdgeBlocks.Count > 0 && part.Thread == null)
         {
           var frame = new FilletEdges.ExtrusionFrame(plane, depthDirection, depth);
           built.Solid = FilletEdges.Apply(built.Solid, part.EdgeBlocks, frame, ToModel, _tolerance, report, part.DisplayName, out _);
@@ -1115,9 +1128,15 @@ namespace ListModeling.Core.Runtime
       return Extrude(cutter, -direction * before, direction * (cutter.Depth + before + after));
     }
 
-    /// <summary>A part's profile moved by shift and extruded along vector, segment by segment when it was drawn that way.</summary>
+    /// <summary>
+    /// A part's profile moved by shift and extruded along vector, segment by segment when it
+    /// was drawn that way. A part with a thread is the thread itself, from the moved profile's
+    /// center along the vector.
+    /// </summary>
     Brep Extrude(Built built, Vector3d shift, Vector3d vector)
     {
+      if (built.Part.Thread != null)
+        return BuildThread(built, shift, vector);
       if (built.Segments != null)
       {
         var moved = new List<Curve>();
@@ -1132,6 +1151,26 @@ namespace ListModeling.Core.Runtime
       var profile = built.Profile.DuplicateCurve();
       profile.Translate(shift);
       return PartGeometry.Solid(profile, vector, _tolerance);
+    }
+
+    /// <summary>
+    /// A thread along a part's depth: a threaded shank for a kept or union part, the cutter of
+    /// a threaded hole for a subtract part. Null when it cannot be made; the reason is kept
+    /// on the built part.
+    /// </summary>
+    Brep BuildThread(Built built, Vector3d shift, Vector3d vector)
+    {
+      var part = built.Part;
+      var spec = part.Thread;
+      bool inside = part.Role == PartRole.Subtract;
+      double clearance = part.ThreadClearance.HasValue
+        ? ToModel(part.ThreadClearance.Value)
+        : inside ? ToModel(new Measure(DefaultThreadClearanceMm, LengthUnit.Millimeters)) : 0;
+      var start = built.Plane.Origin + shift;
+      var solid = ThreadBuilder.Build(start, start + vector, ToModel(spec.Major), ToModel(spec.Pitch), inside, clearance, _tolerance, out var problem);
+      if (solid == null)
+        built.Problem = $"{spec.Written} thread: {problem}";
+      return solid;
     }
 
     static Built CloneWithSolid(Built template, Brep solid)

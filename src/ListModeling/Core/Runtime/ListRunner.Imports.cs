@@ -93,22 +93,9 @@ namespace ListModeling.Core.Runtime
 
       string label = $"Part '{part.DisplayName}' (line {part.Line})";
       string fileName = ImportFiles.FileName(part.ImportPath);
-
-      string path = ImportFiles.Resolve(part.ImportPath, ImportBaseFolder());
+      string path = ImportedFile(part, label, report);
       if (path == null)
-      {
-        report.Errors.Add(ImportFiles.IsRelative(part.ImportPath)
-          ? $"{label}: Import: \"{part.ImportPath}\" is a relative path, and this list has no file to start from. Write the full path, run the list from a file, or save the model first."
-          : $"{label}: Import: \"{part.ImportPath}\" cannot be read as a path.");
         return;
-      }
-      if (!File.Exists(path))
-      {
-        report.Errors.Add(Directory.Exists(path)
-          ? $"{label}: Import: \"{path}\" is a folder, not a file."
-          : $"{label}: Import: \"{path}\" was not found.");
-        return;
-      }
 
       int layer = ResolveLayer(part, report);
       var block = BlockFor(kind.Value, path, fileName, layer, report, out string problem);
@@ -145,6 +132,141 @@ namespace ListModeling.Core.Runtime
       report.Messages.Add(placed == 1
         ? $"Imported {fileName}: {sizeText}, center at {Invariant(place.X)}, {Invariant(place.Y)}, {Invariant(place.Z)}."
         : $"Imported {fileName}: {sizeText}, at {placed} places.");
+    }
+
+    /// <summary>The full path of the file a part imports, or null with an error when it is not there.</summary>
+    string ImportedFile(Part part, string label, RunReport report)
+    {
+      string path = ImportFiles.Resolve(part.ImportPath, ImportBaseFolder());
+      if (path == null)
+      {
+        report.Errors.Add(ImportFiles.IsRelative(part.ImportPath)
+          ? $"{label}: Import: \"{part.ImportPath}\" is a relative path, and this list has no file to start from. Write the full path, run the list from a file, or save the model first."
+          : $"{label}: Import: \"{part.ImportPath}\" cannot be read as a path.");
+        return null;
+      }
+      if (!File.Exists(path))
+      {
+        report.Errors.Add(Directory.Exists(path)
+          ? $"{label}: Import: \"{path}\" is a folder, not a file."
+          : $"{label}: Import: \"{path}\" was not found.");
+        return null;
+      }
+      return path;
+    }
+
+    /// <summary>
+    /// Whether Rhino can read a model, by the version its file says; null when it can, else
+    /// why not. Rhino opens a window for a model it cannot read, quiet or not, and a list
+    /// is often run with nobody there to close it.
+    /// </summary>
+    static string ModelProblem(string path, string fileName)
+    {
+      int version = Rhino.FileIO.File3dm.ReadArchiveVersion(path);
+      if (version <= 0)
+        return $"Import: \"{fileName}\" is not a Rhino model that can be read.";
+      if (version / 10 > RhinoApp.ExeVersion)
+        return $"Import: \"{fileName}\" was saved by Rhino {version / 10}. This is Rhino {RhinoApp.ExeVersion}, which cannot read it.";
+      return null;
+    }
+
+    // ---- An import read as solids ----------------------------------------------------
+
+    /// <summary>
+    /// An import read as solids: the visible closed solids of a Rhino model (breps and
+    /// extrusions), read from the file with no block and no link, scaled from the file's
+    /// units to the model's, and placed as an import is, by the center of the box around
+    /// them. They become kept solids of the element, so its subtract and union parts cut
+    /// and join them, and they are added on the part's layer, named after its header.
+    /// What the file holds besides closed solids is left out, with a warning.
+    /// </summary>
+    List<Built> ImportSolids(Part part, RunReport report)
+    {
+      var built = new List<Built>();
+      if (part.HasError)
+        return built;
+
+      string label = $"Part '{part.DisplayName}' (line {part.Line})";
+      string fileName = ImportFiles.FileName(part.ImportPath);
+      string path = ImportedFile(part, label, report);
+      if (path == null)
+        return built;
+      var problem = ModelProblem(path, fileName);
+      if (problem != null)
+      {
+        report.Errors.Add($"{label}: {problem}");
+        return built;
+      }
+
+      var solids = new List<Brep>();
+      int leftOut = 0;
+      try
+      {
+        using (var file = Rhino.FileIO.File3dm.Read(path))
+        {
+          if (file == null)
+          {
+            report.Errors.Add($"{label}: Import: \"{fileName}\" could not be read.");
+            return built;
+          }
+          double scale = RhinoMath.UnitScale(file.Settings.ModelUnitSystem, _doc.ModelUnitSystem);
+          foreach (var item in file.Objects)
+          {
+            var attributes = item.Attributes;
+            if (!attributes.Visible || attributes.Mode == ObjectMode.Hidden || attributes.Mode == ObjectMode.InstanceDefinitionObject)
+              continue;
+            var layer = file.AllLayers.FindIndex(attributes.LayerIndex);
+            if (layer != null && !layer.IsVisible)
+              continue;
+
+            var brep = item.Geometry is Extrusion extrusion ? extrusion.ToBrep(true) : (item.Geometry as Brep)?.DuplicateBrep();
+            if (brep == null || !brep.IsSolid)
+            {
+              leftOut++;
+              continue;
+            }
+            if (Math.Abs(scale - 1) > 1e-12)
+              brep.Transform(Transform.Scale(Point3d.Origin, scale));
+            solids.Add(brep);
+          }
+        }
+      }
+      catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+      {
+        report.Errors.Add($"{label}: Import: \"{fileName}\" could not be read: {error.Message}");
+        return built;
+      }
+
+      if (solids.Count == 0)
+      {
+        report.Errors.Add($"{label}: Import: \"{fileName}\" holds no closed solid to read.");
+        return built;
+      }
+      if (leftOut > 0)
+        report.Warnings.Add($"{label}: {leftOut} {(leftOut == 1 ? "object" : "objects")} of \"{fileName}\" {(leftOut == 1 ? "is not a closed solid and was" : "are not closed solids and were")} left out.");
+
+      var box = BoundingBox.Empty;
+      foreach (var solid in solids)
+        box.Union(solid.GetBoundingBox(true));
+      var transform = ImportTransform(part, box.Center, out var place);
+      int layerIndex = ResolveLayer(part, report);
+      foreach (var solid in solids)
+      {
+        solid.Transform(transform);
+        built.Add(new Built
+        {
+          Part = part,
+          Plane = Plane.WorldXY,
+          DepthDirection = Vector3d.Zero,
+          Solid = solid,
+          LayerIndex = layerIndex,
+          CanExtend = false,
+        });
+      }
+
+      var size = box.Diagonal;
+      report.Messages.Add($"Imported {fileName} as {solids.Count} {(solids.Count == 1 ? "solid" : "solids")}: {Invariant(size.X)} x {Invariant(size.Y)} x {Invariant(size.Z)}, center at {Invariant(place.X)}, {Invariant(place.Y)}, {Invariant(place.Z)}.");
+      return built;
     }
 
     /// <summary>The folder relative Import paths start at: the list's own, or the saved model's; null when there is neither.</summary>
@@ -341,17 +463,9 @@ namespace ListModeling.Core.Runtime
     /// </summary>
     ImportedBlock LinkModel(string path, string fileName, string description, RunReport report, out string problem)
     {
-      int version = Rhino.FileIO.File3dm.ReadArchiveVersion(path);
-      if (version <= 0)
-      {
-        problem = $"Import: \"{fileName}\" is not a Rhino model that can be read.";
+      problem = ModelProblem(path, fileName);
+      if (problem != null)
         return null;
-      }
-      if (version / 10 > RhinoApp.ExeVersion)
-      {
-        problem = $"Import: \"{fileName}\" was saved by Rhino {version / 10}. This is Rhino {RhinoApp.ExeVersion}, which cannot read it.";
-        return null;
-      }
 
       var table = _doc.InstanceDefinitions;
       var existing = FindImportBlock(description);

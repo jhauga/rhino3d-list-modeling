@@ -1,5 +1,6 @@
-// The prompt of a resolve run: its sections and their order, the survey as text, how the
-// views are named for each AI tool, and the prompt of a repair round.
+// The prompt of a resolve run: its sections and their order, the starting lists and what
+// they build, the survey as text, how the views are named for each AI tool, and the
+// prompts of a repair round and of the round after an answer gave up.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,25 +9,30 @@ import { test } from 'node:test';
 
 import { parseReport } from '../src/assemblyReport.mjs';
 import { EXIT, ToolError } from '../src/errors.mjs';
-import { FIT_TEXT_FILE } from '../src/prompt.mjs';
+import { EXAMPLE_FILES, FIT_TEXT_FILE } from '../src/prompt.mjs';
 import {
-  PROCEDURES_TEXT_FILE,
+  FILLED_IN_BY_RHINO,
+  PLACING_TEXT_FILE,
   RESOLVE_CLOSING_LINE,
   RESOLVE_GIVE_UP_CLOSING_LINE,
   RESOLVE_REPAIR_CLOSING_LINE,
   RESOLVE_TEXT_FILE,
+  assemblyMayChange,
   buildResolvePrompt,
   buildResolveRepairPrompt,
   loadResolveReference,
+  numberedLines,
   shownPath,
 } from '../src/resolvePrompt.mjs';
-import { GUARD_WORDS, guardScript, takeScript } from '../src/script.mjs';
 import { TOOL_DIR, tempDir, writeSample } from './helpers.mjs';
+
+const REPOSITORY = path.resolve(TOOL_DIR, '..', '..');
 
 // The folder of the report of these tests, in the form of this machine's paths.
 const JOB = path.resolve(path.sep, 'projects', 'desk-display');
 const file = (...names) => path.join(JOB, ...names);
 const STAGING = path.resolve(path.sep, 'tmp', 'list-modeling-resolve-views');
+const BOM = String.fromCharCode(0xfeff);
 
 const REPORT_TEXT = [
   '# Assembly Report',
@@ -59,6 +65,8 @@ const REPORT_TEXT = [
   '',
 ].join('\n');
 
+const MOUNT_LIST = ['# Document', '', '- units: in', '', '# Element: Boolean', '', '## Back Shell', '', '- LayerName: Mount::back-shell', '- width: 5.1954', '- height: 1.28429', '- depth: 4.64631', ''].join('\n');
+
 const solid = (name, layer, more = {}) => ({
   id: '11111111-2222-3333-4444-555555555555',
   layer,
@@ -72,7 +80,8 @@ const solid = (name, layer, more = {}) => ({
   ...more,
 });
 
-// What the script in Rhino answers to a survey of the mount and the housing.
+// What the script in Rhino answers to a survey of the mount and the housing, with what the
+// starting list of the mount builds of it.
 function survey({ views = true } = {}) {
   return {
     assembly: {
@@ -85,6 +94,7 @@ function survey({ views = true } = {}) {
         { block: 'label', file: '', linked: false, layer: 'Assembly', name: '', xform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]], box: [[0, 0, 0], [1, 1, 0]] },
       ],
       objects: [solid('Motherboard', 'Assembly::Motherboard', { faces: 6, rounds: [], volume: 0.292949414, box: [[-1.9685, 0.05, 1.784252], [1.9685, 0.113, 2.965352]] })],
+      list: '',
     },
     parts: {
       [file('parts', 'mount.3dm')]: {
@@ -98,6 +108,17 @@ function survey({ views = true } = {}) {
         count: 2,
         solids: 2,
         more: 0,
+        coverage: {
+          build: { errors: [], warnings: [], messages: [] },
+          compare: {
+            units: 'inches',
+            counts: { same: 1, 'not built': 1 },
+            objects: [
+              { status: 'same', part: solid('', 'Mount::back-shell'), built: solid('Back Shell', 'Mount::back-shell'), extents: 0.0004, volumeChange: 0.00012, surface: 0.0006 },
+              { status: 'not built', part: solid('Screw', 'Mount::screws', { box: [[0.1, 0.1, 0], [0.2, 0.2, 0.3]] }) },
+            ],
+          },
+        },
       },
       [file('parts', 'housing.3dm')]: {
         units: 'millimeters',
@@ -114,23 +135,32 @@ function survey({ views = true } = {}) {
   };
 }
 
+const REFERENCE = {
+  resolve: '# Resolve\n\nWrite the lists.',
+  syntax: '# Syntax\n\nOne line, one value.',
+  examples: [{ name: 'bracket.md', text: '# Bracket' }],
+  fit: '# Fits\n\nOne part keeps its size.',
+  placing: '# Placing\n\nImport each part.',
+};
+
 // The parts of a prompt for one entry of the report above.
 function partsFor(number, more = {}) {
   const report = parseReport(REPORT_TEXT);
   const entry = report.entries[number - 1];
   const master = file(...entry.master.written.split('/'));
   const named = entry.affected.parts.map((part) => ({ ...part, path: file('parts', part.written), place: "the master's folder" }));
+  const changeable = [master, ...named.map((part) => part.path)];
   return {
-    reference: { resolve: '# Resolve\n\nWrite one script.', procedures: '# Procedures\n\nTake the next way.', fit: '# Fits\n\nOne part keeps its size.' },
+    reference: REFERENCE,
     reportFolder: JOB,
     report: { fileName: 'assembly-report.md', text: REPORT_TEXT },
     entry: { ...entry, masterPath: master, parts: named },
     total: report.entries.length,
     assemblyPath: file('assembly.3dm'),
     survey: survey(),
-    changeable: [master, ...named.map((part) => part.path)],
-    others: [file('parts', 'slideSwitch.3dm')],
+    changeable,
     newPartFolder: file('parts'),
+    starting: Object.fromEntries(changeable.map((part) => [part, part === file('parts', 'mount.3dm') ? { source: 'embedded', text: MOUNT_LIST } : { source: 'none', text: '' }])),
     files: 'open',
     done: [],
     process: 'none',
@@ -140,117 +170,240 @@ function partsFor(number, more = {}) {
 
 const tags = (prompt) => [...prompt.matchAll(/^<([a-z_]+)[^>\n]*>$/gm)].map((match) => match[1]);
 const section = (prompt, tag) => new RegExp(`^<${tag}[^>\\n]*>\\n([\\s\\S]*?)\\n</${tag}>$`, 'm').exec(prompt)?.[1];
+const plainText = (text, name) => {
+  text.split(/\r?\n/).forEach((line, index) => {
+    for (const letter of line) {
+      const code = letter.codePointAt(0);
+      assert.ok(code === 0x09 || (code >= 0x20 && code <= 0x7e), `${name} line ${index + 1} holds U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
+    }
+  });
+};
 
-// ---- the two texts ------------------------------------------------------------------------------
+// ---- the texts ----------------------------------------------------------------------------------
 
-test('the three texts of a resolve prompt are read from the tool, whole and with plain line ends', (t) => {
+test('the texts of a resolve prompt are read from the tool and the repository, whole and with plain line ends', (t) => {
   const reference = loadResolveReference({ fs });
+  const read = (...names) => fs.readFileSync(path.join(...names), 'utf8').replace(/\r\n/g, '\n').trimEnd();
   assert.equal(RESOLVE_TEXT_FILE, 'resolve.md');
-  assert.equal(PROCEDURES_TEXT_FILE, 'procedures.md');
-  assert.equal(reference.resolve, fs.readFileSync(path.join(TOOL_DIR, 'prompts', 'resolve.md'), 'utf8').replace(/\r\n/g, '\n').trimEnd());
-  assert.equal(reference.procedures, fs.readFileSync(path.join(TOOL_DIR, 'prompts', 'procedures.md'), 'utf8').replace(/\r\n/g, '\n').trimEnd());
-  assert.equal(reference.fit, fs.readFileSync(path.join(TOOL_DIR, 'prompts', FIT_TEXT_FILE), 'utf8').replace(/\r\n/g, '\n').trimEnd());
+  assert.equal(PLACING_TEXT_FILE, 'assemble-placing.md');
+  assert.equal(reference.resolve, read(TOOL_DIR, 'prompts', 'resolve.md'));
+  assert.equal(reference.syntax, read(REPOSITORY, 'docs', 'syntax.md'));
+  assert.deepEqual(reference.examples.map((example) => example.name), [...EXAMPLE_FILES]);
+  assert.equal(reference.examples[0].text, read(REPOSITORY, 'examples', EXAMPLE_FILES[0]));
+  assert.equal(reference.fit, read(TOOL_DIR, 'prompts', FIT_TEXT_FILE));
+  assert.equal(reference.placing, read(TOOL_DIR, 'prompts', PLACING_TEXT_FILE));
 
-  const toolDir = tempDir(t);
-  writeSample(toolDir, 'prompts/resolve.md', '\uFEFF# Resolve\r\n\r\nWrite one script.\r\n\r\n');
+  // A copy of the tool without its texts says which one is missing.
+  const toolDir = path.join(tempDir(t), 'tools', 'listModeling');
   assert.throws(
     () => loadResolveReference({ fs, toolDir }),
-    (error) => error instanceof ToolError && error.exitCode === EXIT.failed && error.message.startsWith(`The text on the ways to change solids was not found: ${path.join(toolDir, 'prompts', 'procedures.md')}\n`),
+    (error) => error instanceof ToolError && error.exitCode === EXIT.failed && error.message.startsWith(`The text that tells the AI how to write the lists of an entry was not found: ${path.join(toolDir, 'prompts', 'resolve.md')}\n`),
   );
-  writeSample(toolDir, 'prompts/procedures.md', '# Procedures\r\n\r\nTake the next way.\r\n');
-  assert.throws(
-    () => loadResolveReference({ fs, toolDir }),
-    (error) => error instanceof ToolError && error.exitCode === EXIT.failed && error.message.startsWith(`The text on fits and fasteners was not found: ${path.join(toolDir, 'prompts', 'fit.md')}\n`),
-  );
-  writeSample(toolDir, 'prompts/fit.md', '# Fits\n');
-  assert.deepEqual(loadResolveReference({ fs, toolDir }), { resolve: '# Resolve\n\nWrite one script.', procedures: '# Procedures\n\nTake the next way.', fit: '# Fits' });
-
-  fs.rmSync(path.join(toolDir, 'prompts', 'resolve.md'));
-  assert.throws(() => loadResolveReference({ fs, toolDir }), /^ToolError: The text that tells the AI how to write a script was not found: /);
+  writeSample(toolDir, 'prompts/resolve.md', `${BOM}# Resolve\r\n\r\nWrite the lists.\r\n\r\n`);
+  assert.throws(() => loadResolveReference({ fs, toolDir }), /^ToolError: The syntax reference was not found: /);
 });
 
-test('the text that tells the AI how to write a script: plain ASCII, short, and true to the guard and the context', () => {
+test('the guide to writing lists: plain ASCII, short, the tags of the answer, and no script', () => {
   const text = fs.readFileSync(path.join(TOOL_DIR, 'prompts', 'resolve.md'), 'utf8');
+  plainText(text, 'prompts/resolve.md');
   const lines = text.split(/\r?\n/);
   assert.ok(lines.length <= 150, `prompts/resolve.md has ${lines.length} lines`);
-  lines.forEach((line, index) => {
-    for (const letter of line) {
-      const code = letter.codePointAt(0);
-      assert.ok(code === 0x09 || (code >= 0x20 && code <= 0x7e), `prompts/resolve.md line ${index + 1} holds U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
-    }
-  });
-
-  // Everything the script in Rhino gives a script is named, and nothing it does not give.
-  const driver = fs.readFileSync(path.join(TOOL_DIR, 'rhino', 'resolve_report.py'), 'utf8');
-  const context = driver.slice(driver.indexOf('class Context(object):'), driver.indexOf('def script_trace('));
-  const given = [...context.matchAll(/^ {4}def ([a-z][a-z_]*)\(self/gm)].map((match) => match[1]);
-  assert.ok(given.length >= 15, 'the methods of the context were not found in the script that runs in Rhino');
-  for (const name of given) assert.ok(text.includes(`context.${name}`), `prompts/resolve.md does not name context.${name}`);
-  for (const [, name] of text.matchAll(/\bcontext\.([a-z][a-z_]*)/g)) assert.ok(given.includes(name), `prompts/resolve.md names context.${name}, which a script does not get`);
-
-  // Its own example passes the guard, and the fences of the text hold no word the guard turns down.
-  const blocks = text.split('\n\n').filter((block) => /^ {4}\S/.test(block) || /^ {6}\S/.test(block));
-  assert.ok(blocks.length >= 4);
-  for (const block of blocks) assert.deepEqual(guardScript(block), { ok: true }, block);
-  assert.ok(GUARD_WORDS.includes('open('));
-  assert.match(text, /Do not import os, subprocess/);
-  assert.match(text, /fewer_solids=True/);
-});
-
-test('the procedures text: plain ASCII, short, the families of the modeling skill, and only calls a script gets', () => {
-  const text = fs.readFileSync(path.join(TOOL_DIR, 'prompts', PROCEDURES_TEXT_FILE), 'utf8');
-  const lines = text.split(/\r?\n/);
-  assert.ok(lines.length <= 130, `prompts/procedures.md has ${lines.length} lines`);
-  lines.forEach((line, index) => {
-    for (const letter of line) {
-      const code = letter.codePointAt(0);
-      assert.ok(code === 0x09 || (code >= 0x20 && code <= 0x7e), `prompts/procedures.md line ${index + 1} holds U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
-    }
-  });
-
-  // Its families are the families of section 3 of the modeling skill's reference, in order.
-  const families = [...text.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
-  assert.ok(families.length >= 8, 'prompts/procedures.md has fewer than eight families');
-  const reference = path.resolve(TOOL_DIR, '..', '..', '.claude', 'skills', 'rhino3d-modeling', 'references', 'changing-solids.md');
-  const skill = fs.readFileSync(reference, 'utf8');
-  const third = skill.slice(skill.indexOf('\n## 3. '), skill.indexOf('\n## 4. '));
-  assert.deepEqual(families, [...third.matchAll(/^### (.+)$/gm)].map((match) => match[1]));
-
-  // Every call it names is one the script in Rhino gives.
-  const driver = fs.readFileSync(path.join(TOOL_DIR, 'rhino', 'resolve_report.py'), 'utf8');
-  const context = driver.slice(driver.indexOf('class Context(object):'), driver.indexOf('def script_trace('));
-  const given = [...context.matchAll(/^ {4}def ([a-z][a-z_]*)\(self/gm)].map((match) => match[1]);
-  const named = [...text.matchAll(/\bcontext\.([a-z][a-z_]*)/g)].map((match) => match[1]);
-  assert.ok(named.includes('close_opening') && named.includes('thread') && named.includes('cannot'));
-  for (const name of named) assert.ok(given.includes(name), `prompts/procedures.md names context.${name}, which a script does not get`);
+  for (const tag of ['<said>', '<list part="', '<fits>', '<hand_steps>', '<cannot>']) assert.ok(text.includes(tag), `prompts/resolve.md does not name ${tag}`);
+  // It covers the starting list, frozen copies, threads and fits, and when to give up.
+  for (const word of ['starting list', 'frozen copy', 'thread', 'grip', 'press', 'give up']) assert.ok(text.toLowerCase().includes(word), `prompts/resolve.md does not say "${word}"`);
+  assert.doesNotMatch(text, /context\.|def resolve|Python/);
+  assert.equal(fs.existsSync(path.join(TOOL_DIR, 'prompts', 'procedures.md')), false);
 });
 
 // ---- the sections and their order ----------------------------------------------------------------
 
 test('the sections of a prompt, each in a tag of its own, in their order', () => {
   const prompt = buildResolvePrompt(partsFor(1));
-  assert.deepEqual(tags(prompt), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry']);
-  assert.ok(prompt.endsWith(`</entry>\n\n${RESOLVE_CLOSING_LINE}\n`));
-  assert.equal(RESOLVE_CLOSING_LINE, 'Answer with one Python code block that defines resolve(context), and nothing that has to be read for the script to work.');
-  assert.equal(section(prompt, 'resolve_guide'), '# Resolve\n\nWrite one script.');
-  assert.equal(section(prompt, 'procedures'), '# Procedures\n\nTake the next way.');
+  assert.deepEqual(tags(prompt), [
+    'resolve_guide', 'syntax_reference', 'example_list', 'fit_guide', 'report', 'goal', 'entry', 'starting_lists', 'starting_list', 'coverage', 'assembly', 'parts', 'views',
+  ]);
+  assert.ok(prompt.endsWith(`</views>\n\n${RESOLVE_CLOSING_LINE}\n`));
+  assert.equal(RESOLVE_CLOSING_LINE, 'Answer with the tags of the guide: <said>, one <list part="..."> for each part you change, <fits> and <hand_steps>; or <cannot>why</cannot>. Nothing outside the tags is read.');
+  assert.equal(section(prompt, 'resolve_guide'), '# Resolve\n\nWrite the lists.');
+  assert.equal(section(prompt, 'syntax_reference'), '# Syntax\n\nOne line, one value.');
+  assert.match(prompt, /^<example_list file="bracket\.md">\n# Bracket\n<\/example_list>$/m);
   assert.equal(section(prompt, 'fit_guide'), '# Fits\n\nOne part keeps its size.');
   assert.doesNotMatch(prompt, /\r/);
   assert.doesNotMatch(prompt, /[ \t]\n/, 'a line of the prompt ends in a space');
+});
+
+test('the text on placing parts comes when the assembly may change: a new part, parts not known, the assembly named, or a master it does not place', () => {
+  const placing = (parts) => tags(buildResolvePrompt(parts)).includes('placing_guide');
+  assert.equal(placing(partsFor(1)), false);
+  assert.equal(placing(partsFor(2)), true);
+  assert.equal(placing(partsFor(3)), true);
+  assert.equal(placing(partsFor(4)), false);
+  assert.equal(placing(partsFor(4, { masterOutside: true })), true);
+  const named = partsFor(1);
+  named.entry.parts = [...named.entry.parts, { written: 'assembly.3dm', path: file('assembly.3dm') }];
+  assert.equal(assemblyMayChange(named), true);
+  assert.deepEqual(tags(buildResolvePrompt(partsFor(2))).slice(3, 6), ['fit_guide', 'placing_guide', 'report']);
 });
 
 test('what a run has done already, and how the parts are made, come when there is something to say', () => {
   const plain = buildResolvePrompt(partsFor(2));
   assert.doesNotMatch(plain, /done_in_this_run|Made by/);
 
-  const later = buildResolvePrompt(partsFor(2, { done: ['Entry 1 (parts/mount.3dm, "outside walls length"): Moved the outside walls out by 0.015 inches.'], process: 'resin' }));
-  assert.deepEqual(tags(later), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'done_in_this_run', 'entry']);
+  const later = buildResolvePrompt(partsFor(2, { done: ['Entry 1 (parts/mount.3dm, "outside walls length"): mount.md, housing.md.'], process: 'resin' }));
+  assert.deepEqual(tags(later).slice(-2), ['views', 'done_in_this_run']);
   assert.equal(
     section(later, 'done_in_this_run'),
-    'Done earlier in this run\n\nThe models above already hold these changes.\n\n- Entry 1 (parts/mount.3dm, "outside walls length"): Moved the outside walls out by 0.015 inches.',
+    'Done earlier in this run\n\nThese entries wrote their lists; the lists above start from them.\n\n- Entry 1 (parts/mount.3dm, "outside walls length"): mount.md, housing.md.',
   );
-  assert.ok(later.endsWith(`</entry>\n\nMade by: resin printing\n\n${RESOLVE_CLOSING_LINE}\n`));
+  assert.ok(later.endsWith(`</done_in_this_run>\n\nMade by: resin printing\n\n${RESOLVE_CLOSING_LINE}\n`));
   assert.ok(buildResolvePrompt(partsFor(2, { process: 'fdm' })).includes('\n\nMade by: FDM printing\n\n'));
+});
+
+// ---- the report, its goal and the entry -----------------------------------------------------------
+
+test('the whole report goes in as it is written, under its file name', () => {
+  const prompt = buildResolvePrompt(partsFor(1, { report: { fileName: 'changes of may.md', text: `${BOM}${REPORT_TEXT.replace(/\n/g, '\r\n')}\r\n\r\n` } }));
+  assert.match(prompt, /^<report file="changes of may\.md">$/m);
+  assert.equal(
+    section(prompt, 'report'),
+    `The whole report, for context\n\nOnly one entry of it is yours: the one after this report. The others are done in steps of their own.\n\n${REPORT_TEXT.trimEnd()}`,
+  );
+});
+
+test('the goal: none written, the goal with the printed parts, and printed parts that are none', () => {
+  assert.equal(
+    section(buildResolvePrompt(partsFor(1)), 'goal'),
+    'The goal of the report\n\nThe report names no goal: the parts must still fit the parts they touch.\n\n' +
+      'The report does not say which parts are printed. Decide it from their names and say so in <said>: a bought part keeps its true size; a part you change is taken as printed in PLA.',
+  );
+  const printed = { parts: [{ written: 'parts/mount.3dm', material: 'pla' }, { written: 'parts/housing.3dm', material: 'tpu' }], none: false };
+  assert.equal(
+    section(buildResolvePrompt(partsFor(1, { goal: 'Every printed part fits the parts it touches.\n- bought parts keep their true size', printed })), 'goal'),
+    'The goal of the report\n\nEvery printed part fits the parts it touches.\n- bought parts keep their true size\n\n' +
+      'Printed parts, with their material:\n- parts/mount.3dm: pla\n- parts/housing.3dm: tpu\nEvery other part is bought and keeps its true size.',
+  );
+  assert.match(section(buildResolvePrompt(partsFor(1, { printed: { parts: [], none: true } })), 'goal'), /\n\nNo part is printed: every part is bought and keeps its true size\.$/);
+});
+
+test('the entry: its number and section, its master, its affected parts, the lists it may write, and its own words', () => {
+  assert.equal(
+    section(buildResolvePrompt(partsFor(1)), 'entry'),
+    [
+      'The entry to resolve',
+      '',
+      'Entry 1 of 4, in the section "Mount".',
+      'Master: parts/mount.3dm',
+      'Affected parts: parts/housing.3dm.',
+      'Lists you may write: parts/mount.3dm, parts/housing.3dm.',
+      'A new part goes in parts/, beside the master.',
+      '',
+      'The entry, word for word:',
+      '',
+      '- master: parts/mount.3dm',
+      '  - issue: outside walls length',
+      '    - x-size: +0.015 each side',
+      '  - affected parts:',
+      '    - housing.3dm',
+      '      - do: Extend the walls that meet the mount.',
+    ].join('\n'),
+  );
+});
+
+test('the kinds of affected parts: a new part, not known, none that is written, none that is not, and a master the assembly does not place', () => {
+  const add = section(buildResolvePrompt(partsFor(2, { changeable: [file('parts', 'housing.3dm'), file('parts', 'board.3dm')] })), 'entry');
+  assert.match(
+    add,
+    /\nMaster: parts\/housing\.3dm\nAffected parts: none\. Change the master only\.\nA new part: a small circuit board\. Give it a list of its own, with a new \.3dm file name of your choosing in the part of the list tag, and an assembly list that places it\.\nLists you may write: parts\/housing\.3dm, parts\/board\.3dm, and the assembly, assembly\.3dm\.\n/,
+  );
+
+  const unknown = section(buildResolvePrompt(partsFor(3, { changeable: [file('parts', 'housing.3dm'), file('parts', 'mount.3dm')] })), 'entry');
+  assert.match(unknown, /\nAffected parts: not known\. Look through the parts of the assembly, and change the ones that must follow the master\.\nLists you may write: parts\/housing\.3dm, parts\/mount\.3dm, and the assembly, assembly\.3dm\.\n/);
+
+  const notWritten = section(buildResolvePrompt(partsFor(4)), 'entry');
+  assert.match(notWritten, /\nAffected parts: none are written, which means none\. Change the master only\.\nLists you may write: parts\/housing\.3dm\.\n/);
+
+  const outside = section(buildResolvePrompt(partsFor(4, { masterOutside: true })), 'entry');
+  assert.match(outside, /\nMaster: parts\/housing\.3dm\nThe assembly does not place the master yet: the entry adds it\.\n/);
+});
+
+test('where a new part goes is said in words', () => {
+  const place = (newPartFolder) => /\nA new part goes (.*)\.\n/.exec(section(buildResolvePrompt(partsFor(1, { newPartFolder })), 'entry'))?.[1];
+  assert.equal(place(file('parts')), 'in parts/, beside the master');
+  assert.equal(place(file('printed', 'shells')), 'in printed/shells/, beside the master');
+  assert.equal(place(JOB), 'in the folder of the report');
+  assert.equal(place(path.resolve(JOB, '..', 'elsewhere')), 'beside the master');
+  assert.equal(place(undefined), undefined);
+});
+
+// ---- the starting lists, the other lists and what they build ----------------------------------------
+
+test('the starting lists: each part the answer may write, its units, where its list comes from, and the list whole', () => {
+  const text = section(buildResolvePrompt(partsFor(1)), 'starting_lists');
+  assert.equal(
+    text,
+    [
+      'The lists you start from',
+      '',
+      'Each part you may change, with the list it starts from. Write each one again, whole, with the change.',
+      '',
+      'Part parts/mount.3dm',
+      'Units: inches. Absolute tolerance: 0.001.',
+      'Starting list: the list the part carries, 12 lines:',
+      '',
+      '<starting_list part="parts/mount.3dm">',
+      MOUNT_LIST.trimEnd(),
+      '</starting_list>',
+      '',
+      'Part parts/housing.3dm',
+      'Units: millimeters. Absolute tolerance: 0.01.',
+      'Starting list: none. Write the list from the numbers of the parts section and the views.',
+    ].join('\n'),
+  );
+
+  const words = (source) => /\nStarting list: ([^,]*),/.exec(section(buildResolvePrompt(partsFor(1, { starting: { [file('parts', 'mount.3dm')]: { source, text: MOUNT_LIST } } })), 'starting_lists'))[1];
+  assert.equal(words('report'), 'the list the report names on a "list:" line');
+  assert.equal(words('earlier'), 'the list an earlier entry of this run wrote; the part is taken as it builds');
+
+  // In a dry run Rhino has not read the parts, so there is no starting list to show.
+  assert.equal(section(buildResolvePrompt(partsFor(1, { starting: null, survey: null })), 'starting_lists'), `The lists you start from\n\n${FILLED_IN_BY_RHINO}`);
+});
+
+test('the lists of the other parts are staged as files to open, not written into the prompt', () => {
+  assert.equal(tags(buildResolvePrompt(partsFor(1))).includes('other_lists'), false);
+  const otherLists = [{ file: path.join(STAGING, 'list-slideSwitch.md'), part: 'parts/slideSwitch.3dm' }];
+  assert.equal(
+    section(buildResolvePrompt(partsFor(1, { otherLists })), 'other_lists'),
+    [
+      'The lists of the other parts',
+      '',
+      'To read when a change reaches them, not to write again:',
+      'Open the file named below with your file reading tool before you answer.',
+      '',
+      `  File: ${path.join(STAGING, 'list-slideSwitch.md')} (the list of parts/slideSwitch.3dm)`,
+    ].join('\n'),
+  );
+});
+
+test('the coverage: what each starting list builds of its part, object by object, and a frozen copy that is ready', () => {
+  const frozen = { [file('parts', 'mount.3dm')]: [{ object: '"Mount::screws" "Screw"', path: 'mount-kept/screw.3dm', position: '0.15, 0.15', z: '0', units: 'inches' }] };
+  const text = section(buildResolvePrompt(partsFor(1, { frozen })), 'coverage');
+  assert.equal(
+    text,
+    [
+      'What each starting list builds of its part',
+      '',
+      "Each list was built in Rhino, out of sight, and its objects matched with the part's by layer and name, then by place. Extents: how far the boxes are apart. Volume: the change from the part's. Surface: the largest distance between the two surfaces. In the part's units.",
+      '',
+      'Part parts/mount.3dm',
+      '- "Mount::back-shell": built the same (extents 0.0004, volume 0.01%, surface 0.0006)',
+      '- "Mount::screws" "Screw": not built, box x 0.1 to 0.2, y 0.1 to 0.2, z 0 to 0.3  (size 0.1 x 0.1 x 0.3)',
+      '- its frozen copy, if you cannot rebuild "Mount::screws" "Screw": an Import of mount-kept/screw.3dm, which lands where it is with "- position: 0.15, 0.15" and "- z-position: 0", in a list of inches',
+      '',
+      'Part parts/housing.3dm',
+      'No starting list, so nothing was built.',
+    ].join('\n'),
+  );
+  assert.equal(section(buildResolvePrompt(partsFor(1, { survey: null })), 'coverage'), `What each starting list builds of its part\n\n${FILLED_IN_BY_RHINO}`);
 });
 
 // ---- the survey as text -----------------------------------------------------------------------------
@@ -264,22 +417,21 @@ test('the assembly: its units, every placement with its file, box and transform,
       '',
       'File: assembly.3dm',
       'Units: inches. Absolute tolerance: 0.001.',
-      'A script reaches it with context.assembly, and may always change it.',
       '',
       'It places 4 parts. A box is the box around a part where it sits, in the coordinates of the assembly. A placement is the first three rows of the transform that takes the coordinates of a part to those of the assembly.',
       '',
       '1. mount.3dm, layer "Assembly::Mount", name "Mount"',
-      '   file: parts/mount.3dm (the master; a script may change it: context.master)',
+      '   file: parts/mount.3dm (you may write its list)',
       '   box: x -2.5977 to 2.5977, y -0.75 to 2.55043, z 0 to 4.64631  (size 5.1954 x 3.30043 x 4.64631)',
       '   placement: [1, 0, 0, 0] [0, 1, 0, 0] [0, 0, 1, 0]',
       '',
       '2. housing, layer "Default", no name',
-      '   file: parts/housing.3dm (a script may change it: context.part("housing.3dm"))',
+      '   file: parts/housing.3dm (you may write its list)',
       '   box: x -2.4295 to 2.4295, y -0.617 to 0.617, z 0.308 to 3.74625  (size 4.859 x 1.234 x 3.43825)',
       '   placement: [1, 0, 0, 0] [0, 0, -1, -0.529004] [0, 1, 0, 1.006558]',
       '',
       '3. display.3dm, layer "Assembly::Display", name "Display"',
-      '   file: bought/display.3dm (to read only: context.look("display.3dm"))',
+      '   file: bought/display.3dm (read only)',
       '   placement: [1, 0, 0, 0] [0, 1, 0, 0] [0, 0, 1, 1.5]',
       '',
       '4. label, layer "Assembly", no name',
@@ -290,14 +442,17 @@ test('the assembly: its units, every placement with its file, box and transform,
       'One object is kept in the assembly itself:',
       '',
       '1. closed solid (brep), layer "Assembly::Motherboard", name "Motherboard"',
-      '   id: 11111111-2222-3333-4444-555555555555',
       '   box: x -1.9685 to 1.9685, y 0.05 to 0.113, z 1.78425 to 2.96535  (size 3.937 x 0.063 x 1.1811)',
       '   volume 0.292949, 6 faces',
     ].join('\n'),
   );
+
+  const carries = partsFor(1);
+  carries.survey.assembly.list = '# Document\n\n- units: in\n';
+  assert.match(section(buildResolvePrompt(carries), 'assembly'), /\n\nThe assembly carries a list of 4 lines, the one an assembly list starts from\.$/);
 });
 
-test('each part: how a script reaches it, its units, layers and objects, with round faces in words', () => {
+test('each part: whether its list may be written, its units, layers and objects, with round faces in words', () => {
   const text = section(buildResolvePrompt(partsFor(1)), 'parts');
   assert.equal(
     text,
@@ -306,36 +461,32 @@ test('each part: how a script reaches it, its units, layers and objects, with ro
       '',
       'Each part below is in its own coordinates and its own units. The numbers were measured in Rhino and are exact. A round face is a hole when the solid is around it, and an outside when the solid is inside it.',
       '',
-      'Part 1: parts/mount.3dm (the master; a script may change it: context.master)',
+      'Part 1: parts/mount.3dm (you may write its list)',
       'Units: inches. Absolute tolerance: 0.001.',
       'Layers: "Mount::back-shell" (1), "Mount::screws" (1)',
       'Objects: 2, of which 2 are closed solids',
       '',
       '1. closed solid (brep), layer "Mount::back-shell", no name',
-      '   id: 11111111-2222-3333-4444-555555555555',
       '   box: x -2.5977 to 2.5977, y 0.25429 to 1.53858, z 0 to 4.64631  (size 5.1954 x 1.28429 x 4.64631)',
       '   volume 3.678065, 50 faces',
       '   round faces: 2 hole faces of radius 0.05 along z; 10 outside faces of radius 0.133 along y',
       '',
       '2. closed solid (extrusion), layer "Mount::screws", name "Screw", hidden and locked',
-      '   id: 11111111-2222-3333-4444-555555555555',
       '   box: x -2.5977 to 2.5977, y 0.25429 to 1.53858, z 0 to 4.64631  (size 5.1954 x 1.28429 x 4.64631)',
       '   volume 0.002',
       '   round faces: 1 outside face of radius 0.043 along (0.7071, 0.7071, 0)',
       '',
-      'Part 2: parts/housing.3dm (a script may change it: context.part("housing.3dm"))',
+      'Part 2: parts/housing.3dm (you may write its list)',
       'Units: millimeters. Absolute tolerance: 0.01.',
       'Layers: "Housing" (75)',
       'Objects: 75, of which 1 is a closed solid; the 2 largest are listed',
       '',
       '1. closed solid (brep), layer "Housing", name "Front Shell"',
-      '   id: 11111111-2222-3333-4444-555555555555',
       '   box: x -2.5977 to 2.5977, y 0.25429 to 1.53858, z 0 to 4.64631  (size 5.1954 x 1.28429 x 4.64631)',
       '   volume 3.678065, 50 faces',
       '   round faces: 2 hole faces of radius 0.05 along z; 10 outside faces of radius 0.133 along y',
       '',
       '2. curve, layer "Housing", no name',
-      '   id: 99999999-2222-3333-4444-555555555555',
       '   box: x 0 to 1, y 0 to 0, z 0 to 0  (size 1 x 0 x 0)',
     ].join('\n'),
   );
@@ -344,7 +495,7 @@ test('each part: how a script reaches it, its units, layers and objects, with ro
 test('a part that could not be measured, and an entry with no part measured, are said plainly', () => {
   const broken = partsFor(1);
   broken.survey.parts[file('parts', 'housing.3dm')] = { problem: 'Rhino did not open it' };
-  assert.match(section(buildResolvePrompt(broken), 'parts'), /\nPart 2: parts\/housing\.3dm \(a script may change it: context\.part\("housing\.3dm"\)\)\n {2}It could not be measured: Rhino did not open it\.$/);
+  assert.match(section(buildResolvePrompt(broken), 'parts'), /\nPart 2: parts\/housing\.3dm \(you may write its list\)\n {2}It could not be measured: Rhino did not open it\.$/);
 
   const none = partsFor(1);
   none.survey.parts = {};
@@ -353,14 +504,14 @@ test('a part that could not be measured, and an entry with no part measured, are
 
 // ---- the views ---------------------------------------------------------------------------------------
 
-test('the views are named the way the AI tool takes files', () => {
+test('the views are named the way the AI tool takes files, and a picture of a built part beside its part says so', () => {
   const open = section(buildResolvePrompt(partsFor(1, { files: 'open' })), 'views');
   assert.equal(
     open,
     [
       'Views',
       '',
-      'The 6 pictures show the models as they are now, shaded.',
+      'The 6 pictures show the models, shaded.',
       'Open every file named below with your file reading tool before you answer.',
       '',
       `  File: ${path.join(STAGING, 'assembly-perspective.png')} (the assembly, in perspective)`,
@@ -379,6 +530,9 @@ test('the views are named the way the AI tool takes files', () => {
   const atNames = section(buildResolvePrompt(partsFor(1, { files: 'at-names' })), 'views');
   assert.match(atNames, /\nEach file is given below by an @ name, which brings it into this message\./);
   assert.match(atNames, /\n {2}File: @master-front\.png \(the master alone, from the front\)$/);
+
+  const beside = section(buildResolvePrompt(partsFor(1, { extraViews: [path.join(STAGING, 'try-1-1-beside-front.png')] })), 'views');
+  assert.match(beside, /\n {2}File: .*try-1-1-beside-front\.png \(the part on the left, what the list built on the right\)$/);
 });
 
 test('without views the prompt says to work from the numbers', () => {
@@ -388,64 +542,7 @@ test('without views the prompt says to work from the numbers', () => {
 
   const one = partsFor(1);
   one.survey.views = [path.join(STAGING, 'assembly-top.png')];
-  assert.match(section(buildResolvePrompt(one), 'views'), /^Views\n\nThe picture shows the models as they are now, shaded\.\nOpen the file named below with your file reading tool before you answer\.\n\n {2}File: .*assembly-top\.png \(the assembly, from the top\)$/);
-});
-
-// ---- the report and the entry ---------------------------------------------------------------------------
-
-test('the whole report goes in as it is written, under its file name', () => {
-  const prompt = buildResolvePrompt(partsFor(1, { report: { fileName: 'changes of may.md', text: `\uFEFF${REPORT_TEXT.replace(/\n/g, '\r\n')}\r\n\r\n` } }));
-  assert.match(prompt, /^<report file="changes of may\.md">$/m);
-  assert.equal(
-    section(prompt, 'report'),
-    `The whole report, for context\n\nOnly one entry of it is yours: the one after this report. The others are done in runs of their own.\n\n${REPORT_TEXT.trimEnd()}`,
-  );
-});
-
-test('the entry: its number and section, its master, its affected parts as they were found, and its own words', () => {
-  assert.equal(
-    section(buildResolvePrompt(partsFor(1)), 'entry'),
-    [
-      'The entry to resolve',
-      '',
-      'Entry 1 of 4, in the section "Mount".',
-      'Master: parts/mount.3dm (context.master)',
-      'Affected parts: parts/housing.3dm (context.part("housing.3dm")).',
-      'A new part is saved in parts/, beside the master.',
-      'Other models beside the master, which context.look can read: slideSwitch.3dm.',
-      '',
-      'The entry, word for word:',
-      '',
-      '- master: parts/mount.3dm',
-      '  - issue: outside walls length',
-      '    - x-size: +0.015 each side',
-      '  - affected parts:',
-      '    - housing.3dm',
-      '      - do: Extend the walls that meet the mount.',
-    ].join('\n'),
-  );
-});
-
-test('the kinds of affected parts: a new part, not known, none that is written, and none that is not', () => {
-  const add = section(buildResolvePrompt(partsFor(2)), 'entry');
-  assert.match(add, /\nEntry 2 of 4, in the section "Housing"\.\nMaster: parts\/housing\.3dm \(context\.master\)\nAffected parts: none\. Change the master only\.\nA new part: a small circuit board\. Make it with context\.new_part\(file_name\), and put it into the assembly with context\.place\.\n/);
-
-  const unknown = section(buildResolvePrompt(partsFor(3, { changeable: [file('parts', 'housing.3dm'), file('parts', 'mount.3dm')], others: [] })), 'entry');
-  assert.match(unknown, /\nAffected parts: not known\. Look through the parts of the assembly, and change the ones that must follow the master\.\nBeside the master you may change: parts\/mount\.3dm\.\nA new part is saved in parts\/, beside the master\.\n\nThe entry, word for word:/);
-  const alone = section(buildResolvePrompt(partsFor(3)), 'entry');
-  assert.match(alone, /\nBeside the master there is no part you may change\.\n/);
-
-  const notWritten = section(buildResolvePrompt(partsFor(4)), 'entry');
-  assert.match(notWritten, /\nAffected parts: none are written, which means none\. Change the master only\.\n/);
-});
-
-test('where a new part goes is said in words', () => {
-  const place = (newPartFolder) => /\nA new part is saved (.*)\.\n/.exec(section(buildResolvePrompt(partsFor(1, { newPartFolder })), 'entry'))[1];
-  assert.equal(place(file('parts')), 'in parts/, beside the master');
-  assert.equal(place(file('printed', 'shells')), 'in printed/shells/, beside the master');
-  assert.equal(place(JOB), 'in the folder of the report');
-  assert.equal(place(undefined), 'beside the master');
-  assert.equal(place(path.resolve(JOB, '..', 'elsewhere')), 'beside the master');
+  assert.match(section(buildResolvePrompt(one), 'views'), /^Views\n\nThe picture shows the models, shaded\.\nOpen the file named below with your file reading tool before you answer\.\n\n {2}File: .*assembly-top\.png \(the assembly, from the top\)$/);
 });
 
 test('a model is named by its path from the folder of the report, and by its file name when it lies elsewhere', () => {
@@ -456,73 +553,123 @@ test('a model is named by its path from the folder of the report, and by its fil
   assert.equal(shownPath('D:\\Library\\switch.3dm', 'C:\\Projects\\desk-display', 'win32'), 'switch.3dm');
   assert.equal(shownPath('/home/demo-user/desk-display/parts/mount.3dm', '/home/demo-user/desk-display', 'linux'), 'parts/mount.3dm');
 
-  // No path of this machine is in a prompt but the place of the views.
+  // No path of this machine is in a prompt but the place of the views and of staged lists.
   const prompt = buildResolvePrompt(partsFor(1, { files: 'attached' }));
   assert.doesNotMatch(prompt, new RegExp(JOB.replace(/[\\.]/g, '\\$&')));
 });
 
 // ---- the repair round ---------------------------------------------------------------------------------------
 
-test('the prompt of a repair round: everything again, then the script with line numbers and what went wrong', () => {
-  const script = 'def resolve(context):\n    doc = context.master\n    wall = walls[4]\n';
-  const wrong = ['Traceback (most recent call last):\n  File "entry-1.py", line 3, in resolve\n    wall = walls[4]\nNameError: name \'walls\' is not defined\n', 'The script changed nothing and left no step for a person.'];
+const ANSWER = ['<said>', '- Grew the walls.', '</said>', '<list part="parts/mount.3dm">', '# Document', '', '- width: wide', '</list>'].join('\n');
+
+test('the prompt of a repair round: everything again, then the answer with line numbers and what went wrong', () => {
+  const wrong = ["The parser found an error in the list of parts/mount.3dm:\n- line 3: Cannot read width 'wide'.", 'mount.3dm and lcd.3dm overlap by 0.25 mm at (0, 0, 1), and did not before this change.'];
   const first = buildResolvePrompt(partsFor(1));
-  const repair = buildResolveRepairPrompt({ ...partsFor(1), script, wrong });
+  const repair = buildResolveRepairPrompt({ ...partsFor(1), answer: ANSWER, wrong });
 
   assert.ok(repair.startsWith(first.slice(0, first.length - RESOLVE_CLOSING_LINE.length - 1)), 'a repair prompt starts with everything the first prompt held');
-  assert.deepEqual(tags(repair), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry', 'script_that_failed', 'what_went_wrong']);
+  assert.deepEqual(tags(repair).slice(-3), ['views', 'answer_that_failed', 'what_went_wrong']);
   assert.equal(
-    section(repair, 'script_that_failed'),
-    'The script that failed\n\n' +
-      'This script was written for the entry above. Each line starts with its line number and a bar. They are there to find a line by, and are not part of the script.\n\n' +
-      '1 | def resolve(context):\n2 |     doc = context.master\n3 |     wall = walls[4]',
+    section(repair, 'answer_that_failed'),
+    'The answer that failed the checks\n\n' +
+      'Each line starts with its line number and a bar, to find a line by; they are not part of the answer. The line numbers of a list problem count from the first line of that list.\n\n' +
+      '1 | <said>\n2 | - Grew the walls.\n3 | </said>\n4 | <list part="parts/mount.3dm">\n5 | # Document\n6 |\n7 | - width: wide\n8 | </list>',
   );
   assert.equal(
     section(repair, 'what_went_wrong'),
-    'What went wrong\n\n' +
-      'Traceback (most recent call last):\n  File "entry-1.py", line 3, in resolve\n    wall = walls[4]\nNameError: name \'walls\' is not defined\n\n' +
-      'The script changed nothing and left no step for a person.\n\n' +
-      'Nothing was saved: the models are as the survey above shows them.',
+    "What went wrong\n\nThe parser found an error in the list of parts/mount.3dm:\n- line 3: Cannot read width 'wide'.\n\n" +
+      'mount.3dm and lcd.3dm overlap by 0.25 mm at (0, 0, 1), and did not before this change.\n\n' +
+      'No list was written: the parts are as the sections above show them.',
   );
   assert.ok(repair.endsWith(`</what_went_wrong>\n\n${RESOLVE_REPAIR_CLOSING_LINE}\n`));
-  assert.match(RESOLVE_REPAIR_CLOSING_LINE, /^Write the script again so that it runs and passes the checks\./);
-  assert.doesNotMatch(repair, new RegExp(RESOLVE_CLOSING_LINE.replace(/[().]/g, '\\$&')));
+  assert.match(RESOLVE_REPAIR_CLOSING_LINE, /^Write the lists again so that they pass the checks: keep what passed, and change what failed\. Answer with every list of the entry again, whole,/);
+  assert.doesNotMatch(repair, new RegExp(RESOLVE_CLOSING_LINE.replace(/[().|]/g, '\\$&')));
 });
 
-test('the round after a script gave up: the script that gave up, why, and a request for another way', () => {
-  const script = 'def resolve(context):\n    context.say("The tab stands 0.6665 above the arch.")\n    context.cannot("a box would leave a face on the arch")\n';
+test('the round after an answer gave up: the answer, why, and a request for another way', () => {
+  const answer = '<said>\n- The tab stands 0.6665 above the arch.\n</said>\n<cannot>a box would leave a face on the arch</cannot>';
   const first = buildResolvePrompt(partsFor(1));
-  const parts = { ...partsFor(1), script, wrong: ['The script gave up: a box would leave a face on the arch'] };
-  const round = buildResolveRepairPrompt({ ...parts, gaveUp: { reason: 'a box would leave a face on the arch', said: ['The tab stands 0.6665 above the arch.'] } });
+  const round = buildResolveRepairPrompt({ ...partsFor(1), answer, wrong: [], gaveUp: { reason: 'a box would leave a face on the arch', said: ['The tab stands 0.6665 above the arch.'] } });
 
   assert.ok(round.startsWith(first.slice(0, first.length - RESOLVE_CLOSING_LINE.length - 1)), 'the round starts with everything the first prompt held');
-  assert.deepEqual(tags(round), ['resolve_guide', 'procedures', 'fit_guide', 'assembly', 'parts', 'views', 'report', 'entry', 'script_that_failed', 'why_it_gave_up']);
-  assert.match(section(round, 'script_that_failed'), /^The script that gave up\n\nThis script was written for the entry above\. /);
+  assert.deepEqual(tags(round).slice(-2), ['answer_that_failed', 'why_it_gave_up']);
+  assert.match(section(round, 'answer_that_failed'), /^The answer that gave up\n\n/);
   assert.equal(
     section(round, 'why_it_gave_up'),
-    'Why it gave up\n\n' +
-      'It called context.cannot: a box would leave a face on the arch\n\n' +
-      'What it said before it gave up:\n\n- The tab stands 0.6665 above the arch.\n\n' +
-      'Nothing was saved: the models are as the survey above shows them.',
+    'Why it gave up\n\na box would leave a face on the arch\n\nWhat it said before it gave up:\n\n- The tab stands 0.6665 above the arch.\n\n' +
+      'No list was written: the parts are as the sections above show them.',
   );
   assert.ok(round.endsWith(`</why_it_gave_up>\n\n${RESOLVE_GIVE_UP_CLOSING_LINE}\n`));
   assert.doesNotMatch(round, /<what_went_wrong>/);
-  assert.match(RESOLVE_GIVE_UP_CLOSING_LINE, /without the line numbers, and nothing that has to be read for the script to work\.$/);
+  assert.match(RESOLVE_GIVE_UP_CLOSING_LINE, /^Take another way to make the change/);
 
-  // A script that said nothing before it gave up, and gave no reason.
-  const bare = buildResolveRepairPrompt({ ...parts, gaveUp: { reason: '', said: [] } });
-  assert.match(section(bare, 'why_it_gave_up'), /^Why it gave up\n\nIt called context\.cannot: no reason given\n\nWhat it said before it gave up:\n\nNothing\.\n/);
+  // An answer that said nothing before it gave up, and gave no reason.
+  const bare = buildResolveRepairPrompt({ ...partsFor(1), answer: '<cannot></cannot>', wrong: [], gaveUp: { reason: '', said: [] } });
+  assert.match(section(bare, 'why_it_gave_up'), /^Why it gave up\n\nno reason given\n\nWhat it said before it gave up:\n\nNothing\.\n/);
 });
 
-test('a repair round after an answer without a script says so in place of the script', () => {
-  const repair = buildResolveRepairPrompt({ ...partsFor(2, { process: 'fdm' }), script: null, wrong: ['The answer holds no Python code block that defines resolve(context).'] });
-  assert.equal(section(repair, 'script_that_failed'), 'The answer before this one\n\nIt held no script that could be run.');
-  assert.match(section(repair, 'what_went_wrong'), /^What went wrong\n\nThe answer holds no Python code block that defines resolve\(context\)\.\n\nNothing was saved/);
-  // The line on how the parts are made stays where it was, before the script that failed.
-  assert.ok(repair.indexOf('Made by: FDM printing') < repair.indexOf('<script_that_failed>'));
+test('a repair round keeps the line on how the parts are made where it was, before the answer that failed', () => {
+  const repair = buildResolveRepairPrompt({ ...partsFor(2, { process: 'fdm' }), answer: 'I would grow the walls.', wrong: ['The answer holds none of the tags of the guide.'] });
+  assert.ok(repair.indexOf('Made by: FDM printing') < repair.indexOf('<answer_that_failed>'));
 });
 
-test('a script taken from an answer in the form the prompt asks for comes back whole', () => {
-  const script = 'def resolve(context):\n    context.say("Moved the wall by 0.015 inches.")\n';
-  assert.deepEqual(takeScript(`\`\`\`python\n${script}\`\`\`\n`), { script });
+test('numbered lines: a number as wide as the last, a bar, and no space at the end of a line', () => {
+  assert.equal(numberedLines('a\n\nb\n'), '1 | a\n2 |\n3 | b');
+  assert.equal(numberedLines(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join('\n')).split('\n')[0], ' 1 | line 1');
+});
+
+// ---- a retry ------------------------------------------------------------------------------------------------
+
+const RETRY = {
+  record: 'resolved/2026-01-14-080000/resolution.md',
+  started: '2026-01-14 08:00',
+  outcome: 'could not be done',
+  reason: 'no room',
+  said: [],
+  checks: [],
+  wrong: null,
+  lists: [],
+  script: null,
+  scriptName: null,
+  notes: [{ depth: 0, text: 'do: make room first' }],
+  histories: [],
+  missingHistories: [],
+  pictureFiles: [],
+  named: [],
+  changes: null,
+};
+
+test('a retry is told the last try: its lists when the record has them, the script of an older version, or that neither is there', () => {
+  const told = (retry) => section(buildResolvePrompt(partsFor(1, { retry: { ...RETRY, ...retry } })), 'earlier_try');
+  assert.deepEqual(tags(buildResolvePrompt(partsFor(1, { retry: RETRY }))).slice(-4), ['views', 'earlier_try', 'person_notes', 'changed_since']);
+  assert.match(told({}), /\nThis approach did not work\. Do not repeat it unless the notes say to\.\n\nIts lists are not in the record\.$/);
+
+  const script = told({ script: 'def resolve(context):\n    context.cannot("no room")\n', scriptName: 'entry-1.py' });
+  assert.match(script, /\n\nAn earlier script, entry-1\.py, from a version that edited parts, with a line number and a bar before each line:\n\n1 \| def resolve\(context\):\n2 \| {5}context\.cannot\("no room"\)$/);
+
+  const lists = told({
+    checks: ['form: passed'],
+    wrong: { try: 2, title: 'why it gave up', text: 'no room' },
+    lists: [{ part: 'parts/mount.3dm', name: 'entry-1.try-1.answer.md', text: `${MOUNT_LIST}\n` }],
+    script: 'def resolve(context):\n    pass\n',
+    scriptName: 'entry-1.py',
+  });
+  assert.ok(
+    lists.endsWith(
+      `\n\nWhat its checks said:\n- form: passed\n\nIts round 2, why it gave up:\n\nno room\n\nIts list of parts/mount.3dm (from entry-1.try-1.answer.md):\n\n<earlier_list part="parts/mount.3dm">\n${MOUNT_LIST.trimEnd()}\n</earlier_list>`,
+    ),
+    lists,
+  );
+  // A list wins over a script: a record holds one or the other, and the list is what a run writes now.
+  assert.doesNotMatch(lists, /An earlier script/);
+});
+
+test('lists that go to another folder than the report: the AI is told where an Import line starts, and each file as it imports it', () => {
+  const same = buildResolvePrompt(partsFor(1, { importFolder: JOB }));
+  assert.doesNotMatch(same, /an Import line of a list starts there|an Import writes it as/);
+
+  const prompt = buildResolvePrompt(partsFor(1, { importFolder: file('lists') }));
+  assert.match(section(prompt, 'entry'), /\nThe lists are written to lists\/, and an Import line of a list starts there: write each file by its path from that folder, as the assembly section gives it\.\n/);
+  assert.match(section(prompt, 'assembly'), /\n {3}file: parts\/mount\.3dm \(you may write its list\); an Import writes it as \.\.\/parts\/mount\.3dm\n/);
+  assert.match(section(prompt, 'assembly'), /\n {3}file: bought\/display\.3dm \(read only\); an Import writes it as \.\.\/bought\/display\.3dm\n/);
 });

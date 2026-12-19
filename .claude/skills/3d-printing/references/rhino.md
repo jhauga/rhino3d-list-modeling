@@ -210,8 +210,15 @@ it:
   the axis from `start` to `end` (`Transform.PlaneToPlane`). Numbers are in
   the units of the document; the function does not convert.
 
-The same function, as the same text, is the `context.thread` that resolve
-scripts of this repository call (`tools/listModeling/rhino/resolve_shapes.py`).
+A List Modeling list draws the same thread with its `thread` line
+(`- thread: M8` on a circle part, a shank or, when it subtracts, a hole's
+cutter; see the repository's `docs/syntax.md`). The plugin follows this
+function with one change: its helix is points on the exact helix,
+interpolated. `NurbsCurve.CreateSpiral` fits its curve to the active
+document's tolerance, not to the tolerance the script works at: in an inch
+model at 0.01, an M3 thread swept along it came out 2% light. Run this script
+in a document whose tolerance suits the thread, as it does by making its own
+millimeter document at 0.01 mm.
 
 Modeled threads print on FDM only from about M5 or #10 up, and best from M8
 with the coarse pitch. Under that, use the joint that

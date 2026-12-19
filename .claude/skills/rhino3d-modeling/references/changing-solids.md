@@ -2,8 +2,9 @@
 
 How to change a part that is already modeled: grow a wall, take a tab off,
 fill a hole, add a block, cut a screw hole where a person placed a screw.
-This is the work of a resolve run (`listModeling --resolve`, one script per
-entry of an assembly report) and of editing a part by hand.
+This is the work of editing a part in Rhino, by hand or with a script. A
+resolve run (`listModeling --resolve`) changes no part: it writes lists
+(section 6).
 
 Each way below says whether it was **tried** and on what. The trials ran on
 2026-12-18 in Rhino 8.38 with Python 3.9, headless, on copies of a printed
@@ -19,7 +20,7 @@ A way marked **not tried** is advice only.
 3. Procedure families
 4. A person's way as a source of ideas
 5. Checks after a change
-6. What a resolve run offers
+6. A resolve run writes lists
 
 ## 1. Reading a change
 
@@ -167,8 +168,9 @@ notching the arch face and splitting the back-edge fillet in two):
    existing fillet exactly.
 8. **Rebuild from the part's list.** When the part was built from a List
    Modeling list and not edited after, drop the feature's part from the list
-   and build it again. **Not tried**: a resolve run does not do this; check
-   that the model still holds its list and that nobody edited the part.
+   and build it again. **Not tried** in these trials; a resolve run works
+   this way (section 6). By hand, check that the model still holds its list
+   and that nobody edited the part.
 9. **Not for exact parts:** SubD, `ShrinkWrap`, mesh edits.
 
 ### Fill a hole or a cutout
@@ -253,7 +255,7 @@ as a step for a person.
 3. **A smaller hole where a larger one is**: fill the old one first (Fill a
    hole or a cutout), then cut. **Tried**: every fill above, then the pilot.
 4. **A modeled thread**: the `3d-printing` skill's `scripts/rhino-thread.py`
-   (`iso_thread`), which is also a resolve run's `context.thread`.
+   (`iso_thread`); a list's `thread` line follows its profile and steps.
    **Tried**: an M8 thread cut into a block in 0.7 s, valid and closed.
 5. A thread plug-in's commands are not used in a script: they may open a
    window nobody answers.
@@ -269,7 +271,7 @@ as a step for a person.
    it has room or can grow (Grow or shrink a wall). Moving a part moves
    whatever is mounted on it with it. **Not tried** in these trials; the
    resolve suite's stand-in answer for such an entry moves a board and the
-   two modules on it this way.
+   two modules on it in an assembly list.
 3. When an entry names another entry's change ("as entry 1 did"), repeat
    that change's way on this part, with this part's measurements.
 
@@ -311,19 +313,27 @@ not its clicks:
    alone; it returns False when there is nothing to merge.
 8. The other parts: no new overlap (When parts must follow).
 
-## 6. What a resolve run offers
+## 6. A resolve run writes lists
 
-A resolve script gets a `context` from the driver
-(`tools/listModeling/rhino/resolve_report.py`): the master document and the
-other parts, their objects and layers, `context.say` for what it did,
-`context.hand_step` for what is left to a person, `context.cannot` when no
-way fits, and two helpers built from these trials:
-`context.close_opening(brep, tolerance)`, which closes the openings of a
-solid whose faces were taken out (`RemoveHoles` for an inner loop, a flat
-cap, a trimmed copy of a neighbouring face's surface, an edge surface, a
-patch, then a join and the checks of section 5), and `context.thread(...)`, the
-`3d-printing` skill's `iso_thread`. The AI of the run reads the same
-families, shorter, in `tools/listModeling/prompts/procedures.md`; its
-headings are the family headings of section 3, and a tool test keeps them
-the same. `references/list-modeling-repo.md` section 10 has the files and
-the rules for changing them.
+A resolve run (`listModeling --resolve`) changes no solid, runs no script
+and does not send this file to the AI. For each entry of an assembly report
+it asks for List Modeling lists that build each changed part again, whole,
+guided by `tools/listModeling/prompts/resolve.md` (the answer, the starting
+list, common changes, fits), the syntax reference `docs/syntax.md` and
+`tools/listModeling/prompts/fit.md`. Rhino builds each list out of sight,
+compares it with the part and places it among the other parts; only the
+lists that pass are written, and a person builds the part from its list.
+
+In a list, the families of section 3 are edits of the list: a wall grows
+by its `width`, `height` or `radius`; a feature comes off, or a hole is
+filled, when its header goes; a block or a boss is a new `union` part; a
+hole moves with its `position`; a component is swapped in the assembly
+list; a screw joint follows the fit text, and a bought screw is drawn with
+the `thread` line. A shape no list can write (a shell drawn by hand) comes
+in as a frozen copy, an `Import` with `- actions: select`, which the other
+parts of its element cut and join.
+
+This file stays for work on the solid itself in Rhino: an edit by hand, a
+script (with the `rhino3d-scripts` skill), or a change that a list cannot
+make. `references/list-modeling-repo.md` section 10 has the run's files,
+checks and rules.

@@ -81,7 +81,7 @@ export async function startSession({ program, root, record, stamp, timeoutMs, is
     /**
      * Sends one request and waits for its reply.
      *
-     * @param {object} request with its `kind`: survey, entry or stop
+     * @param {object} request with its `kind`: survey, build, compare, place, views, freeze, show, note or stop
      * @param {number} limitMs how long the reply may take; 0 for no limit
      * @param {{ isStopped?: () => boolean }} [how] `isStopped` ends the wait once the
      *   person has stopped the run

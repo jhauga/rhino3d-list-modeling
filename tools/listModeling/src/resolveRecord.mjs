@@ -1,6 +1,7 @@
 // What a resolve run keeps of itself: the folder resolved/<date and time>/ beside the
-// report, with resolution.md, a copy of the report as it was, and every prompt and
-// script; and the line that marks an entry of the report as resolved.
+// report, with resolution.md, a copy of the report as it was, every prompt and answer, a
+// copy of each list it wrote, and the models it built to check them; and the line that
+// marks an entry of the report as resolved.
 
 /** The folder beside a report that holds the records of its runs. */
 export const RECORD_FOLDER_NAME = 'resolved';
@@ -38,9 +39,10 @@ export function minuteText(date) {
  *   of the record where they said so
  * @returns {string}
  */
-export function markerText({ when, stamp, handSteps = false, byHand = false }) {
+export function markerText({ when, stamp, handSteps = false, byHand = false, lists = [] }) {
   if (byHand) return `resolved: ${minuteText(when)}, by hand, ${RECORD_FOLDER_NAME}/${stamp}/${RESOLUTION_FILE_NAME}`;
-  return `resolved: ${minuteText(when)}, ${RECORD_FOLDER_NAME}/${stamp}/${RESOLUTION_FILE_NAME}${handSteps ? ' (hand steps left)' : ''}`;
+  const written = lists.length > 0 ? `, lists: ${lists.join(', ')}` : '';
+  return `resolved: ${minuteText(when)}, ${RECORD_FOLDER_NAME}/${stamp}/${RESOLUTION_FILE_NAME}${written}${handSteps ? ' (hand steps left)' : ''}`;
 }
 
 /**
@@ -70,12 +72,13 @@ export function addMarker(text, entry, marker, added = 0) {
  * @param {string} run.reportName the file name of the report
  * @param {Date} run.started
  * @param {{ aiTool: string, model?: string, effort?: string, timeout: string, repairRounds: number, process: string }} run.settings
- * @param {string} [run.rhino] the version of the Rhino that ran the scripts
+ * @param {string} [run.rhino] the version of the Rhino that checked the lists
+ * @param {string} [run.output] where the lists went, as the record names it
  * @param {string | null} [run.stopped] why the run ended before its last entry
  * @param {EntryRecord[]} run.entries one for each entry of the report, in its order
  * @returns {string}
  */
-export function resolutionText({ reportName, started, settings, rhino, stopped = null, entries }) {
+export function resolutionText({ reportName, started, settings, rhino, output = '', stopped = null, entries }) {
   const lines = [
     '# Resolution',
     '',
@@ -89,7 +92,9 @@ export function resolutionText({ reportName, started, settings, rhino, stopped =
     `- process: ${settings.process}`,
   ];
   if (rhino) lines.push(`- rhino: ${rhino}`);
+  if (output) lines.push(`- lists go to: ${output}`);
   if (stopped) lines.push(`- the run stopped early: ${oneLine(stopped)}`);
+  lines.push('', ...LISTS_HELP);
 
   const histories = [];
   for (const entry of entries) {
@@ -113,21 +118,17 @@ export function resolutionText({ reportName, started, settings, rhino, stopped =
     if (entry.tries > 0) lines.push(`- tries: ${entry.tries}`);
     if (entry.ai?.calls > 0) lines.push(`- ai tool: ${aiText(entry.ai)}`);
 
-    list(lines, 'what the script said', entry.said);
+    list(lines, 'what the AI said', entry.said);
+    list(lines, 'starting lists', entry.starting);
+    list(lines, 'lists', entry.lists);
+    list(lines, 'checks', entry.checks);
+    list(lines, 'fits', entry.fits);
+    list(lines, 'frozen copies', entry.frozen);
     list(lines, 'steps left for a person', entry.handSteps);
-    if (entry.written?.length > 0) {
-      lines.push('- written:');
-      for (const file of entry.written) {
-        lines.push(`  - ${file.path}${file.backup ? `, backup ${file.backup}` : ', a new part'}`);
-        if (file.before) lines.push(`    - before: ${stateText(file.before)}`);
-        if (file.after) lines.push(`    - after: ${stateText(file.after)}`);
-      }
-    }
-    list(lines, 'placed in the assembly', entry.placed);
-    list(lines, 'swapped in the assembly', entry.replaced);
     list(lines, 'pictures left out', (entry.leftOut ?? []).map((left) => `${left.target} (${left.why})`));
+    if (entry.built) lines.push(`- built: ${entry.built}`);
     if (entry.prompts?.length > 0) lines.push(`- prompts: ${entry.prompts.join(', ')}`);
-    if (entry.scripts?.length > 0) lines.push(`- scripts: ${entry.scripts.join(', ')}`);
+    if (entry.answers?.length > 0) lines.push(`- answers: ${entry.answers.join(', ')}`);
     if (entry.outcome === 'could not be done' || entry.outcome === 'failed') lines.push(...RETRY_HELP);
 
     for (const failure of entry.failures ?? []) {
@@ -150,6 +151,15 @@ export function resolutionText({ reportName, started, settings, rhino, stopped =
  * The comment under an entry that could not be done or failed: what a person can add for
  * another try. A comment is never read as a note.
  */
+/** How to use a list a run wrote, said once at the top of every record. */
+export const LISTS_HELP = [
+  '<!-- A list rebuilds a whole part. To use one: open the part in Rhino, select',
+  '     everything and delete it, then paste the list into the Embedded List',
+  '     panel and run it (or Import File to Embedded List), or run',
+  '     "listModeling --run <list>" to build it into a new model. A list of the',
+  '     assembly places every part; build changed parts from their lists first. -->',
+];
+
 export const RETRY_HELP = [
   '<!-- To try this entry again, add bullets under its outcome line, then run',
   '     listModeling --resolve again:',
@@ -187,45 +197,3 @@ function aiText({ calls, ms, costUsd }) {
   if (typeof costUsd === 'number') facts.push(`$${costUsd.toFixed(4)}`);
   return facts.join(', ');
 }
-
-const AXES = ['x', 'y', 'z'];
-
-// "4 objects, 4 closed solids, box x -2.5977 to 2.5977, ..., volume 8.60464"
-function stateText(state) {
-  const facts = [state.objects === 1 ? '1 object' : `${state.objects} objects`, state.solids === 1 ? '1 closed solid' : `${state.solids} closed solids`];
-  if (state.box) facts.push(`box ${AXES.map((axis, index) => `${axis} ${number(state.box[0][index])} to ${number(state.box[1][index])}`).join(', ')}`);
-  if (typeof state.volume === 'number') facts.push(`volume ${number(state.volume)}`);
-  return facts.join(', ');
-}
-
-function number(value) {
-  const rounded = Number(Number(value).toFixed(5));
-  return String(Object.is(rounded, -0) ? 0 : rounded);
-}
-
-/**
- * @typedef {object} EntryRecord what came of one entry
- * @property {number} number
- * @property {string} master the master as it is shown: its path from the folder of the report
- * @property {string} [section]
- * @property {string[]} issues
- * @property {string} outcome done, done with hand steps, failed (every try ran and failed),
- *   could not be done (a script gave up), not done (a stop or an error ended it), skipped or
- *   not reached
- * @property {string} [reason]
- * @property {number} tries
- * @property {{ calls: number, ms: number, costUsd?: number }} [ai]
- * @property {string[]} [said]
- * @property {string[]} [handSteps]
- * @property {Array<{ path: string, backup: string, before?: object, after?: object }>} [written]
- * @property {string[]} [placed]
- * @property {string[]} [replaced]
- * @property {string[]} [prompts] the files of the record that hold the prompts, kept before each was sent
- * @property {string[]} [scripts] the files of the record that hold the scripts
- * @property {Array<{ try: number, text: string, gaveUp?: boolean }>} [failures] what went wrong
- *   in each try that failed, or why a script gave up
- * @property {{ from: string, notes: Array<{ depth: number, text: string }>, histories?: object[] }} [notesUsed]
- *   for a retry: the record its notes came from, the notes without the retry line, and the
- *   histories they linked, which go under "## User Resolved" of this record
- * @property {Array<{ target: string, why: string }>} [leftOut] pictures of the notes not sent
- */

@@ -62,9 +62,14 @@ Notes:
 - Larger contact areas need more clearance than a small pin: the errors of a
   long face add up. Use the upper end of a range for faces longer than
   about 50 mm.
-- Material matters: ABS, ASA and nylon shrink and warp more than PLA and
-  PETG; flexible filament (TPU) needs more clearance to slide and less to
-  grip.
+- Material matters, though not to these clearances: the `3d-printing`
+  skill's `references/fits-by-material.md` has the figures and their
+  sources. PLA, PETG, ABS, ASA and nylon take this table; ABS and ASA shrink
+  about 0.7% as printed and nylon also swells with moisture, which the
+  slicer's shrink factor and a sliding fit at the upper end make up. TPU has
+  its own table: it grips a rigid part with its opening 0.1 mm a side
+  smaller, hugs it at 0.3 to 0.5 mm, slides at 0.6 mm or more, and the TPU
+  part carries the fit.
 
 ## 3. The sizing procedure
 

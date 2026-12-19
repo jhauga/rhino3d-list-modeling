@@ -8,24 +8,28 @@
 //
 //   _LIST_MODELING_RESOLVE_SESSION     the mailbox; the command sets it
 //   _LIST_MODELING_FAKE_RHINO          how to answer, as words with commas between them. A
-//                                      word is used up by each survey or entry request, in
-//                                      order; when they are used up, a survey gets "survey"
-//                                      and an entry gets "done". A request to stop or a
-//                                      note is always answered and uses no word.
-//       survey          describes the assembly and the parts the request names, and writes
-//                       a small file for each view that is asked for
-//       done            the script ran and its changes were written: the master, the
-//                       named parts that may change and the assembly are each copied to
-//                       their backup name and then written again
-//       done-hand-step  as done, with one step left for a person
-//       failed          the script raised an error; nothing is written
-//       cannot          the script gives up (context.cannot); the run may ask once more
-//       cannot-final    the script gives up for good (context.cannot(reason, final=True))
-//       refused-part    the script asked for a part the entry may not change
-//       driver-error    the script inside Rhino itself failed: "ok" is false
-//       no-reply        never answers; ends by itself after a while
-//       end             ends without a reply
-//       bad-reply       writes a reply that is not JSON
+//                                      request takes the first word left that is meant for
+//                                      its kind, or one of the words for any kind; with none,
+//                                      it gets the word that does well. A note, a stop and a
+//                                      place with "baseline" use no word.
+//     survey      survey          each part with a list it carries (or the report's) and its
+//                                 coverage, all built the same; a small file for each view
+//                 survey-not-built  as survey, and the coverage of each part has one object
+//                                 its starting list does not build, "Parts" "Strain Relief"
+//     build       built           each list builds one closed solid, and the model is written
+//                 build-error     each list builds with an error, and nothing
+//                 build-empty     each list builds nothing
+//     compare     same            every object comes out the same
+//                 different       one object of each part comes out different
+//                 missing         one object of each part is not built
+//     place       placed          no overlap, and every declared fit measures what it says
+//                 overlap         the first part measured overlaps lcd.3dm by 0.25 mm
+//                 fit-off         every declared fit measures a gap of 0
+//     views, freeze, show         always answered: files are written where they are asked for
+//     any kind    driver-error    the script inside Rhino itself failed: "ok" is false
+//                 no-reply        never answers; ends by itself after a while
+//                 end             ends without a reply
+//                 bad-reply       writes a reply that is not JSON
 //     Two words are used before any request, as the first word:
 //       not-ready       never says it is ready; ends by itself after a while
 //       end-at-start    ends without saying it is ready
@@ -105,9 +109,8 @@ function main(folder) {
       return;
     }
 
-    const word = words.shift() ?? (request.kind === 'survey' ? 'survey' : 'done');
+    const word = request.baseline ? 'placed' : takeWord(words, request.kind);
     const kept = { request, word };
-    if (request.kind === 'entry') kept.scriptText = fs.existsSync(request.script) ? fs.readFileSync(request.script, 'utf8') : null;
     record.requests.push(kept);
     keepRecord();
 
@@ -120,106 +123,95 @@ function main(folder) {
       writeWhole(replyFile, 'this is not JSON');
       return;
     }
-    writeWhole(replyFile, JSON.stringify(answer(request, word, session), null, 1));
+    writeWhole(replyFile, JSON.stringify(answer(request, word), null, 1));
   };
   timer = setInterval(look, POLL_MS);
 }
 
-// The reply to a survey or entry request, by the word that says how to answer.
-function answer(request, word, session) {
+// Which words each kind of request takes, and the one it gets when none is left.
+const WORDS = {
+  survey: ['survey', 'survey-not-built'],
+  build: ['built', 'build-error', 'build-empty'],
+  compare: ['same', 'different', 'missing'],
+  place: ['placed', 'overlap', 'fit-off'],
+};
+const ANY = ['driver-error', 'no-reply', 'end', 'bad-reply'];
+const GOOD = { survey: 'survey', build: 'built', compare: 'same', place: 'placed' };
+
+function takeWord(words, kind) {
+  const index = words.findIndex((word) => ANY.includes(word) || (WORDS[kind] ?? []).includes(word));
+  if (index === -1) return GOOD[kind] ?? 'done';
+  return words.splice(index, 1)[0];
+}
+
+// The reply to a request, by the word that says how to answer.
+function answer(request, word) {
   const reply = { kind: request.kind, ok: true, problem: '', seconds: 0.1 };
   if (word === 'driver-error') {
     return { ...reply, ok: false, problem: 'Traceback (most recent call last):\n  File "resolve_report.py", line 1, in handle\nRuntimeError: the stand-in was told to fail' };
   }
-  if (request.kind === 'survey') return { ...reply, ...survey(request) };
-
-  const entry = {
-    ...reply,
-    entry: request.entry,
-    outcome: 'failed',
-    reason: '',
-    error: '',
-    said: [],
-    handSteps: [],
-    checks: [],
-    changes: {},
-    written: [],
-    newParts: [],
-    placed: [],
-    replaced: [],
-    updated: [],
-    modified: {},
-    final: false,
-  };
-  const master = path.basename(request.master);
-
-  if (word === 'failed') {
-    return {
-      ...entry,
-      reason: 'The script raised an error.',
-      error: `Traceback (most recent call last):\n  File "${path.basename(request.script)}", line 3, in resolve\n    wall = walls[4]\nIndexError: list index out of range`,
-    };
+  switch (request.kind) {
+    case 'survey':
+      return { ...reply, ...survey(request, word) };
+    case 'build':
+      return { ...reply, built: (request.items ?? []).map((item) => build(item, word)) };
+    case 'compare':
+      return { ...reply, compared: (request.pairs ?? []).map((pair) => compare(pair, word)) };
+    case 'place':
+      return { ...reply, ...place(request, word) };
+    case 'views':
+      return { ...reply, views: views(request) };
+    case 'freeze':
+      fs.mkdirSync(path.dirname(request.out), { recursive: true });
+      fs.writeFileSync(request.out, 'a frozen copy\n');
+      return { ...reply, out: request.out, box: [[0, 0, 0], [1, 1, 1]], units: 'inches' };
+    case 'show':
+      return { ...reply, shown: true };
+    default:
+      return { ...reply, ok: false, problem: `The request kind "${request.kind}" is not known.` };
   }
-  if (word === 'cannot') return { ...entry, outcome: 'cannot', final: false, reason: 'the entry asks for a command that opens a window', said: [`Looked at ${master}.`] };
-  if (word === 'cannot-final') return { ...entry, outcome: 'cannot', final: true, reason: 'the part the entry names is not in the folder', said: [`Looked at ${master}.`] };
-  if (word === 'refused-part') {
-    const sentence = 'lid.3dm is not a part this entry may change. Use context.look(name) to read it.';
-    return { ...entry, reason: sentence, checks: [sentence], error: `Traceback (most recent call last):\n  File "${path.basename(request.script)}", line 2, in resolve\n    lid = context.part("lid.3dm")\nRefused: ${sentence}` };
-  }
-
-  // done, done-hand-step: the master, the named parts that may change, and the assembly.
-  const stamp = session.stamp ?? '01-15-26';
-  const changed = [request.master];
-  if (request.mayChange !== 'any') {
-    for (const part of request.parts ?? []) {
-      if (part.mayChange && !changed.includes(part.path)) changed.push(part.path);
-    }
-  }
-  changed.push(request.assembly);
-  for (const file of changed) {
-    const backup = backupPath(file, stamp);
-    fs.mkdirSync(path.dirname(backup), { recursive: true });
-    fs.copyFileSync(file, backup);
-    fs.appendFileSync(file, `changed by entry ${request.entry}\n`);
-    entry.written.push({ path: file, backup });
-    entry.changes[file] = {
-      before: { objects: 1, solids: 1, box: [[0, 0, 0], [1, 1, 1]], volume: 1, units: 'inches' },
-      after: { objects: 1, solids: 1, box: [[0, 0, 0], [1.03, 1, 1.015]], volume: 1.045, units: 'inches' },
-      new: false,
-    };
-    entry.modified[file] = true;
-  }
-  entry.updated.push({ block: master, ok: true });
-  entry.outcome = 'done';
-  entry.said = [`Moved the outside walls of ${master} out by 0.015 inches.`];
-  if (word === 'done-hand-step') entry.handSteps = ['Cut the threads by hand: the command that makes them opens a window.'];
-  return entry;
 }
 
-function survey(request) {
-  const solid = (name) => ({
-    id: '00000000-0000-0000-0000-000000000001',
-    layer: 'Parts',
-    name,
-    kind: 'brep',
-    closed: true,
-    box: [[0, 0, 0], [1, 1, 1]],
-    volume: 1,
-    faces: 6,
-    rounds: [],
-  });
+const LIMITS = { extents: 0.002, volume: 0.01, surface: 0.003937 };
+
+function solid(name, layer = 'Parts') {
+  return { layer, name, kind: 'brep', closed: true, box: [[0, 0, 0], [1, 1, 1]], volume: 1 };
+}
+
+// A list a stand-in part carries: one box, named after the part.
+function listOf(file) {
+  const name = path.basename(file, '.3dm');
+  return `# Document\n\n- units: in\n\n# Element: Boolean\n\n## ${name}\n\n- LayerName: Parts\n- width: 1\n- height: 1\n- depth: 1\n`;
+}
+
+function survey(request, word) {
   const parts = {};
   for (const file of request.parts ?? []) {
-    parts[file] = { units: 'inches', tolerance: 0.001, layers: [{ path: 'Parts', objects: 1 }], objects: [solid(path.basename(file, '.3dm'))], count: 1, solids: 1, more: 0 };
+    const given = Object.entries(request.lists ?? {}).find(([key]) => path.resolve(key).toLowerCase() === path.resolve(file).toLowerCase());
+    const text = given ? given[1].text : listOf(file);
+    const name = path.basename(file, '.3dm');
+    parts[file] = {
+      units: 'inches',
+      tolerance: 0.001,
+      layers: [{ path: 'Parts', objects: 1 }],
+      objects: [{ ...solid(name), id: '00000000-0000-0000-0000-000000000001', faces: 6, rounds: [] }],
+      count: 1,
+      solids: 1,
+      more: 0,
+      list: { source: given ? 'report' : 'embedded', lines: text.split('\n').length, text },
+      ...(request.coverage === false
+        ? {}
+        : { coverage: coverageOf(name, word) }),
+    };
   }
-  const views = [];
+  const shots = [];
   if (request.views) {
     const names = ['assembly-perspective', 'assembly-top', 'assembly-front', 'assembly-right', ...(request.views.master ? ['master-perspective', 'master-front'] : [])];
     for (const name of names) {
       const file = path.join(request.views.folder, `${name}.png`);
       // The first bytes of a PNG file, and no picture.
       fs.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-      views.push(file);
+      shots.push(file);
     }
   }
   return {
@@ -236,22 +228,66 @@ function survey(request) {
         box: [[index * 2, 0, 0], [index * 2 + 1, 1, 1]],
       })),
       objects: [],
+      list: '',
     },
     parts,
-    views,
+    views: shots,
     viewProblem: '',
-    times: { assembly: 0, parts: 0, ...(request.views ? { views: 0 } : {}) },
+    times: { assembly: 0 },
   };
 }
 
-// Where the copy of a model goes before the model is written again. A name that is taken
-// gets a number, as the script in Rhino gives it.
-function backupPath(file, stamp) {
-  const folder = path.join(path.dirname(file), '.backup');
-  const { name, ext } = path.parse(file);
-  let candidate = path.join(folder, `${name}-${stamp}${ext}`);
-  for (let count = 2; fs.existsSync(candidate); count += 1) candidate = path.join(folder, `${name}-${stamp}-${count}${ext}`);
-  return candidate;
+// What a part's starting list builds of it, as the coverage of a survey gives it.
+function coverageOf(name, word) {
+  const objects = [{ status: 'same', part: solid(name), built: solid(name), extents: 0, volumeChange: 0, surface: 0 }];
+  if (word === 'survey-not-built') objects.push({ status: 'not built', part: { ...solid('Strain Relief'), box: [[1.2, 0.3, 0.388], [1.6, 0.5, 0.588]] } });
+  const counts = {};
+  for (const object of objects) counts[object.status] = (counts[object.status] ?? 0) + 1;
+  return { build: { errors: [], warnings: [], messages: [] }, compare: { units: 'inches', limits: LIMITS, counts, objects } };
+}
+
+function build(item, word) {
+  const name = path.basename(item.name ?? 'part', '.3dm');
+  if (word === 'build-error') return { name: item.name, errors: [`Part '${name}' (line 9): could not build a closed solid.`], warnings: [], messages: [], objects: [] };
+  if (word === 'build-empty') return { name: item.name, errors: [], warnings: [], messages: [], objects: [] };
+  if (item.out) {
+    fs.mkdirSync(path.dirname(item.out), { recursive: true });
+    fs.writeFileSync(item.out, `built from the list of ${item.name}\n`);
+  }
+  return { name: item.name, errors: [], warnings: [], messages: [], objects: [solid(name)], units: 'inches', tolerance: 0.001, ...(item.out ? { written: item.out } : {}) };
+}
+
+function compare(pair, word) {
+  const name = path.basename(pair.part, '.3dm');
+  const objects = [{ status: 'same', part: solid(name), built: solid(name), extents: 0, volumeChange: 0, surface: 0 }];
+  if (word === 'different') objects.push({ status: 'different', part: solid('Wall', 'Parts::Walls'), built: solid('Wall', 'Parts::Walls'), extents: 0.25, volumeChange: -0.088, surface: 0.4 });
+  if (word === 'missing') objects.push({ status: 'not built', part: { ...solid('Screw', 'Parts::Screws'), box: [[0.1, 0.1, 0], [0.2, 0.2, 0.3]] } });
+  const counts = {};
+  for (const object of objects) counts[object.status] = (counts[object.status] ?? 0) + 1;
+  return { part: pair.part, built: pair.built, units: 'inches', limits: LIMITS, counts, objects, seconds: 0.1 };
+}
+
+function place(request, word) {
+  const overlaps = [];
+  const measured = (request.measure ?? [])[0];
+  if (word === 'overlap' && measured) overlaps.push({ a: path.basename(measured), b: 'lcd.3dm', gap: -0.25 / 25.4, at: [0, 0, 1], overlap: true });
+  const fits = (request.fits ?? []).map((fit) => {
+    const expected = (fit.kind === 'grip' || fit.kind === 'press' ? -1 : 1) * (fit.amount ?? 0) / 25.4;
+    return { ...fit, gap: word === 'fit-off' ? 0 : expected, at: [0, 0, 0], found: true };
+  });
+  return { units: 'inches', tolerance: 0.001, margin: 1 / 25.4, placed: [], overlaps, fits, assemblyList: null };
+}
+
+function views(request) {
+  const written = [];
+  for (const item of request.items ?? []) {
+    for (const name of item.names ?? ['perspective', 'front']) {
+      const file = path.join(item.folder, `${item.prefix}-${name}.png`);
+      fs.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      written.push(file);
+    }
+  }
+  return written;
 }
 
 // Beside its name first and then renamed, as the script in Rhino does it.

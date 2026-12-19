@@ -41,22 +41,21 @@
     The resolve suite runs only when it is named as well, because it starts
     Rhino fourteen times. It builds the stand-in parts and the assembly of
     tests/resolve/electronics from their lists into tests/resolve/built, each
-    with listModeling --run, then runs listModeling --resolve on that folder
-    for real. No AI is called: a stand-in gives the answers kept in
-    tests/resolve/electronics/answers, the first of which fails on purpose,
-    and three entries end as could not be done. tests/resolve/check.mjs then
-    reads the report, the record, the backups and the models. Then a person's
-    notes are written into the record (tests/resolve/add-notes.mjs), a screw
-    is placed in the mount (tests/resolve/add-screw.py, in a Rhino of its
-    own), and a second run tries one entry again with the notes, marks one
-    resolved by hand and lets one wait, with the answers of
-    tests/resolve/electronics/retry-answers; check.mjs --retry reads what it
-    left. Last, tests/resolve/shapes-check.py runs once in a Rhino of its
-    own: the helpers a resolve script gets (close_opening, thread) on the
-    stand-in mount as built, the guard against plug-in commands, and every
-    RhinoCommon name the AI texts give. It needs Node.js, the built checker and
-    the built plugin. The models are in tests/resolve/built, which git ignores;
-    the log of the run is in tests/artifacts/resolve.
+    with listModeling --run, and the cover the report adds into its sketch
+    folder. tests/resolve/add-solid.py (in a Rhino of its own) then gives the
+    housing a solid its list does not build and the list it carries. Then
+    listModeling --resolve runs on that folder for real, in it, so the lists
+    it writes land there. No AI is called: a stand-in gives the answers kept
+    in tests/resolve/electronics/answers, lists that fail the parser, a
+    comparison and the AI itself once each before they pass, and entry 4
+    ends as could not be done. tests/resolve/check.mjs then reads the report,
+    the lists and their names, the record, the fits measured, and the hash of
+    every model, none of which may change. Then a person's notes are written
+    into the record (tests/resolve/add-notes.mjs), and a second run tries
+    entry 4 again with the answers of tests/resolve/electronics/retry-answers;
+    check.mjs --retry reads what it left. It needs Node.js, the built checker
+    and the built plugin. The models and lists are in tests/resolve/built,
+    which git ignores; the log of the run is in tests/artifacts/resolve.
 
 .PARAMETER Suite
     all (default), unit, tool, rhino, smoke, regression, ui, run, progress,
@@ -71,7 +70,7 @@
     checked and built again, which is how a change to the in-Rhino tests is tried
     without paying for new lists.
     For the resolve suite: builds no stand-in. The models an earlier run built
-    are put back as they were built and resolved again, in one Rhino.
+    are put back as they were built and resolved again.
 
 .PARAMETER Case
     For the image suite: the cases to run, comma separated, for example
@@ -470,11 +469,13 @@ if (Wants "run") {
 # ---- resolve: a report carried out on stand-in models, by a stand-in AI -------
 
 # Starts the command line tool with nobody at the terminal, and returns its exit code,
-# what it wrote to standard output and what it wrote to standard error.
-function Invoke-ListModeling([string] $arguments) {
+# what it wrote to standard output and what it wrote to standard error. A working folder
+# can be given: a resolve run writes its lists into the folder it is run in.
+function Invoke-ListModeling([string] $arguments, [string] $workingDirectory = "") {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = (Get-Command node).Source
     $start.Arguments = "`"$toolDir`" " + $arguments
+    if ($workingDirectory -ne "") { $start.WorkingDirectory = $workingDirectory }
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
@@ -500,10 +501,13 @@ if (Wants "resolve") {
     $exampleDir = Join-Path $testsDir "resolve\electronics"
     $builtDir = Join-Path $testsDir "resolve\built"
     $partsDir = Join-Path $builtDir "parts"
+    $sketchDir = Join-Path $builtDir "sketch"
     $keptDir = Join-Path $artifacts "resolve"
     $pristineDir = Join-Path $keptDir "built-models"
     $resolveLog = Join-Path $keptDir "resolve-run.log"
     $callsFile = Join-Path $keptDir "calls.json"
+    $modelsFile = Join-Path $keptDir "models-before.json"
+    $checkScript = Join-Path $testsDir "resolve\check.mjs"
 
     $ready = $true
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -518,8 +522,8 @@ if (Wants "resolve") {
         Write-Host "No stand-in models are kept in tests/artifacts/resolve/built-models. Run the suite once without -SkipGenerate." -ForegroundColor Red
         $ready = $false
     }
-    if ($ready -and -not $SkipGenerate) {
-        # --run reads each list with the checker, and Rhino builds it with the plugin.
+    if ($ready) {
+        # A resolve run reads every list with the checker, and --run does too.
         dotnet build $checkProject -c Release --nologo -v q
         if ($LASTEXITCODE -ne 0) {
             Write-Host "The list checker did not build; the resolve suite cannot run." -ForegroundColor Red
@@ -541,68 +545,6 @@ if (Wants "resolve") {
         $env:RHINO_PACKAGE_DIRS = $binDir + "\"
         $env:_LIST_MODELING_RHINO = $RhinoExe
         if (-not (Test-Path $keptDir)) { New-Item -ItemType Directory -Path $keptDir | Out-Null }
-
-        # The folder of the run is made anew: the lists, then the models, then the report.
-        if (Test-Path $builtDir) { Remove-Item -LiteralPath $builtDir -Recurse -Force }
-        New-Item -ItemType Directory -Path $partsDir | Out-Null
-        Copy-Item (Join-Path $exampleDir "lists\*.md") $partsDir
-        Copy-Item (Join-Path $exampleDir "assembly.md") $builtDir
-
-        $resolveProblems = @()
-        if ($SkipGenerate) {
-            Copy-Item (Join-Path $pristineDir "parts\*.3dm") $partsDir
-            Copy-Item (Join-Path $pristineDir "assembly.3dm") $builtDir
-            Write-Host "The stand-in models of an earlier run were put back as they were built."
-        }
-        else {
-            # Every part first: the assembly links the models of the parts.
-            $lists = @(Get-ChildItem (Join-Path $partsDir "*.md") | Sort-Object Name | ForEach-Object { $_.FullName })
-            $lists += (Join-Path $builtDir "assembly.md")
-            foreach ($list in $lists) {
-                $model = [System.IO.Path]::ChangeExtension($list, ".3dm")
-                $built = Invoke-ListModeling ("--run `"$list`" --close --timeout $TimeoutSeconds")
-                if ($built.Code -eq 0 -and (Test-Path -LiteralPath $model)) {
-                    Write-Host ("built " + (Split-Path -Leaf $model))
-                }
-                else {
-                    if ($built.Err) { Write-Host $built.Err }
-                    $resolveProblems += ("the stand-in " + (Split-Path -Leaf $list) + " was not built (exit code " + $built.Code + ")")
-                }
-            }
-            if ($resolveProblems.Count -eq 0) {
-                # Kept outside the folder of the run, so that -SkipGenerate starts from the same models.
-                if (Test-Path $pristineDir) { Remove-Item -LiteralPath $pristineDir -Recurse -Force }
-                New-Item -ItemType Directory -Path (Join-Path $pristineDir "parts") | Out-Null
-                Copy-Item (Join-Path $partsDir "*.3dm") (Join-Path $pristineDir "parts")
-                Copy-Item (Join-Path $builtDir "assembly.3dm") $pristineDir
-            }
-        }
-
-        # Runs --resolve on the built folder with the stand-in AI, which gives the answers of a
-        # folder in the order of their numbers, and returns what the command said and its exit
-        # code. The settings folder is one of the suite, so a person's own choices are not read
-        # and not changed.
-        function Invoke-StandInResolve([string] $answersDir, [string] $calls, [string] $log) {
-            $answers = @(Get-ChildItem (Join-Path $answersDir "*.md") | Sort-Object { [int] ($_.Name -replace '-.*$', '') } | ForEach-Object { "@" + $_.FullName })
-            if (Test-Path $calls) { Remove-Item $calls -Force }
-            $kept = @{}
-            foreach ($name in @("_LIST_MODELING_BIN_CLAUDE", "_LIST_MODELING_FAKE_ANSWER", "_LIST_MODELING_FAKE_RECORD", "_LIST_MODELING_HOME")) {
-                $kept[$name] = [Environment]::GetEnvironmentVariable($name)
-            }
-            $env:_LIST_MODELING_BIN_CLAUDE = Join-Path $toolDir "test\fakes\fake-ai.mjs"
-            $env:_LIST_MODELING_FAKE_ANSWER = ($answers -join ",")
-            $env:_LIST_MODELING_FAKE_RECORD = $calls
-            $env:_LIST_MODELING_HOME = Join-Path $keptDir "home"
-            try {
-                $resolved = Invoke-ListModeling ("--resolve `"$builtDir`" --close --ai-tool claude --timeout $TimeoutSeconds")
-            }
-            finally {
-                foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
-            }
-            if ($resolved.Err) { Write-Host $resolved.Err }
-            [System.IO.File]::WriteAllText($log, $resolved.Err + "`n", (New-Object System.Text.UTF8Encoding($false)))
-            return $resolved
-        }
 
         # Starts a Rhino of its own with a Python script, which reads its request from the
         # file named in an environment variable and writes a report. Returns the report, or
@@ -635,61 +577,120 @@ if (Wants "resolve") {
             return $null
         }
 
+        # The folder of the run is made anew: the lists of the parts in parts/, the cover the
+        # report adds in sketch/, and the list of the assembly beside them.
+        if (Test-Path $builtDir) { Remove-Item -LiteralPath $builtDir -Recurse -Force }
+        New-Item -ItemType Directory -Path $partsDir, $sketchDir | Out-Null
+        Get-ChildItem (Join-Path $exampleDir "lists\*.md") | Where-Object { $_.Name -ne "cover.md" } | Copy-Item -Destination $partsDir
+        Copy-Item (Join-Path $exampleDir "lists\cover.md") $sketchDir
+        Copy-Item (Join-Path $exampleDir "assembly.md") $builtDir
+
+        $resolveProblems = @()
+        if ($SkipGenerate) {
+            Copy-Item (Join-Path $pristineDir "parts\*.3dm") $partsDir
+            Copy-Item (Join-Path $pristineDir "sketch\*.3dm") $sketchDir
+            Copy-Item (Join-Path $pristineDir "assembly.3dm") $builtDir
+            Write-Host "The stand-in models of an earlier run were put back as they were built."
+        }
+        else {
+            # Every part and the cover first, then the housing is finished by hand (a solid its
+            # list does not build, and the list it carries), and the assembly last: it links
+            # the models of the parts.
+            $lists = @(Get-ChildItem (Join-Path $partsDir "*.md") | Sort-Object Name | ForEach-Object { $_.FullName })
+            $lists += (Join-Path $sketchDir "cover.md")
+            foreach ($list in $lists) {
+                $model = [System.IO.Path]::ChangeExtension($list, ".3dm")
+                $built = Invoke-ListModeling ("--run `"$list`" --close --timeout $TimeoutSeconds")
+                if ($built.Code -eq 0 -and (Test-Path -LiteralPath $model)) {
+                    Write-Host ("built " + (Split-Path -Leaf $model))
+                }
+                else {
+                    if ($built.Err) { Write-Host $built.Err }
+                    $resolveProblems += ("the stand-in " + (Split-Path -Leaf $list) + " was not built (exit code " + $built.Code + ")")
+                }
+            }
+            if ($resolveProblems.Count -eq 0) {
+                $housing = Join-Path $partsDir "housing.3dm"
+                $solid = Invoke-RhinoScript (Join-Path $testsDir "resolve\add-solid.py") "_LIST_MODELING_ADD_SOLID" @{ model = $housing; list = (Join-Path $partsDir "housing.md") } (Join-Path $keptDir "add-solid-report.json")
+                if ($null -eq $solid -or -not $solid.ok) {
+                    $resolveProblems += ("the hand-made solid could not be added to the housing" + $(if ($null -ne $solid) { ": " + $solid.problem } else { "" }))
+                }
+                else {
+                    Write-Host ("add-solid: the Strain Relief added to parts/housing.3dm, which carries its list of " + $solid.embedded + " lines")
+                }
+            }
+            if ($resolveProblems.Count -eq 0) {
+                $assemblyList = Join-Path $builtDir "assembly.md"
+                $built = Invoke-ListModeling ("--run `"$assemblyList`" --close --timeout $TimeoutSeconds")
+                if ($built.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $builtDir "assembly.3dm"))) { Write-Host "built assembly.3dm" }
+                else {
+                    if ($built.Err) { Write-Host $built.Err }
+                    $resolveProblems += ("the stand-in assembly was not built (exit code " + $built.Code + ")")
+                }
+            }
+            if ($resolveProblems.Count -eq 0) {
+                # Kept outside the folder of the run, so that -SkipGenerate starts from the same models.
+                if (Test-Path $pristineDir) { Remove-Item -LiteralPath $pristineDir -Recurse -Force }
+                New-Item -ItemType Directory -Path (Join-Path $pristineDir "parts"), (Join-Path $pristineDir "sketch") | Out-Null
+                Copy-Item (Join-Path $partsDir "*.3dm") (Join-Path $pristineDir "parts")
+                Copy-Item (Join-Path $sketchDir "*.3dm") (Join-Path $pristineDir "sketch")
+                Copy-Item (Join-Path $builtDir "assembly.3dm") $pristineDir
+            }
+        }
+
+        # Runs --resolve in the built folder with the stand-in AI, which gives the answers of a
+        # folder in the order of their numbers, and returns what the command said and its exit
+        # code. The settings folder is one of the suite, so a person's own choices are not read
+        # and not changed. The lists are written into the built folder, where the run is started.
+        function Invoke-StandInResolve([string] $answersDir, [string] $calls, [string] $log) {
+            $answers = @(Get-ChildItem (Join-Path $answersDir "*.md") | Sort-Object { [int] ($_.Name -replace '-.*$', '') } | ForEach-Object { "@" + $_.FullName })
+            if (Test-Path $calls) { Remove-Item $calls -Force }
+            $kept = @{}
+            foreach ($name in @("_LIST_MODELING_BIN_CLAUDE", "_LIST_MODELING_FAKE_ANSWER", "_LIST_MODELING_FAKE_RECORD", "_LIST_MODELING_HOME")) {
+                $kept[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+            $env:_LIST_MODELING_BIN_CLAUDE = Join-Path $toolDir "test\fakes\fake-ai.mjs"
+            $env:_LIST_MODELING_FAKE_ANSWER = ($answers -join ",")
+            $env:_LIST_MODELING_FAKE_RECORD = $calls
+            $env:_LIST_MODELING_HOME = Join-Path $keptDir "home"
+            try {
+                $resolved = Invoke-ListModeling ("--resolve `"$builtDir`" --close --ai-tool claude --timeout $TimeoutSeconds") $builtDir
+            }
+            finally {
+                foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
+            }
+            if ($resolved.Err) { Write-Host $resolved.Err }
+            [System.IO.File]::WriteAllText($log, $resolved.Err + "`n", (New-Object System.Text.UTF8Encoding($false)))
+            return $resolved
+        }
+
         if ($resolveProblems.Count -eq 0) {
             Copy-Item (Join-Path $exampleDir "assembly-report.md") $builtDir
+            # Every model of the folder, before any run: no run may change one.
+            node $checkScript $builtDir --hash $modelsFile
 
-            # The first run: one answer for each entry, after a first one for entry 1 whose
-            # script fails on purpose; entries 2 and 8 give up twice and entry 7 for good, so
-            # the run ends with exit code 1.
+            # The first run: entry 1 fails the parser once, entry 2 gives up once and answers
+            # another way, entry 3 leaves out an object once, and entry 4 fails the parser and
+            # gives up twice, so the run ends with exit code 1.
             $resolved = Invoke-StandInResolve (Join-Path $exampleDir "answers") $callsFile $resolveLog
             if ($resolved.Code -ne 1) { $resolveProblems += ("the first listModeling --resolve ended with exit code " + $resolved.Code + ", not 1") }
 
             Write-Host ""
-            node (Join-Path $testsDir "resolve\check.mjs") $builtDir --calls $callsFile
+            node $checkScript $builtDir --models $modelsFile --calls $callsFile
             if ($LASTEXITCODE -ne 0) { $resolveProblems += "the checks of what the first run left behind did not all pass" }
 
-            # The retry: a person writes notes into the record of the first run and places a
-            # screw in the mount, then a second run tries entry 2 again with the notes, marks
-            # entry 7 resolved by hand and lets entry 8 wait.
+            # The retry: a person writes notes into the record of the first run, and a second
+            # run tries entry 4 again with them; its list takes the name housing-1.md.
             Write-Host ""
             node (Join-Path $testsDir "resolve\add-notes.mjs") $builtDir
             if ($LASTEXITCODE -ne 0) { $resolveProblems += "the notes of the retry could not be written into the record" }
-            $screw = Invoke-RhinoScript (Join-Path $testsDir "resolve\add-screw.py") "_LIST_MODELING_ADD_SCREW" @{ model = (Join-Path $partsDir "mount.3dm") } (Join-Path $keptDir "add-screw-report.json")
-            if ($null -eq $screw -or -not $screw.ok) {
-                $resolveProblems += ("the screw could not be placed in the mount" + $(if ($null -ne $screw) { ": " + $screw.problem } else { "" }))
-            }
             else {
-                Write-Host ("add-screw: a 2-56 screw placed in parts/mount.3dm on the layer Screws (" + $screw.id + ")")
                 $retryCalls = Join-Path $keptDir "calls-retry.json"
                 $retried = Invoke-StandInResolve (Join-Path $exampleDir "retry-answers") $retryCalls (Join-Path $keptDir "resolve-retry.log")
                 if ($retried.Code -ne 0) { $resolveProblems += ("the second listModeling --resolve ended with exit code " + $retried.Code + ", not 0") }
                 Write-Host ""
-                node (Join-Path $testsDir "resolve\check.mjs") $builtDir --calls $retryCalls --retry
+                node $checkScript $builtDir --models $modelsFile --calls $retryCalls --retry
                 if ($LASTEXITCODE -ne 0) { $resolveProblems += "the checks of what the retry left behind did not all pass" }
-            }
-        }
-
-        # The helpers a resolve script gets (close_opening, thread), the guard against plug-in
-        # commands and the RhinoCommon names of the AI texts, checked once inside a Rhino of
-        # their own, on the stand-in mount as it was built.
-        $pristineMount = Join-Path $pristineDir "parts\mount.3dm"
-        if (Test-Path -LiteralPath $pristineMount) {
-            $shapes = Invoke-RhinoScript (Join-Path $testsDir "resolve\shapes-check.py") "_LIST_MODELING_SHAPES_CHECK" @{ tool = $toolDir; mount = $pristineMount } (Join-Path $keptDir "shapes-report.json")
-            Write-Host ""
-            if ($null -ne $shapes) {
-                $shapesPassed = 0
-                $shapesFailed = 0
-                foreach ($item in $shapes.checks) {
-                    $line = ($item.result + "  shapes / " + $item.name + " (" + $item.detail + ")")
-                    if ($item.result -eq "FAIL") { Write-Host $line -ForegroundColor Red; $shapesFailed++ }
-                    else { Write-Host $line; if ($item.result -eq "PASS") { $shapesPassed++ } }
-                }
-                if ($shapes.problem) { Write-Host $shapes.problem -ForegroundColor Red; $shapesFailed++ }
-                Write-Host ("shapes check: " + $shapesPassed + " passed, " + $shapesFailed + " failed")
-                if ($shapesFailed -gt 0) { $resolveProblems += "the in-Rhino check of the resolve helpers did not all pass" }
-            }
-            else {
-                $resolveProblems += "the in-Rhino check of the resolve helpers wrote no report"
             }
         }
 
@@ -697,7 +698,7 @@ if (Wants "resolve") {
         foreach ($problem in $resolveProblems) { Write-Host ("FAIL  resolve / " + $problem) -ForegroundColor Red }
         if ($resolveProblems.Count -eq 0) { Write-Host "resolve: the report was carried out and every check passed" }
         else { $resolveOk = $false }
-        Write-Host "models: tests/resolve/built   log and calls: tests/artifacts/resolve"
+        Write-Host "models and lists: tests/resolve/built   log and calls: tests/artifacts/resolve"
     }
 }
 

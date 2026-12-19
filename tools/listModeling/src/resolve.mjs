@@ -21,9 +21,9 @@ export const DEFAULTS = Object.freeze({
   runTimeoutSeconds: 300,
   // How often a list with errors goes back to the AI.
   repairRounds: 1,
-  // How often a script of a resolve run that failed goes back to the AI. A script fails
-  // more often than a list does.
-  resolveRepairRounds: 2,
+  // How often the lists of a resolve entry that failed a check go back to the AI. They are
+  // checked in Rhino too (built, compared, placed), so they fail more often than a list alone.
+  resolveRepairRounds: 3,
 });
 
 /** The time limit "none": the run waits for as long as it takes. */

@@ -18,7 +18,8 @@ modeling knowledge; `rhino3d-scripts` and `rhino3d-plugins` cover code.
 | Pick commands, object types, arrays, blocks, export checks | Sections 1 to 3 and 7, then `references/rhino-objects-and-commands.md` |
 | List From Image, Assemble, `prompt.md`, the AI texts, a list to write or review | Section 6, then `references/list-modeling-repo.md` |
 | A list that builds a fit or fastener feature | `references/list-modeling-repo.md`, section 6 (recipes checked by the parser) |
-| Change a part of an assembly, a resolve entry | Section 9, then `references/changing-solids.md`; Resolve's files in `references/list-modeling-repo.md` section 10 |
+| Change a part that is already modeled, in Rhino | Section 9, then `references/changing-solids.md` |
+| A resolve entry (`listModeling --resolve`): lists that build the changed parts | `references/list-modeling-repo.md` section 10, and section 6 for the recipes |
 
 Read only what the task needs. The references have tables of contents.
 
@@ -266,8 +267,10 @@ When the user asks for sizes, give them so they can be checked:
 
 ## 9. Changing parts that already exist
 
-A resolve entry, or an edit by hand, changes a solid that is already there:
-a wall grows, a tab comes off, a hole is filled, a block is added.
+An edit in Rhino, by hand or by a script, changes a solid that is already
+there: a wall grows, a tab comes off, a hole is filled, a block is added. A
+resolve entry changes no solid: it writes lists that build the changed parts
+again (`references/list-modeling-repo.md` section 10).
 
 1. **Name the kind of change** (grow, take off, fill, add, move, replace,
    fasten, make room) and the parts that must follow it.

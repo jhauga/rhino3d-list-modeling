@@ -9,6 +9,7 @@ import { parseResolution } from '../src/resolveNotes.mjs';
 import {
   RECORD_FOLDER_NAME,
   RESOLUTION_FILE_NAME,
+  LISTS_HELP,
   RETRY_HELP,
   USER_RESOLVED_HELP,
   addMarker,
@@ -91,13 +92,14 @@ test('the line ends and the byte order mark of a report stay as they are', () =>
   assert.equal(parseReport(marked).entries[0].resolved.line, 10);
 });
 
-test('resolution.md: the settings of the run, then what came of each entry', () => {
+test('resolution.md: the settings of the run, where the lists go, then what came of each entry', () => {
   const text = resolutionText({
     reportName: 'assembly-report.md',
     started: WHEN,
-    settings: { aiTool: 'claude', model: 'claude-opus-5-5', effort: undefined, timeout: 'none, no limit', repairRounds: 2, process: 'fdm' },
+    settings: { aiTool: 'claude', model: 'claude-opus-5-5', effort: undefined, timeout: 'none, no limit', repairRounds: 3, process: 'fdm' },
     rhino: '8.38.26343.13001',
-    stopped: 'Rhino ended before it answered,\nwhen it was asked to run the script.',
+    output: 'lists',
+    stopped: 'Rhino ended before it answered,\nwhen it was asked to build the lists.',
     entries: [
       {
         number: 1,
@@ -108,20 +110,16 @@ test('resolution.md: the settings of the run, then what came of each entry', () 
         tries: 2,
         ai: { calls: 2, ms: 13400, costUsd: 0.0246 },
         said: ['Moved the outside walls out by 0.015 inches.'],
+        starting: ['parts/mount.3dm: the list the part carries, 40 lines; 1 built differently'],
+        lists: ['mount.md (written), 42 lines, for parts/mount.3dm; a copy is entry-1.mount.md'],
+        checks: ['form: passed', 'ListCheck: passed', 'build of parts/mount.3dm: 4 objects', 'compare parts/mount.3dm with the part: 3 same, 1 different; changed on purpose: "Walls"', 'placed together: no overlap'],
+        fits: ['housing.3dm in mount.3dm: slide, 0.2 mm a side, carried by mount.3dm: measured 0.2 mm'],
+        frozen: ['mount-kept/logo.3dm: "Logo" of parts/mount.3dm, alone, where it is'],
         handSteps: ['Cut the threads by hand.'],
-        written: [
-          {
-            path: 'parts/mount.3dm',
-            backup: 'parts/.backup/mount-01-15-26.3dm',
-            before: { objects: 4, solids: 4, box: [[-2.5977, -0.75, 0], [2.5977, 2.550431, 4.64631]], volume: 8.604640469, units: 'inches' },
-            after: { objects: 4, solids: 4, box: [[-2.6127, -0.75, 0], [2.6127, 2.550431, 4.66131]], volume: 8.654085672, units: 'inches' },
-          },
-          { path: 'parts/smallBoard.3dm', backup: '', after: { objects: 1, solids: 1, box: null, volume: null, units: 'inches' } },
-        ],
-        placed: ['parts/smallBoard.3dm on the layer Assembly::Small Board'],
-        replaced: ['parts/slideSwitch.3dm where parts/button.3dm was, 1 placement'],
-        scripts: ['entry-1.try-1.py', 'entry-1.py'],
-        failures: [{ try: 1, text: 'Traceback (most recent call last):\n  File "entry-1.py", line 3, in resolve\nNameError: name \'walls\' is not defined\n' }],
+        built: 'built/entry-1/',
+        prompts: ['entry-1.try-1.prompt.md', 'entry-1.try-2.prompt.md'],
+        answers: ['entry-1.try-1.answer.md', 'entry-1.try-2.answer.md'],
+        failures: [{ try: 1, text: 'The parser found an error in the list of parts/mount.3dm:\n- line 7: Cannot read width \'wide\'.\n' }],
       },
       { number: 2, master: 'parts/housing.3dm', section: '', issues: [], outcome: 'skipped', reason: 'resolved before: 2026-01-14 16:02, resolved/2026-01-14-160201/resolution.md', tries: 0 },
       { number: 3, master: 'parts/lid.3dm', section: 'Housing', issues: ['the lid is too tight', 'the lip is too thin'], outcome: 'not reached', tries: 0 },
@@ -139,10 +137,13 @@ test('resolution.md: the settings of the run, then what came of each entry', () 
       '- model: claude-opus-5-5',
       "- effort: the AI tool's own default",
       '- timeout: none, no limit',
-      '- repair rounds: 2',
+      '- repair rounds: 3',
       '- process: fdm',
       '- rhino: 8.38.26343.13001',
-      '- the run stopped early: Rhino ended before it answered, when it was asked to run the script.',
+      '- lists go to: lists',
+      '- the run stopped early: Rhino ended before it answered, when it was asked to build the lists.',
+      '',
+      ...LISTS_HELP,
       '',
       '## Entry 1: parts/mount.3dm',
       '',
@@ -151,28 +152,33 @@ test('resolution.md: the settings of the run, then what came of each entry', () 
       '- outcome: done with hand steps',
       '- tries: 2',
       '- ai tool: 2 calls, 13 seconds, $0.0246',
-      '- what the script said:',
+      '- what the AI said:',
       '  - Moved the outside walls out by 0.015 inches.',
+      '- starting lists:',
+      '  - parts/mount.3dm: the list the part carries, 40 lines; 1 built differently',
+      '- lists:',
+      '  - mount.md (written), 42 lines, for parts/mount.3dm; a copy is entry-1.mount.md',
+      '- checks:',
+      '  - form: passed',
+      '  - ListCheck: passed',
+      '  - build of parts/mount.3dm: 4 objects',
+      '  - compare parts/mount.3dm with the part: 3 same, 1 different; changed on purpose: "Walls"',
+      '  - placed together: no overlap',
+      '- fits:',
+      '  - housing.3dm in mount.3dm: slide, 0.2 mm a side, carried by mount.3dm: measured 0.2 mm',
+      '- frozen copies:',
+      '  - mount-kept/logo.3dm: "Logo" of parts/mount.3dm, alone, where it is',
       '- steps left for a person:',
       '  - Cut the threads by hand.',
-      '- written:',
-      '  - parts/mount.3dm, backup parts/.backup/mount-01-15-26.3dm',
-      '    - before: 4 objects, 4 closed solids, box x -2.5977 to 2.5977, y -0.75 to 2.55043, z 0 to 4.64631, volume 8.60464',
-      '    - after: 4 objects, 4 closed solids, box x -2.6127 to 2.6127, y -0.75 to 2.55043, z 0 to 4.66131, volume 8.65409',
-      '  - parts/smallBoard.3dm, a new part',
-      '    - after: 1 object, 1 closed solid',
-      '- placed in the assembly:',
-      '  - parts/smallBoard.3dm on the layer Assembly::Small Board',
-      '- swapped in the assembly:',
-      '  - parts/slideSwitch.3dm where parts/button.3dm was, 1 placement',
-      '- scripts: entry-1.try-1.py, entry-1.py',
+      '- built: built/entry-1/',
+      '- prompts: entry-1.try-1.prompt.md, entry-1.try-2.prompt.md',
+      '- answers: entry-1.try-1.answer.md, entry-1.try-2.answer.md',
       '',
       '### Entry 1, try 1: what went wrong',
       '',
       '```text',
-      'Traceback (most recent call last):',
-      '  File "entry-1.py", line 3, in resolve',
-      "NameError: name 'walls' is not defined",
+      'The parser found an error in the list of parts/mount.3dm:',
+      "- line 7: Cannot read width 'wide'.",
       '```',
       '',
       '## Entry 2: parts/housing.3dm',
@@ -190,6 +196,14 @@ test('resolution.md: the settings of the run, then what came of each entry', () 
       '',
     ].join('\n'),
   );
+
+  // What the command wrote reads back as its own lines, and as no notes.
+  const read = parseResolution(text);
+  assert.deepEqual(read.entries[0].notes, []);
+  assert.deepEqual(read.entries[0].said, ['Moved the outside walls out by 0.015 inches.']);
+  assert.deepEqual(read.entries[0].lists, ['mount.md (written), 42 lines, for parts/mount.3dm; a copy is entry-1.mount.md']);
+  assert.equal(read.entries[0].checks.length, 5);
+  assert.deepEqual(read.entries[0].answers, ['entry-1.try-1.answer.md', 'entry-1.try-2.answer.md']);
 });
 
 test('a record of a run that used the defaults of the AI tool says so, and one call is one call', () => {
@@ -199,7 +213,7 @@ test('a record of a run that used the defaults of the AI tool says so, and one c
     settings: { aiTool: 'gemini', timeout: '600 seconds', repairRounds: 0, process: 'none' },
     entries: [{ number: 1, master: 'mount.3dm', issues: [], outcome: 'could not be done', reason: 'the part has no wall to move', tries: 1, ai: { calls: 1, ms: 400 } }],
   });
-  assert.match(text, /^- model: the AI tool's own default\n- effort: the AI tool's own default\n- timeout: 600 seconds\n- repair rounds: 0\n- process: none\n\n## Entry 1: mount\.3dm\n\n- outcome: could not be done \(the part has no wall to move\)\n- tries: 1\n- ai tool: 1 call, 1 second\n<!-- To try this entry again, /m);
+  assert.match(text, /^- model: the AI tool's own default\n- effort: the AI tool's own default\n- timeout: 600 seconds\n- repair rounds: 0\n- process: none\n\n<!-- A list rebuilds a whole part\.[\s\S]*?-->\n\n## Entry 1: mount\.3dm\n\n- outcome: could not be done \(the part has no wall to move\)\n- tries: 1\n- ai tool: 1 call, 1 second\n<!-- To try this entry again, /m);
   assert.ok(text.endsWith(`- ai tool: 1 call, 1 second\n${RETRY_HELP.join('\n')}\n\n${USER_RESOLVED_HELP.join('\n')}\n`));
   assert.doesNotMatch(text, /rhino:|stopped early/);
 });
@@ -228,14 +242,14 @@ test('a retry carries its notes forward without the retry line, with the histori
           histories: [history],
         },
         leftOut: [{ target: '../outside.png', why: 'it lies outside the folder of the report' }],
-        scripts: ['entry-2.try-1.py', 'entry-2.try-2.py', 'entry-2.py'],
+        answers: ['entry-2.try-1.answer.md', 'entry-2.try-2.answer.md', 'entry-2.try-3.answer.md'],
       },
       { number: 3, master: 'parts/base.3dm', issues: ['the notch'], outcome: 'waiting', reason: 'its last try, in resolved/2026-01-14-080000/resolution.md, could not be done', tries: 0 },
     ],
   });
   assert.match(
     text,
-    /\n## Entry 2: parts\/bracket\.3dm\n\n- issue: take the top tab off\n- outcome: failed \(IndexError: list index out of range\)\n- notes used: from resolved\/2026-01-14-080000\/resolution\.md\n {2}- do: split the top along the fillets\n {4}and close the opening\n {4}- note: the arch is round\n {2}- history: \[tab off by hand\]\(#tab-off-by-hand\)\n- tries: 3\n- pictures left out:\n {2}- \.\.\/outside\.png \(it lies outside the folder of the report\)\n- scripts: entry-2\.try-1\.py, entry-2\.try-2\.py, entry-2\.py\n<!-- To try this entry again,/,
+    /\n## Entry 2: parts\/bracket\.3dm\n\n- issue: take the top tab off\n- outcome: failed \(IndexError: list index out of range\)\n- notes used: from resolved\/2026-01-14-080000\/resolution\.md\n {2}- do: split the top along the fillets\n {4}and close the opening\n {4}- note: the arch is round\n {2}- history: \[tab off by hand\]\(#tab-off-by-hand\)\n- tries: 3\n- pictures left out:\n {2}- \.\.\/outside\.png \(it lies outside the folder of the report\)\n- answers: entry-2\.try-1\.answer\.md, entry-2\.try-2\.answer\.md, entry-2\.try-3\.answer\.md\n<!-- To try this entry again,/,
   );
   assert.doesNotMatch(text, /retry: true\n(?![\s\S]*-->)/);
   // A waiting entry gets no help: its notes are written in the record of its last try.
@@ -249,9 +263,25 @@ test('what the command writes reads back as no notes; the lines a person adds do
     started: WHEN,
     settings: { aiTool: 'claude', timeout: 'none, no limit', repairRounds: 2, process: 'fdm' },
     entries: [
-      { number: 1, master: 'parts/base.3dm', section: 'Base', issues: ['the walls are longer'], outcome: 'done', tries: 1, said: ['Moved the walls.'], handSteps: ['Check the fit.'], written: [{ path: 'parts/base.3dm', backup: 'parts/.backup/base-01-15-26.3dm', before: { objects: 1, solids: 1 }, after: { objects: 1, solids: 1 } }], prompts: ['entry-1.try-1.prompt.md'], scripts: ['entry-1.py'] },
-      { number: 2, master: 'parts/bracket.3dm', section: 'Bracket', issues: ['take the top tab off'], outcome: 'could not be done', reason: 'no way fits', tries: 2, scripts: ['entry-2.try-1.py', 'entry-2.py'], failures: [{ try: 1, text: 'the box would leave a face on the arch', gaveUp: true }] },
-      { number: 3, master: 'parts/base.3dm', issues: ['the notch'], outcome: 'failed', reason: 'IndexError: list index out of range', tries: 3, scripts: ['entry-3.py'] },
+      {
+        number: 1,
+        master: 'parts/base.3dm',
+        section: 'Base',
+        issues: ['the walls are longer'],
+        outcome: 'done',
+        tries: 1,
+        said: ['Moved the walls.'],
+        starting: ['parts/base.3dm: the list the part carries, 12 lines; it builds the part as it is'],
+        lists: ['base.md (written), 12 lines, for parts/base.3dm; a copy is entry-1.base.md'],
+        checks: ['form: passed', 'ListCheck: passed'],
+        fits: ['lid.3dm on base.3dm: snug, 0.15 mm a side, carried by lid.3dm: measured 0.15 mm'],
+        handSteps: ['Check the fit.'],
+        built: 'built/entry-1/',
+        prompts: ['entry-1.try-1.prompt.md'],
+        answers: ['entry-1.try-1.answer.md'],
+      },
+      { number: 2, master: 'parts/bracket.3dm', section: 'Bracket', issues: ['take the top tab off'], outcome: 'could not be done', reason: 'no way fits', tries: 2, answers: ['entry-2.try-1.answer.md', 'entry-2.try-2.answer.md'], failures: [{ try: 1, text: 'the box would leave a face on the arch', gaveUp: true }] },
+      { number: 3, master: 'parts/base.3dm', issues: ['the notch'], outcome: 'failed', reason: 'The parser found an error in the list of parts/base.3dm:', tries: 4, lists: ['not written: the last try still failed its checks (see "what went wrong" below)'], answers: ['entry-3.try-4.answer.md'] },
     ],
   });
   const read = parseResolution(written);

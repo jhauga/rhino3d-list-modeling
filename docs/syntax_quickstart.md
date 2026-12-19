@@ -77,6 +77,31 @@ middle. The hole is not an object of its own: it cut the plate and is gone.
 
 You should see the same plate with a larger hole.
 
+## Cut a threaded hole
+
+A hole can have a screw thread inside it. One more line, `thread`, does that
+on a part that cuts:
+
+```markdown
+## Tapped Hole
+
+- thread: M3
+- depth: through
+- position: -20, 0
+- actions: subtract
+```
+
+1. Press `Ctrl+Z` once in Rhino. The plate is gone.
+2. Add the lines above to the end of `plate.md`.
+3. Save the file.
+4. Select **Load List** and pick `plate.md` again.
+
+You should see a second hole, to the left of the middle, with a thread inside
+it. `M3` is the size of a common small metric screw, 3 mm across; inch sizes
+such as `#4-40` work too. The same line on a part that does not cut draws the
+screw itself. A thread this small does not print well on a home 3D printer;
+[Threads](syntax.md#threads) has the sizes and what to use for printing.
+
 ## Place a file you already have
 
 A list can also bring in a file, such as a Rhino model or an STL mesh, and

@@ -110,6 +110,16 @@ test('the Threads section of fit.md gives the joint the 3d-printing skill gives'
   assert.match(threads, /A screw already placed in a model gives the place, the axis and the size of its hole\. It stays where it is\./);
 });
 
+test('the materials table of fit.md is the table of the 3d-printing skill, row by row', () => {
+  const skillFile = path.resolve(SKILL_FOLDER, '..', '3d-printing', 'references', 'fits-by-material.md');
+  assert.ok(fs.existsSync(skillFile), `the 3d-printing skill has no fits-by-material.md: ${skillFile}`);
+  const ours = table(fs.readFileSync(FIT_FILE, 'utf8'), 'Parts');
+  const theirs = table(fs.readFileSync(skillFile, 'utf8'), 'Parts');
+  assert.deepEqual(ours.header, theirs.header, 'the columns of the materials table differ');
+  assert.deepEqual(ours.rows, theirs.rows, 'a row of the materials table differs between fit.md and fits-by-material.md');
+  assert.ok(ours.rows.some(([parts]) => /TPU/.test(parts)), 'the materials table has no TPU row');
+});
+
 test('the hexagon divisor of fit.md is the square root of 3', () => {
   const text = fs.readFileSync(FIT_FILE, 'utf8').replace(/\s+/g, ' ');
   const divisors = [...text.matchAll(/divided by (\d+\.\d+)|\/ (\d+\.\d+)/g)].map((match) => Number(match[1] ?? match[2]));

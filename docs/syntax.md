@@ -319,6 +319,8 @@ own would build every one.
 | `points` | pairs on one line, or one pair, `arc` or `bezier` per nested line | | An outline measured from the part's position. See [Outlines from points](#outlines-from-points). |
 | `cornerRadius` | one to four numbers with optional units | | Rounds the corners of a rectangle or a square. See [Rounded corners](#rounded-corners). |
 | `turns`, `pitch` | a count; a number with optional unit | | A helix's turns and its rise per turn. See [Helixes](#helixes). |
+| `thread` | a thread size: `M3`, `M3x0.35`, `#4-40`, `1/4-20` | | Makes a circle part a screw thread along its depth: a threaded shank, or the cutter of a threaded hole when it subtracts. See [Threads](#threads). |
+| `thread clearance` | number with optional unit | `0.3mm` on a hole, none on a shank | How much larger across a hole's thread is made, or how much smaller a shank's. See [Threads](#threads). |
 | `radius` | number with optional unit, or nested stations | | One value for both plane axes; sets width and height together and implies `circle` when no shape is named. On a pipe, the pipe's radius. |
 | `height` | number with optional unit | required unless `radius` is given | Along the height axis of the orientation. A square needs only one of `height` and `width`. Not used by pipes. |
 | `width` | number with optional unit | required unless `radius` is given | Along the width axis. Not used by pipes. |
@@ -330,7 +332,7 @@ own would build every one.
 | `filletEdge` | nested `select` and `radius` lines | | Rounds edges of an extruded part or of the solids a select part reads. See [Fillet edges](#fillet-edges). |
 | `chamferEdge` | nested `select` and `distance` lines | | Bevels edges the same way. See [Chamfers](#chamfers). |
 | `curve` | a part name or an object name | | The curve a pipe follows. See [Pipes](#pipes). |
-| `Import` | the path of a file | | Places that file as a block, in place of building a shape. See [Import](#import). |
+| `Import` | the path of a file | | Places that file as a block, in place of building a shape. With `actions: select`, reads a Rhino model's solids for the element to cut. See [Import](#import). |
 | `rotation` | a number of degrees | `0` | Spins an import about its depth axis. Read on an import only. See [Import](#import). |
 | `actions` | `extrude`, `curve`, `pipe`, `revolve` or `select`, then `subtract`, `union` or `inlay`; or step words | `extrude` | See [Actions](#actions). The step words (`select`, `deselect`, `deselectAll`, `offset`, `extrude`, `booleanDifference`, `copy`, `paste`, `changeLayer`, `delete`) run as steps; see [Steps](#steps). |
 | `select` | a target, or nothing | | A step that adds the objects a target names to the selection. Alone under a header, it makes a select part. See [Targets](#targets). |
@@ -553,6 +555,63 @@ to follow:
   once the pipe is built (see [Pipes](#pipes)).
 - A missing radius, turns or rise, zero turns and a zero rise are errors. A unit
   written on `turns` warns and is ignored.
+
+### Threads
+
+`thread` makes a circle part a screw thread along its depth axis: the outside
+of a screw, or the cutter that leaves a threaded hole:
+
+```markdown
+# Element: BooleanDifference
+
+## Block
+
+- width: 20
+- height: 20
+- depth: 10
+
+## Tapped Hole
+
+- thread: M3
+- depth: through
+- actions: subtract
+
+# Element: Boolean
+
+## Screw
+
+- thread: M3
+- depth: 8
+- position: 30, 0
+```
+
+- **Sizes.** ISO metric coarse threads from `M1.6` to `M12` (M1.6, M2, M2.5,
+  M3, M3.5, M4, M5, M6, M8, M10 and M12), and any ISO size with its pitch after
+  an `x`: `M3x0.35`, `M7x1`. Unified inch threads from `#0` to `1/2`: `#4-40`
+  or `4-40`, `#10-32`, `1/4-20`, `1/2-13`. A size with no pitch takes the
+  coarse thread (UNC); `#0` has only the fine one. `UNC` or `UNF` may follow
+  the size. A pitch per inch that is neither the UNC nor the UNF one of its size
+  warns and is made as written. A size the list does not know is an error that
+  names the sizes it knows.
+- **What it makes.** A kept or `union` part is a threaded shank. A `subtract`
+  part is the cutter of a threaded hole: once subtracted, the hole has the
+  thread. The thread is right-handed, with the ISO profile (60-degree flanks),
+  and both ends are cut square.
+- **Size and place.** The thread runs along the depth axis from the profile
+  plane through `position`, for its `depth`; `through`, a negative depth and
+  `positions` work as on any part. With no `radius`, the part takes the thread's
+  outside radius; a `radius` that differs from it warns, and the thread is built
+  from its size. The size carries its own unit, so `M3` is 3 mm in an inch
+  list.
+- **`thread clearance`** is how much larger across a hole's cutter is made, or
+  how much smaller a shank is. Without it a hole takes 0.3 mm and a shank none.
+  A printed hole for a metal screw takes 0.6 mm.
+- **Not with** another shape, or with `curve`, `pipe`, `revolve`, `select` or
+  `inlay`: each is an error. A `filletEdge` or `chamferEdge` on a thread warns
+  and is ignored. `thread clearance` without a thread gives an info line.
+- **Printing.** A thread modeled under about M5 does not print well on an FDM
+  printer. There a printed part gets a heat-set insert hole or a nut pocket, and
+  the bought screw is drawn with its thread.
 
 ### Colors
 
@@ -1437,7 +1496,9 @@ of its own, and the type of its element does not matter:
   `subtract`, `union` and `inlay` are ignored with a warning: an import is
   placed as it is and takes no part in the cuts of its element.
 - **Like any part,** it is owned by its header: a step can select it, and
-  `Screws[1]` is its second instance. One header cannot import and run steps.
+  `Screws[1]` is its second instance. One header cannot import and run steps,
+  except that `actions: select` reads a model as solids (see
+  [A model read as solids](#a-model-read-as-solids)).
 - **The block** is named after its file. Running the list again brings that
   block up to date and adds no second one, so instances an earlier run placed
   change with it. A block of that name that no list made is left alone, and the
@@ -1445,6 +1506,45 @@ of its own, and the type of its element does not matter:
 
 In a linked model, an object on a hidden layer is left out of the box. An object
 that is hidden by itself still counts: a link does not carry that state.
+
+### A model read as solids
+
+An `Import` of a Rhino model with `actions: select` brings the model's closed
+solids into the element as kept solids, in place of a block, so the other parts
+of the element cut and join them. It is for a shape that was drawn by hand and
+cannot be written as a list:
+
+```markdown
+# Element: BooleanDifference
+
+## Front Shell
+
+- Import: kept/front-shell.3dm
+- LayerName: Housing::Front
+- position: 0, 0
+- actions: select
+
+## Screw Hole
+
+- thread: M3
+- depth: through
+- actions: subtract
+```
+
+- **What it reads:** the closed solids of the model (breps and extrusions),
+  converted from the model's units. An object on a hidden layer or hidden by
+  itself is left out. Anything else, such as a surface, a mesh or a block
+  instance, is left out with one warning. A model with no closed solid is an
+  error.
+- **Where it goes:** where a linked model would go, by the center of the box
+  around the solids it reads, with `orientation`, `rotation`, `position`, `offset`
+  and world coordinates. It is placed once: `positions` warns and is ignored.
+- **What it adds:** the solids, after the element's cuts and unions, as plain
+  objects on the part's layer, named after the header. No block is made.
+- **Only a Rhino model** (`.3dm`) can be read this way; any other file is an
+  error. The solids are kept, as a select part's are, so the part belongs in a
+  `Boolean` or `BooleanDifference` element. A `select` line that names a target
+  beside an `Import` is still an error.
 
 This line is not the `Import` route of the `ListModeling` command, which picks
 a list file and runs it (see [Usage](usage.md)).

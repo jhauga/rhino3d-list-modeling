@@ -313,7 +313,9 @@ test('the help names five jobs, the two usage lines of a report, and what a reso
   assert.match(text, /^ {6}--assembly-report \[folder\]\n {27}write a prefilled assembly-report\.md into the folder, or into$/m);
   assert.match(text, /^ {6}--resolve \[folder\] {3}carry out the entries of the folder's assembly-report\.md in a$/m);
   assert.match(text, /with --resolve the default is none, for the AI and for Rhino/);
-  assert.match(text, /with --resolve, how often a script that failed does \(default 2\)/);
+  assert.match(text, /with --resolve, how often lists that failed their checks do \(default 3\)/);
+  assert.match(text, /\n {26}writes the lists of the parts each one changes, and Rhino\n {26}checks them; no part is changed\n/);
+  assert.doesNotMatch(text, /script/i);
   assert.match(text, /^ {2}listModeling --assembly-report shelf {13}writes shelf\/assembly-report\.md to fill in$/m);
   assert.match(text, /^ {2}listModeling --resolve shelf --dry-run {11}shows what resolving shelf's report would do$/m);
   // No line of the help is wider than a terminal of 100 columns.

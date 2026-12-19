@@ -168,6 +168,10 @@ namespace ListModeling.Core.Syntax
           Line(sb, 0, "turns: " + part.Turns.Value.ToString("0.######", CultureInfo.InvariantCulture));
         if (part.Pitch.HasValue)
           Line(sb, 0, "pitch: " + part.Pitch.Value);
+        if (part.Thread != null)
+          Line(sb, 0, "thread: " + part.Thread.Written);
+        if (part.ThreadClearance.HasValue)
+          Line(sb, 0, "thread clearance: " + part.ThreadClearance.Value);
         if (part.DepthThrough)
           Line(sb, 0, "depth:  through");
         else if (part.Depth.HasValue)
@@ -214,6 +218,9 @@ namespace ListModeling.Core.Syntax
         Line(sb, 0, "offset: " + part.Offset);
       if (part.Rotation.HasValue && part.Rotation.Value != 0)
         Line(sb, 0, "rotation: " + RotationText(part.Rotation.Value));
+      // An import read as solids selects what it brings in.
+      if (part.ImportsSolids)
+        Line(sb, 0, "actions: select");
       WriteExtra(sb, part);
     }
 

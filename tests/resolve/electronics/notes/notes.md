@@ -4,43 +4,33 @@ After the first run, `tests/resolve/add-notes.mjs` writes what is below into
 the newest record of the run, as a person would: the bullets of an "Entry N"
 section go under the outcome line of entry N, nested two spaces, and the
 "User Resolved" section goes at the end of the record, with the pictures of
-`img/` copied beside it. Entry 8 gets no note, so the second run lets it wait.
+`img/` copied beside it.
 
-## Entry 2
+## Entry 4
 
 - retry: true
-- do: take the faces of the tab out with the face of the arch it notches, and
-  close the shell from the surface the arch has, as the history shows
-- user-support: a 2-56 screw is placed in mount.3dm on the layer Screws; it
-  stays where it is
-- note: the walls of the mount are as Entry 1 left them
-- history: [tab off by hand](#tab-off-by-hand)
-
-## Entry 7
-
-- user-resolved: true
+- do: start from the housing as it is; put a block in each bottom corner of
+  both shells, beside the side walls, where Entry 3 put no floor boss, with
+  the screw joint of the posts
+- note: the floor bosses stand 0.9 in from the middle, so the corners are free
+- history: [corner blocks by hand](#corner-blocks-by-hand)
 
 ## User Resolved
 
-### Tab off by hand
+### Corner blocks by hand
 
-The tab came off with a split along its foot, and the opening was closed from
-the edges around it.
+A block was drawn in one bottom corner of the front shell and joined, then
+mirrored to the other corner, and the hole of the post was copied into it.
 
 - [split.png](img/split.png)
 - [patched.png](img/patched.png)
 
 ```text
-Command: _DupEdge
-Command: _Join
-2 curves joined into one closed curve.
-Command: _Split
-One polysurface split into 4 pieces.
+Command: _Box
+Command: _BooleanUnion
+1 polysurface joined from 2.
 -- ECHO img/split.png --
-Command: _Delete
-Deleted 3 objects.
-Command: _EdgeSrf
-Command: _Join
-2 surfaces or polysurfaces joined into one closed polysurface.
+Command: _Mirror
+Command: _BooleanUnion
 -- ECHO img/patched.png --
 ```

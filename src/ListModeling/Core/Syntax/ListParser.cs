@@ -1001,6 +1001,20 @@ namespace ListModeling.Core.Syntax
           part.Pitch = ParseMeasure(part, value, "pitch", line, diagnostics);
           break;
 
+        case "thread":
+          ApplyThread(part, value, line, diagnostics);
+          break;
+
+        case "threadclearance":
+          part.ThreadClearance = ParseMeasure(part, value, "thread clearance", line, diagnostics);
+          if (part.ThreadClearance.HasValue && part.ThreadClearance.Value.Value < 0)
+          {
+            part.HasError = true;
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, line,
+              $"Part '{part.DisplayName}': a thread clearance cannot be negative."));
+          }
+          break;
+
         case "import":
           ApplyImport(part, value, line, diagnostics, baseline);
           break;
@@ -1246,6 +1260,12 @@ namespace ListModeling.Core.Syntax
           return true;
         case "pitch":
           part.Pitch = from.Pitch;
+          return true;
+        case "thread":
+          part.Thread = from.Thread;
+          return true;
+        case "threadclearance":
+          part.ThreadClearance = from.ThreadClearance;
           return true;
         case "import":
           part.ImportPath = from.ImportPath;
@@ -1894,6 +1914,22 @@ namespace ListModeling.Core.Syntax
       part.CornerRadii.AddRange(radii);
     }
 
+    /// <summary>A thread size (see ThreadSizes): an error when it cannot be read, a warning when it is unusual.</summary>
+    static void ApplyThread(Part part, string value, int line, List<Diagnostic> diagnostics)
+    {
+      if (value.Length == 0)
+        return;
+      if (!ThreadSizes.TryParse(value, line, out var spec, out var error, out var warning))
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, line, error));
+        return;
+      }
+      if (warning != null)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, line, warning));
+      part.Thread = spec;
+    }
+
     /// <summary>A helix's turns: a plain number, fractions and arithmetic allowed. A unit on it is ignored with a warning.</summary>
     static void ApplyTurns(Part part, string value, int line, List<Diagnostic> diagnostics)
     {
@@ -2259,7 +2295,7 @@ namespace ListModeling.Core.Syntax
       "depth", "thickness", "distance", "length", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
       "actions", "action", "curve", "rail", "select", "deselect", "value", "cornerradius", "cornerradii",
-      "turns", "pitch", "import", "rotation",
+      "turns", "pitch", "import", "rotation", "thread", "threadclearance",
     };
 
     /// <summary>Keys that give a part a shape, a size or a position, which steps do not use.</summary>
@@ -2268,6 +2304,7 @@ namespace ListModeling.Core.Syntax
       "shape", "sides", "height", "width", "radius", "r", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
       "points", "cornerradius", "cornerradii", "turns", "pitch", "positions", "rotation",
+      "thread", "threadclearance",
     };
 
     /// <summary>
@@ -2280,6 +2317,7 @@ namespace ListModeling.Core.Syntax
       "shape", "sides", "height", "width", "radius", "r", "depth", "thickness", "distance", "length",
       "points", "cornerradius", "cornerradii", "turns", "pitch", "curve", "rail",
       "filletedge", "filletedges", "fillet", "fillets", "chamferedge", "chamferedges", "chamfer", "chamfers",
+      "thread", "threadclearance",
     };
 
     /// <summary>Action words that say how a part's geometry is made, which an import does not use.</summary>
@@ -2615,10 +2653,13 @@ namespace ListModeling.Core.Syntax
     /// Decides whether a part that ended up with an Import line is an import, once its
     /// steps are read:
     ///
-    ///   a sequence or a select part, by its own lines, never imports. Steps take nothing
-    ///   from above, so an Import from a header above is passed over. An Import among the
-    ///   header's own lines is noted, and is an error when the part is checked: a header
-    ///   cannot import a file and run steps;
+    ///   a select part whose own lines hold the Import and a select that names no target
+    ///   ("actions: select") imports the file as solids: they are what it selects;
+    ///
+    ///   any other sequence or select part, by its own lines, never imports. Steps take
+    ///   nothing from above, so an Import from a header above is passed over. An Import
+    ///   among the header's own lines is noted, and is an error when the part is checked:
+    ///   a header cannot import a file and run steps;
     ///
     ///   any other part is an import. It builds no shape, so what its own lines say about
     ///   a shape, a size, an edge block or a way to build a part is collected for one info
@@ -2632,6 +2673,15 @@ namespace ListModeling.Core.Syntax
       if (ownSteps)
       {
         var own = VisitedLines(ownLines).LastOrDefault(n => NormalizeKey(n.Key) == "import" && n.Value.Length > 0);
+        bool namesTarget = VisitedLines(ownLines).Any(n =>
+          (NormalizeKey(n.Key) == "select" || NormalizeKey(n.Key) == "value") && n.Value.Length > 0);
+        if (own != null && !part.IsSequence && part.Generator == PartGenerator.Select && !namesTarget)
+        {
+          part.ImportsSolids = true;
+          part.SelectTarget = null;
+          CollectImportUnused(part, ownLines);
+          return;
+        }
         if (own != null)
           part.ImportConflictLine = own.Line;
         part.ImportPath = null;
@@ -2641,7 +2691,12 @@ namespace ListModeling.Core.Syntax
 
       // An action word from above that selects does not make an import a select part.
       part.SelectTarget = null;
+      CollectImportUnused(part, ownLines);
+    }
 
+    /// <summary>What an import's own lines say about a shape, a size, an edge block or a way to build a part, for one info line.</summary>
+    static void CollectImportUnused(Part part, List<Node> ownLines)
+    {
       part.ImportUnused.Clear();
       var seen = new HashSet<string>(StringComparer.Ordinal);
       foreach (var node in VisitedLines(ownLines))
@@ -2771,11 +2826,11 @@ namespace ListModeling.Core.Syntax
             $"Unknown element type '{element.Type}'; parts are built as solids."));
 
         foreach (var part in element.Parts)
-          ValidatePart(part, element.Family, doc.Diagnostics);
+          ValidatePart(part, element.Family, doc.Settings.Units, doc.Diagnostics);
       }
     }
 
-    static void ValidatePart(Part part, ElementFamily family, List<Diagnostic> diagnostics)
+    static void ValidatePart(Part part, ElementFamily family, LengthUnit documentUnits, List<Diagnostic> diagnostics)
     {
       if (part.ImportConflictLine > 0)
       {
@@ -2787,6 +2842,12 @@ namespace ListModeling.Core.Syntax
       if (part.IsSequence)
       {
         ValidateSequence(part, diagnostics);
+        return;
+      }
+
+      if (part.IsImport && part.ImportsSolids)
+      {
+        ValidateImportedSolids(part, family, diagnostics);
         return;
       }
 
@@ -2806,6 +2867,9 @@ namespace ListModeling.Core.Syntax
       var generator = part.Generator;
       var missing = new List<string>();
       bool nonPositive = false;
+
+      if (part.Thread != null || part.ThreadClearance.HasValue)
+        ValidateThread(part, generator, documentUnits, diagnostics);
 
       // A helix has no area, so only a curve part can be one; a select part reads no shape.
       if (part.Shape == PartShape.Helix && generator != PartGenerator.Curve && generator != PartGenerator.Select)
@@ -2973,6 +3037,113 @@ namespace ListModeling.Core.Syntax
         break;
       }
       part.Actions.Clear();
+
+      if (part.ImportUnused.Count > 0)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
+          $"Part '{part.DisplayName}' imports a file, so {JoinWords(part.ImportUnused)} {(part.ImportUnused.Count > 1 ? "are" : "is")} not used."));
+    }
+
+    /// <summary>
+    /// A thread is built on an extruded circle part, along its depth axis. It makes the part
+    /// a circle, and gives it the thread's major radius when no radius is written; a written
+    /// radius that differs from the size warns, because the thread is built from its size.
+    /// </summary>
+    static void ValidateThread(Part part, PartGenerator generator, LengthUnit documentUnits, List<Diagnostic> diagnostics)
+    {
+      var spec = part.Thread;
+      if (spec == null)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,
+          $"Part '{part.DisplayName}': 'thread clearance' is only read with a thread."));
+        return;
+      }
+      if (generator != PartGenerator.Extrude)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': a thread is built on an extruded circle; it does not go with 'actions: {generator.ToString().ToLowerInvariant()}'."));
+        return;
+      }
+      if (part.ShapeSet && part.Shape != PartShape.Circle)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': a thread is round; write 'shape: circle' or leave the shape out."));
+        return;
+      }
+      part.Shape = PartShape.Circle;
+      if (part.Role == PartRole.Inlay)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': a thread is a kept or union part (a threaded shank) or a subtract part (the cutter of a threaded hole), not an inlay."));
+        return;
+      }
+
+      var majorRadius = new Measure(spec.Major.Value / 2, spec.Major.Unit);
+      if (!part.Width.HasValue && !part.Height.HasValue)
+      {
+        part.Width = majorRadius;
+        part.Height = majorRadius;
+      }
+      else if (part.Width.HasValue)
+      {
+        double written = Meters(part.Width.Value, documentUnits);
+        double size = Meters(majorRadius, documentUnits);
+        if (!double.IsNaN(written) && !double.IsNaN(size) && Math.Abs(written - size) > 0.01 * size)
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+            $"Part '{part.DisplayName}': radius {part.Width.Value} differs from the major radius of {spec.Written}, {majorRadius}; the thread is built from its size."));
+      }
+
+      if (part.EdgeBlocks.Count > 0)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': {EdgeKeys(part)} {(EdgeKinds(part) > 1 ? "do nothing on a thread; they are" : "does nothing on a thread; it is")} ignored."));
+    }
+
+    /// <summary>A length in meters; a number without a unit takes the document's, and NaN when that is not known.</summary>
+    static double Meters(Measure measure, LengthUnit documentUnits)
+      => measure.Value * Units.MetersPerUnit(measure.Unit == LengthUnit.Model ? documentUnits : measure.Unit);
+
+    /// <summary>
+    /// An import read as solids takes a Rhino model, whose closed solids become kept solids
+    /// of the element. It builds no shape, so what its own lines say about one gives an
+    /// info line, as for any import. Its solids are kept, as a select part's are, so a
+    /// role word is an error. Positions warn and are ignored, as on a select part. It
+    /// cannot be in an element that only unions or makes surfaces, as a select part cannot.
+    /// </summary>
+    static void ValidateImportedSolids(Part part, ElementFamily family, List<Diagnostic> diagnostics)
+    {
+      var kind = ImportFiles.KindOf(part.ImportPath);
+      if (!kind.HasValue)
+      {
+        part.HasError = true;
+        return;
+      }
+      if (kind.Value != ImportKind.Model)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.ImportLine,
+          $"Part '{part.DisplayName}': an Import read as solids, with 'actions: select', takes a Rhino model (.3dm); \"{ImportFiles.FileName(part.ImportPath)}\" is not one."));
+        return;
+      }
+
+      if (part.Role != PartRole.Keep)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}': 'select, {part.Role.ToString().ToLowerInvariant()}' is planned; an Import read as solids keeps them, for the other parts of the element to cut or join."));
+      }
+
+      if (family == ElementFamily.Union || family == ElementFamily.Surface)
+      {
+        part.HasError = true;
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, part.Line,
+          $"Part '{part.DisplayName}' reads a file as solids, which are kept; put it in a Boolean or BooleanDifference element."));
+      }
+
+      if (part.Positions.Count > 0)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.Line,
+          $"Part '{part.DisplayName}': positions are ignored on an Import read as solids; it is placed once, at its position."));
 
       if (part.ImportUnused.Count > 0)
         diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, part.Line,

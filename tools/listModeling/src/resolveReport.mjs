@@ -3,14 +3,17 @@
 // The report is read first, every file it names is looked for, and what a run would write
 // is checked. Everything that is wrong is listed at once, before anything is started.
 // Then one Rhino is started for the whole run. For each entry that is not resolved yet,
-// Rhino measures the assembly and the parts, the AI tool answers with a Python script,
-// the script is judged and run in Rhino, and what failed goes back to the AI for another
-// try. A part that changed is backed up and replaced by the script in Rhino. The run
-// keeps a record of itself beside the report, and marks each finished entry in the report.
+// Rhino measures the assembly and the parts and builds the list each part starts from, the
+// AI tool answers with lists, and each list is checked: ListCheck, a build in Rhino out of
+// sight, a comparison with the part, and the parts placed together. What failed goes back
+// to the AI for another try; lists that pass are written into the output folder. No part
+// is changed. The run keeps a record of itself beside the report, and marks each finished
+// entry in the report with the lists it wrote.
 
 import path from 'node:path';
 
-import { REPORT_FILE_NAME, checkWrites, findPaths, isInside, parseReport, problemLines } from './assemblyReport.mjs';
+import { REPORT_FILE_NAME, checkWrites, findPaths, parseReport, problemLines } from './assemblyReport.mjs';
+import { checkList, locateChecker } from './check.mjs';
 import { USAGE } from './cli.mjs';
 import { EXIT, ToolError, runError, usageError } from './errors.mjs';
 import { loadRhino3dm, readAssemblyLinks } from './prepare/model3dm.mjs';
@@ -30,11 +33,12 @@ import {
   timeLimitText,
 } from './resolve.mjs';
 import { changedSince, fateOf, lastTry, readRecords, retryContext } from './resolveNotes.mjs';
-import { buildResolvePrompt, buildResolveRepairPrompt, loadResolveReference, shownPath } from './resolvePrompt.mjs';
+import { judgeBuild, judgeCompare, judgePlace, readResolveAnswer } from './resolveAnswer.mjs';
+import { frozenCopyPath, listFileName, outputFolder } from './resolveLists.mjs';
+import { assemblyMayChange, buildResolvePrompt, buildResolveRepairPrompt, loadResolveReference, shownPath } from './resolvePrompt.mjs';
 import { RECORD_FOLDER_NAME, RESOLUTION_FILE_NAME, addMarker, markerText, recordStamp, resolutionText } from './resolveRecord.mjs';
 import { SESSION_VARIABLE, findRhino, rhinoSourceText } from './rhino.mjs';
 import { backupStamp, sessionCommand, startSession } from './rhinoSession.mjs';
-import { guardScript, refusedText, takeScript } from './script.mjs';
 import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable } from './tools/index.mjs';
 
 // The line above and below the prompt in a dry run.
@@ -70,7 +74,11 @@ export async function resolveReport(flags, saved, io) {
   // ---- the report -----------------------------------------------------------------------
   const read = await readReport(flags.resolve, io);
   read.notes.forEach(note);
-  if (read.problems.length > 0 && !flags.dryRun) throw usageError(problemsText(read));
+  if (flags.dryRun) {
+    for (const problem of read.listProblems) note(`${problem} A real run stops on it.`);
+  } else if (read.problems.length > 0 || read.listProblems.length > 0) {
+    throw usageError(problemsText({ file: read.file, problems: [...read.problems, ...read.listProblems] }));
+  }
 
   // ---- what the run uses ------------------------------------------------------------------
   const settings = settle({ flags, report: read.report.settings, saved, reportFile: read.file, findProgram: io.findProgram });
@@ -82,6 +90,8 @@ export async function resolveReport(flags, saved, io) {
   const effort = settings.effort.value === undefined ? {} : adapter.effort(settings.effort.value);
   if (effort.note) note(effort.note);
   const rhino = findRhino({ env: io.env, platform: io.platform, cwd: io.cwd, fs: io.fs, queryRegistry: io.queryRegistry, option: '--resolve' });
+  // Every list is read by the parser before Rhino builds it: a resolve run needs the checker.
+  const checker = locateChecker({ findProgram: io.findProgram, fs: io.fs, toolDir: io.toolDir ?? TOOL_DIR, checkerDll: io.checkerDll });
 
   const started = (io.now ?? (() => new Date()))();
   const stamp = recordStamp(started);
@@ -95,7 +105,13 @@ export async function resolveReport(flags, saved, io) {
   // by hand.
   const fates = planFates(left, read, show, io, paths);
   const toRun = left.filter((entry) => fates.get(entry.number).fate === 'run' || fates.get(entry.number).fate === 'retry');
-  const run = { flags, read, settings, adapter, program, model, effort, rhino, started, stamp, recordFolder, left, toRun, fates, show, paths, io, say, note };
+  const output = outputFolder(read.found.output, io.cwd);
+  const run = {
+    flags, read, settings, adapter, program, model, effort, rhino, checker, output, started, stamp, recordFolder, left, toRun, fates, show, paths, io, say, note,
+    // The name each part's list has in this run, the lists written so far, the placements
+    // measured before a change, and the frozen copies written for the entry at hand.
+    listNames: new Map(), written: new Map(), baselines: new Map(), frozenWritten: [], frozenByPath: new Map(), preview: null, pendingPreview: null,
+  };
 
   if (flags.dryRun) {
     io.stdout.write(dryRunText(run));
@@ -123,11 +139,13 @@ export async function resolveReport(flags, saved, io) {
     );
   }
   if (rhino.program === null) throw usageError(rhino.message);
+  if (!checker.ok) throw usageError(`${checker.note.replace(/^The list is not checked: /, 'The lists cannot be checked: ')}
+A resolve run reads every list with the parser before Rhino builds it.`);
 
   // A tool that is not signed in fails every call. That is found out before Rhino starts.
   const signIn = await checkSignIn({ adapter, program }, { env: io.env, platform: io.platform, startProgram: io.startProgram });
   if (signIn.known && !signIn.signedIn) {
-    throw runError(`${adapter.name} is not signed in, so it cannot write the scripts. Nothing was started.\n${signIn.help}`);
+    throw runError(`${adapter.name} is not signed in, so it cannot write the lists. Nothing was started.\n${signIn.help}`);
   }
   run.reference = loadResolveReference({ fs: io.fs, toolDir: io.toolDir });
 
@@ -152,13 +170,14 @@ export async function resolveReport(flags, saved, io) {
         process: settings.process,
       },
       rhino: run.session?.ready?.rhino,
+      output: outputWords(output, read.folder, run),
       stopped: book.stopped,
       entries: book.records,
     });
     io.fs.writeFileSync(book.file, text, 'utf8');
   };
 
-  say(`The record of the run, with every prompt and script, is kept in ${recordFolder}`);
+  say(`The record of the run, with every prompt and answer, is kept in ${recordFolder}`);
 
   // ---- Ctrl+C -------------------------------------------------------------------------------
   // The first Ctrl+C stops the run at the step it is on: an AI call is stopped (the start
@@ -191,7 +210,7 @@ async function carryOut(run, book) {
   const isStopped = () => run.stop.requested;
 
   // ---- Rhino ------------------------------------------------------------------------------
-  say(`Starting Rhino (${rhino.program}). It works on the parts out of sight, so its window stays empty until the run ends.`);
+  say(`Starting Rhino (${rhino.program}). It reads the parts and builds the lists out of sight, so its window stays empty until the run ends.`);
   const limitMs = settings.timeoutSeconds * 1000;
   const session = await startSession(
     {
@@ -232,6 +251,10 @@ async function carryOut(run, book) {
     }
     session.end();
     throw runError(problem.unreadable ? `What Rhino wrote when it started could not be read: ${problem.unreadable}.` : 'Rhino ended before its script was ready.');
+  }
+  if (session.ready?.pluginLoaded === false) {
+    await session.stop({ close: true });
+    throw runError(`${session.ready.pluginProblem || 'The List Modeling plugin is not loaded in Rhino.'} A resolve run builds every list with it.`);
   }
 
   // ---- the entries --------------------------------------------------------------------------
@@ -283,11 +306,11 @@ async function carryOut(run, book) {
 
       if (record.outcome === 'done' || record.outcome === 'done with hand steps') {
         // The marker goes into the report at once, so that a run that stops later has not lost it.
-        const marker = markerText({ when: (io.now ?? (() => new Date()))(), stamp, handSteps: record.outcome !== 'done' });
+        const marker = markerText({ when: (io.now ?? (() => new Date()))(), stamp, handSteps: record.outcome !== 'done', lists: record.listNames });
         reportText = addMarker(reportText, entry, marker, markers);
         markers += 1;
         writeWhole(read.file, reportText, io.fs);
-        done.push(`Entry ${entry.number} (${record.master}${record.issues[0] ? `, "${record.issues[0]}"` : ''}): ${record.said.join(' ') || 'done'}`);
+        done.push(`Entry ${entry.number} (${record.master}${record.issues[0] ? `, "${record.issues[0]}"` : ''}): ${record.said.join(' ') || 'done'} Lists: ${record.listNames.join(', ')}.`);
       }
       book.keep();
     }
@@ -300,8 +323,19 @@ async function carryOut(run, book) {
     } else if (session.hasEnded()) {
       session.end();
     } else {
-      const ended = await session.stop({ close: flags.close, open: read.found.assembly.path });
-      say(ended.closed ? 'Rhino was closed.' : `Rhino stays open with the assembly (process id ${session.pid}).`);
+      // What the window shows when the run ends: the assembly as the new lists build it, a
+      // preview, or the assembly as it is. No part was changed either way.
+      const shown = run.preview ?? read.found.assembly.path;
+      if (!flags.close) {
+        await noteInRhino(
+          run.preview
+            ? 'The run has ended. This is a preview: the assembly as the new lists build it. No part was changed; the lists are in the output folder.'
+            : 'The run has ended. No part was changed; the lists are in the output folder.',
+          run,
+        );
+      }
+      const ended = await session.stop({ close: flags.close, open: shown });
+      say(ended.closed ? 'Rhino was closed.' : `Rhino stays open with ${run.preview ? 'a preview of the assembly as the new lists build it' : 'the assembly'} (process id ${session.pid}).`);
     }
     book.keep();
   }
@@ -311,11 +345,13 @@ async function carryOut(run, book) {
   const finished = count('done', 'done with hand steps', 'done by hand');
   const waiting = count('waiting');
   const skipped = count('skipped');
+  const written = book.records.flatMap((record) => record.listNames ?? []);
   say(
     `Done: ${finished} of ${left.length} ${left.length === 1 ? 'entry' : 'entries'}; ${count('done with hand steps')} with steps left for a person; ` +
       `${left.length - finished - waiting} not done.` +
       `${waiting > 0 ? ` ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for notes that ask for a retry.` : ''}` +
-      `${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} resolved before and skipped.` : ''} The record is ${book.file}`,
+      `${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} resolved before and skipped.` : ''}` +
+      `${written.length > 0 ? ` Lists written to ${run.output}: ${[...new Set(written)].join(', ')}.` : ' No list was written.'} The record is ${book.file}`,
   );
   io.stdout.write(`${book.file}\n`);
   if (halt !== null) throw runError(halt.message);
@@ -425,17 +461,22 @@ class Halt extends Error {
   }
 }
 
-// One entry: the survey, then a script from the AI and a run of it in Rhino, again after
-// each failure for as many rounds as are allowed. A script that gives up (context.cannot
-// without final) gets one more round, which asks for another way; a second give-up, or one
-// with final, ends the entry. What came of it is written into `record`.
+// One entry: the survey, which builds each part's starting list, then lists from the AI,
+// checked in Rhino, again after each failed check for as many rounds as are allowed. An
+// answer that gives up gets one more round, which asks for another way; a second give-up
+// ends the entry. Only lists that pass every check are written. What came of it is written
+// into `record`.
 async function resolveEntry(entry, record, done, run) {
-  const { read, settings, adapter, program, model, effort, session, io, say, note, show, paths } = run;
+  const { read, settings, adapter, program, model, effort, io, say, note, show, paths } = run;
   const total = read.found.entries.length;
   const fate = run.fates?.get(entry.number);
   const retry = fate?.fate === 'retry' ? retryContext(fate.found, { reportFolder: read.folder, fs: io.fs, paths }) : null;
   const assembly = read.found.assembly.path;
-  Object.assign(record, { said: [], handSteps: [], written: [], placed: [], replaced: [], prompts: [], scripts: [], failures: [], ai: { calls: 0, ms: 0 } });
+  const builtFolder = paths.join(run.recordFolder, 'built', `entry-${entry.number}`);
+  Object.assign(record, {
+    said: [], handSteps: [], starting: [], lists: [], listNames: [], checks: [], fits: [], frozen: [], prompts: [], answers: [], failures: [],
+    ai: { calls: 0, ms: 0 }, built: `built/entry-${entry.number}/`,
+  });
 
   say('');
   say(`Entry ${entry.number} of ${total}: ${record.master}, "${record.issues[0] ?? 'no issue is written'}".`);
@@ -447,33 +488,81 @@ async function resolveEntry(entry, record, done, run) {
     // affected parts open asks Rhino what the assembly links now.
     let linked = [];
     if (entry.affected.kind === 'unknown') {
-      const first = await sendToRhino({ kind: 'survey', assembly, parts: [] }, 'measure the assembly', run);
+      const first = await sendToRhino({ kind: 'survey', assembly, parts: [], coverage: false }, 'measure the assembly', run);
       linked = unique(first.assembly.placements.filter((placement) => placement.linked !== false && placement.file).map((placement) => placement.file), run);
     }
     const plan = planEntry(entry, linked, run);
 
-    // ---- the survey ---------------------------------------------------------------------------
-    say(`Rhino measures the assembly and ${plan.surveyParts.length === 1 ? '1 part' : `${plan.surveyParts.length} parts`}.`);
-    const survey = await sendToRhino({ kind: 'survey', assembly, parts: plan.surveyParts, views: { folder: staging, master: entry.masterPath } }, 'measure the models', run);
+    // ---- the survey: the parts, their starting lists and what those build -------------------
+    const lists = {};
+    for (const [file, list] of plan.reportLists) {
+      try {
+        lists[file] = { text: io.fs.readFileSync(list.path, 'utf8'), folder: paths.dirname(list.path) };
+      } catch (error) {
+        note(`the list ${list.written} could not be read, so ${show(file)} starts from the list it carries: ${error.message}`);
+      }
+    }
+    const measured = plan.surveyParts.filter((file) => exists(file, io.fs));
+    say(`Rhino measures the assembly and ${measured.length === 1 ? '1 part' : `${measured.length} parts`}, and builds the list each part starts from.`);
+    const survey = await sendToRhino(
+      { kind: 'survey', assembly, parts: measured, lists, coverage: true, coverageFolder: paths.join(builtFolder, 'coverage'), views: { folder: staging, master: exists(entry.masterPath, io.fs) ? entry.masterPath : null } },
+      'measure the models and build their lists',
+      run,
+    );
     if (survey.viewProblem) note(`the views could not be captured, so the AI works from numbers alone: ${lastLine(survey.viewProblem)}`);
+
+    const starting = {};
+    const coverage = {};
+    for (const file of plan.changeable) {
+      const earlier = run.written.get(fileKey(file, run));
+      if (earlier) {
+        starting[file] = { source: 'earlier', text: earlier.text };
+        coverage[file] = { build: { errors: [] }, compare: { objects: [] } };
+        record.starting.push(`${show(file)}: the list ${earlier.name}, which an earlier entry of this run wrote`);
+        continue;
+      }
+      const part = survey.parts?.[file];
+      const list = part?.list ?? { source: 'none', text: '' };
+      starting[file] = { source: list.source, text: list.text ?? '' };
+      record.starting.push(startingWords(show(file), list, part?.coverage));
+    }
+    const frozen = frozenSuggestions(plan.changeable, survey, coverage, run);
+
+    // The lists of the parts this entry does not change, for the AI to open when a change reaches them.
+    const otherLists = [];
+    for (const file of measured) {
+      if (plan.changeable.some((other) => sameFile(other, file, run))) continue;
+      const text = survey.parts?.[file]?.list?.text ?? '';
+      if (!text.trim()) continue;
+      const name = `${paths.basename(file, paths.extname(file))}.list.md`;
+      io.fs.writeFileSync(paths.join(staging, name), text, 'utf8');
+      otherLists.push({ part: show(file), file: adapter.files === 'at-names' ? `@${name}` : adapter.files === 'attached' ? name : paths.join(staging, name), name });
+    }
 
     const parts = {
       reference: run.reference,
       reportFolder: read.folder,
+      importFolder: run.output,
       report: { fileName: paths.basename(read.file), text: read.text },
+      goal: read.report.settings.goal?.value ?? '',
+      printed: read.report.settings.printedParts,
       entry,
       total,
       assemblyPath: assembly,
+      masterOutside: plan.masterOutside,
       survey,
       changeable: plan.changeable,
-      others: plan.others,
+      starting,
+      coverage,
+      frozen,
+      otherLists,
       newPartFolder: plan.newPartFolder,
       files: adapter.files,
       done,
       process: settings.process,
       platform: io.platform,
     };
-    const viewNames = (survey.views ?? []).map((view) => paths.basename(view));
+    const viewNames = [...(survey.views ?? []).map((view) => paths.basename(view)), ...otherLists.map((list) => list.name)];
 
     // ---- a retry: the notes, the pictures beside the views, and what changed since ------------
     if (retry !== null) {
@@ -494,27 +583,22 @@ async function resolveEntry(entry, record, done, run) {
       }
       const changes = retry.survey?.parts ? changedSince(retry.survey.parts, shownParts(survey.parts, show)) : null;
       parts.retry = { ...retry, pictureFiles, changes };
-      // The notes go on in this record, without the retry line, with the histories they link
-      // and their pictures, so that this record holds what a person edits next.
       record.notesUsed = { from: retry.record, notes: retry.notes, histories: retry.histories };
       copyNotePictures(retry, run);
-      say(
-        `Entry ${entry.number} is tried again with the notes in ${retry.record}` +
-          `${pictureFiles.length > 0 ? `, and ${pictureFiles.length} ${pictureFiles.length === 1 ? 'picture' : 'pictures'}` : ''}.`,
-      );
+      say(`Entry ${entry.number} is tried again with the notes in ${retry.record}${pictureFiles.length > 0 ? `, and ${pictureFiles.length} ${pictureFiles.length === 1 ? 'picture' : 'pictures'}` : ''}.`);
     }
 
     // ---- the tries ------------------------------------------------------------------------------
     const tries = settings.repairRounds + 1;
-    let script = null;
     let wrong = [];
-    let lastScript = null;
-    // Set when the script before gave up and the run asks once more for another way.
+    let lastAnswer = '';
+    let extraViews = [];
+    // Set when the answer before gave up and the run asks once more for another way.
     let gaveUp = null;
     let askedAgain = false;
     for (let attempt = 1; attempt <= tries; attempt += 1) {
       record.tries = attempt;
-      const prompt = attempt === 1 ? buildResolvePrompt(parts) : buildResolveRepairPrompt({ ...parts, script, wrong, gaveUp });
+      const prompt = attempt === 1 ? buildResolvePrompt(parts) : buildResolveRepairPrompt({ ...parts, answer: lastAnswer, wrong, gaveUp, extraViews });
       gaveUp = null;
       // The prompt is kept before it is sent, so that a call that never ends still leaves
       // what it was asked.
@@ -523,15 +607,12 @@ async function resolveEntry(entry, record, done, run) {
       record.prompts.push(promptName);
       // What Rhino measured before the try, which a retry of the entry compares with. The
       // parts go by their path from the folder of the report: no path of this machine.
-      io.fs.writeFileSync(
-        paths.join(run.recordFolder, `entry-${entry.number}.try-${attempt}.survey.json`),
-        `${JSON.stringify({ parts: shownParts(survey.parts, show) }, null, 1)}\n`,
-        'utf8',
-      );
-      say(`Asking ${adapter.name} for a script (try ${attempt} of ${tries}).`);
-      await noteInRhino(`Entry ${entry.number} of ${total}: ${adapter.name} is writing a script (try ${attempt} of ${tries}). The terminal shows how long it has worked.`, run);
+      io.fs.writeFileSync(paths.join(run.recordFolder, `entry-${entry.number}.try-${attempt}.survey.json`), `${JSON.stringify({ parts: shownParts(survey.parts, show) }, null, 1)}\n`, 'utf8');
+      say(`Asking ${adapter.name} for the lists (try ${attempt} of ${tries}).`);
+      await noteInRhino(`Entry ${entry.number} of ${total}: ${adapter.name} is writing the lists (try ${attempt} of ${tries}). The terminal shows how long it has worked.`, run);
       if (run.stop.requested) throw new Halt(STOPPED_TEXT);
-      const command = adapter.build({ prompt, staging: { folder: staging }, files: viewNames, model: model?.sent, effort: effort.value, extraArgs: extraArguments(io.env, io.platform) });
+      const files = [...viewNames, ...extraViews.map((view) => paths.basename(view))];
+      const command = adapter.build({ prompt, staging: { folder: staging }, files, model: model?.sent, effort: effort.value, extraArgs: extraArguments(io.env, io.platform) });
       const answer = await askAiTool(
         { adapter, program, command, model, timeoutSeconds: settings.timeoutSeconds },
         { env: io.env, platform: io.platform, startProgram: io.startProgram, fs: io.fs, say, waitNotes: io.waitNotes, stallMs: io.stallMs },
@@ -541,92 +622,54 @@ async function resolveEntry(entry, record, done, run) {
       if (typeof answer.details?.costUsd === 'number') record.ai.costUsd = (record.ai.costUsd ?? 0) + answer.details.costUsd;
       say(answeredText(adapter.name, answer));
 
-      const failed = (texts, shown) => {
-        wrong = texts;
-        record.failures.push({ try: attempt, text: texts.join('\n\n') });
-        say(shown);
-      };
+      lastAnswer = answer.text;
+      const answerName = `entry-${entry.number}.try-${attempt}.answer.md`;
+      io.fs.writeFileSync(paths.join(run.recordFolder, answerName), answer.text, 'utf8');
+      record.answers.push(answerName);
 
-      const taken = takeScript(answer.text);
-      if (taken.problem) {
-        script = null;
-        const kept = `entry-${entry.number}.try-${attempt}.answer.md`;
-        io.fs.writeFileSync(paths.join(run.recordFolder, kept), answer.text, 'utf8');
-        record.scripts.push(kept);
-        failed([taken.problem], `The answer held no script. It is kept as ${kept}.`);
-        continue;
-      }
-      script = taken.script;
-      // Every script is kept as it comes, under the number of its try.
-      lastScript = `entry-${entry.number}.try-${attempt}.py`;
-      io.fs.writeFileSync(paths.join(run.recordFolder, lastScript), script, 'utf8');
-      record.scripts.push(lastScript);
+      const taken = readResolveAnswer(answer.text, { listFor: plan.listFor, partFor: plan.partFor, show });
+      // What the AI said is kept from every try; the steps it leaves only from the one whose lists are written.
+      record.said = taken.said;
 
-      const judged = guardScript(script);
-      if (!judged.ok) {
-        failed([refusedText(judged)], refusedText(judged));
-        continue;
-      }
-
-      // The script runs from a file named after its entry, which is the name a traceback
-      // of it carries.
-      const scriptFile = paths.join(session.folder, `entry-${entry.number}.py`);
-      io.fs.writeFileSync(scriptFile, script, 'utf8');
-      const reply = await sendToRhino(
-        { kind: 'entry', entry: entry.number, script: scriptFile, assembly, master: entry.masterPath, parts: plan.requestParts, mayChange: plan.mayChange, newPartFolder: plan.newPartFolder },
-        'run the script',
-        run,
-      );
-      record.said = reply.said ?? [];
-      record.handSteps = reply.handSteps ?? [];
-
-      if (reply.outcome === 'done') {
-        record.outcome = record.handSteps.length > 0 ? 'done with hand steps' : 'done';
-        record.written = (reply.written ?? []).map((file) => ({
-          path: show(file.path),
-          backup: file.backup ? show(file.backup) : '',
-          before: reply.changes?.[file.path]?.before,
-          after: reply.changes?.[file.path]?.after,
-        }));
-        record.placed = (reply.placed ?? []).map((placed) => `${show(placed.part)}${placed.layer ? ` on the layer ${placed.layer}` : ''}`);
-        record.replaced = (reply.replaced ?? []).map((swap) => `${show(swap.new)} where ${show(swap.old)} was, ${swap.count === 1 ? '1 placement' : `${swap.count} placements`}`);
-        say('Rhino ran the script: done.');
-        for (const line of record.said) say(`  ${line}`);
-        for (const step of record.handSteps) say(`  A step left for a person: ${step}`);
-        for (const file of reply.written ?? []) say(file.backup ? `Replaced ${file.path} (backup: ${file.backup}).` : `Made ${file.path}.`);
-        break;
-      }
-      if (reply.outcome === 'cannot') {
-        const reason = reply.reason ?? '';
-        // One more round, once, when the script did not say that nothing can work.
-        if (reply.final !== true && !askedAgain && attempt < tries) {
+      if (taken.cannot !== null) {
+        const reason = taken.cannot;
+        // One more round, once, when there is a round left.
+        if (!askedAgain && attempt < tries) {
           askedAgain = true;
-          gaveUp = { reason, said: reply.said ?? [] };
-          wrong = [`The script gave up: ${reason || 'no reason given'}`];
+          gaveUp = { reason, said: taken.said };
+          wrong = [`The answer gave up: ${reason || 'no reason given'}`];
           record.failures.push({ try: attempt, text: reason || 'no reason given', gaveUp: true });
-          say(`Rhino ran the script, which gave up: ${reason || 'no reason given'}. Asking once more for a script that takes another way.`);
+          say(`The answer gives up: ${reason || 'no reason given'}. Asking once more for another way.`);
           continue;
         }
         Object.assign(record, { outcome: 'could not be done', reason });
-        say(`Rhino ran the script, which says the entry cannot be done: ${reason || 'no reason given'}`);
+        say(`The answer says the entry cannot be done: ${reason || 'no reason given'}`);
         break;
       }
-      const texts = [...(reply.error ? [reply.error] : []), ...(reply.checks ?? []).filter((check) => !(reply.error ?? '').includes(check))];
-      // What is said is the error itself, which is the last line of a traceback.
-      const told = reply.error ? lastLine(reply.error) : reply.reason || texts[0] || '';
-      failed(texts.length > 0 ? texts : [reply.reason || 'The script failed.'], `Rhino ran the script: it failed. ${told}`.trim());
+
+      const checked = await checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, survey }, run);
+      record.checks = checked.lines;
+      record.fits = checked.fits;
+      if (checked.problems.length === 0) {
+        record.handSteps = [...taken.handSteps];
+        writeLists(taken, checked, { entry, plan, record }, run);
+        record.outcome = record.handSteps.length > 0 ? 'done with hand steps' : 'done';
+        say(`The lists passed every check: ${record.listNames.join(', ')}, written to ${run.output}.`);
+        for (const line of record.said) say(`  ${line}`);
+        for (const step of record.handSteps) say(`  A step left for a person: ${step}`);
+        break;
+      }
+      wrong = checked.problems;
+      extraViews = checked.views;
+      record.failures.push({ try: attempt, text: checked.problems.join('\n\n') });
+      say(`The lists failed ${checked.problems.length === 1 ? 'a check' : `${checked.problems.length} checks`}: ${firstLine(checked.problems[0])}`);
     }
 
-    // The script that ran last is the script of the entry.
-    if (lastScript !== null && record.scripts.at(-1) === lastScript) {
-      const final = `entry-${entry.number}.py`;
-      io.fs.renameSync(paths.join(run.recordFolder, lastScript), paths.join(run.recordFolder, final));
-      record.scripts[record.scripts.length - 1] = final;
-    }
     if (record.outcome === undefined) {
-      // Every try ran and failed. "not done" is kept for a run that was stopped or ended.
-      Object.assign(record, { outcome: 'failed', reason: lastLine(wrong[0] ?? '') });
-      say(`Entry ${entry.number} failed after ${record.tries} ${record.tries === 1 ? 'try' : 'tries'}. Its scripts are in ${run.recordFolder}`);
+      // Every try was checked and failed. "not done" is kept for a run that was stopped or ended.
+      Object.assign(record, { outcome: 'failed', reason: firstLine(wrong[0] ?? '') });
+      record.lists.push(`not written: the last try still failed its checks (see "what went wrong" below)`);
+      say(`Entry ${entry.number} failed after ${record.tries} ${record.tries === 1 ? 'try' : 'tries'}. Its answers and what was built are in ${run.recordFolder}`);
     }
   } finally {
     try {
@@ -635,6 +678,325 @@ async function resolveEntry(entry, record, done, run) {
       // A folder that stays behind in the temporary folder harms nothing.
     }
   }
+}
+
+/**
+ * The checks of one answer, in order, each only when the ones before passed: its form, the
+ * frozen copies it imports, ListCheck, a build in Rhino, the comparison of each built part
+ * with the part it replaces, and the parts placed together with their overlaps and fits.
+ *
+ * @returns {Promise<{ problems: string[], lines: string[], fits: string[], views: string[], built: Map<string, string> }>}
+ */
+async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, survey }, run) {
+  const { io, paths, show } = run;
+  const lines = [];
+  const built = new Map();
+  const result = (problems, more = {}) => ({ problems, lines, fits: [], views: [], built, ...more });
+
+  if (taken.problems.length > 0) {
+    lines.push(`form: ${taken.problems.length === 1 ? '1 problem' : `${taken.problems.length} problems`}`);
+    return result(taken.problems);
+  }
+  lines.push('form: passed');
+
+  // ---- frozen copies the lists import ---------------------------------------------------------
+  for (const list of taken.lists) {
+    for (const wanted of keptImports(list.text)) {
+      const suggestion = (run.frozenByPath ?? new Map()).get(wanted.toLowerCase());
+      const target = paths.join(run.output, ...wanted.split('/'));
+      if (!suggestion || exists(target, io.fs)) continue;
+      const reply = await sendToRhino({ kind: 'freeze', part: suggestion.part, object: { name: suggestion.name, layer: suggestion.layer }, out: target }, 'write a frozen copy', run);
+      run.frozenWritten.push(`${wanted}: ${suggestion.object} of ${show(suggestion.part)}, alone, where it is${reply.out ? '' : ''}`);
+    }
+  }
+
+  // Each part a list of this run builds (an earlier entry's list, or one of this answer) is
+  // imported by the checks as the model built from that list: a person builds the parts from
+  // their lists before an assembly list places them, and an Import centers a part by its box,
+  // so a part that grows on one side lands where its new box puts it. A new part, which has
+  // no model yet, can only be imported so.
+  const assemblyPath = run.read.found.assembly.path;
+  const tryFolder = paths.join(builtFolder, `try-${attempt}`);
+  const outs = new Map(taken.lists.map((list) => [fileKey(list.part, run), paths.join(tryFolder, `${paths.basename(list.part, paths.extname(list.part))}.3dm`)]));
+  const earlierStandIns = new Map();
+  for (const [key, written] of run.written) if (written.built && !written.assembly) earlierStandIns.set(key, written.built);
+  const drawn = new Map(earlierStandIns);
+  for (const list of taken.lists) if (!sameFile(list.part, assemblyPath, run)) drawn.set(fileKey(list.part, run), outs.get(fileKey(list.part, run)));
+
+  // ---- ListCheck --------------------------------------------------------------------------------
+  const problems = [];
+  const notFound = /^Import: "(.+)" was not found\.$/;
+  for (const list of taken.lists) {
+    const check = await checkList(list.text, run.checker, { startProgram: io.startProgram, env: io.env, platform: io.platform }, { baseFolder: run.output });
+    if (!check.ok) throw new Halt(`${check.note} A resolve run cannot go on without the checker.`);
+    const errors = check.errors.filter((error) => {
+      const missing = notFound.exec(error.message);
+      return !(missing && drawn.has(fileKey(missing[1], run)));
+    });
+    if (errors.length > 0) {
+      problems.push(`The parser found ${errors.length === 1 ? 'an error' : `${errors.length} errors`} in the list of ${show(list.part)}:\n${errors.map((error) => `- line ${error.line}: ${error.message}`).join('\n')}`);
+    }
+  }
+  lines.push(problems.length === 0 ? 'ListCheck: passed' : `ListCheck: ${problems.length === 1 ? '1 list' : `${problems.length} lists`} with errors`);
+  if (problems.length > 0) return result(problems);
+
+  // ---- the build ----------------------------------------------------------------------------------
+  // A list that imports a drawn part is built after the others, so the model it imports is there.
+  const assemblyUnits = survey.assembly?.units ?? 'inches';
+  const staged = taken.lists.map((list) => ({ list, ...withDrawnModels(list.text, drawn, run) }));
+  const order = [...staged.filter((item) => item.replaced.size === 0), ...staged.filter((item) => item.replaced.size > 0)];
+  const items = order.map(({ list, text }) => {
+    const out = outs.get(fileKey(list.part, run));
+    built.set(fileKey(list.part, run), out);
+    const like = exists(list.part, io.fs) ? list.part : null;
+    return { name: paths.basename(list.part), text, baseFolder: run.output, out, ...(like ? { like } : { units: assemblyUnits }) };
+  });
+  const buildReply = await sendToRhino({ kind: 'build', items }, 'build the lists', run);
+  taken.lists.forEach((list) => {
+    const one = buildReply.built?.[order.findIndex((item) => item.list === list)] ?? { errors: ['Rhino gave no answer for this list'], objects: [] };
+    problems.push(...judgeBuild(one, show(list.part)));
+    lines.push(`build of ${show(list.part)}: ${(one.objects ?? []).length} objects${one.errors?.length ? `, ${one.errors.length} errors` : ''}${one.warnings?.length ? `, ${one.warnings.length} warnings` : ''}`);
+  });
+  if (problems.length > 0) return result(problems);
+
+  // ---- the comparison with the parts --------------------------------------------------------------
+  const pairs = [];
+  for (const list of taken.lists) {
+    const earlier = run.written.get(fileKey(list.part, run));
+    const part = earlier?.built ?? plan.compareWith(list.part);
+    if (!part) continue;
+    // What the built list is compared with, in the words of the record.
+    const against = earlier?.built ? 'the list an earlier entry wrote' : sameFile(part, list.part, run) ? 'the part' : `the part it is drawn from, ${show(part)}`;
+    pairs.push({ list, against, pair: { part, built: built.get(fileKey(list.part, run)) } });
+  }
+  const differing = [];
+  if (pairs.length > 0) {
+    const reply = await sendToRhino({ kind: 'compare', pairs: pairs.map((item) => item.pair) }, 'compare the built parts with the parts', run);
+    pairs.forEach(({ list, against, pair }, index) => {
+      const compared = reply.compared?.[index];
+      if (!compared) return;
+      const judged = judgeCompare(compared, taken.said, show(list.part));
+      problems.push(...judged.problems);
+      if (judged.problems.length > 0) differing.push(pair);
+      const counts = Object.entries(compared.counts ?? {}).map(([status, count]) => `${count} ${status}`).join(', ');
+      lines.push(`compare ${show(list.part)} with ${against}: ${counts || 'nothing to compare'}${judged.changed.length ? `; changed on purpose: ${judged.changed.join(', ')}` : ''}`);
+    });
+  }
+
+  // ---- the parts placed together ------------------------------------------------------------------
+  let fits = [];
+  if (problems.length === 0 && assemblyPlaces(run)) {
+    // The parts as they are now: the assembly list an earlier entry wrote, or the assembly
+    // with the parts earlier entries changed swapped in where they sit.
+    const earlierAssembly = run.written.get(fileKey(assemblyPath, run)) ?? null;
+    const earlierSwaps = {};
+    for (const [, written] of run.written) if (written.part && written.built && !written.assembly) earlierSwaps[written.part] = written.built;
+    const answerAssembly = staged.find((item) => sameFile(item.list.part, assemblyPath, run)) ?? null;
+    const placing = answerAssembly ?? (earlierAssembly ? withDrawnModels(earlierAssembly.text, drawn, run) : null);
+    const placedByList = placing ? placing.replaced : new Set();
+
+    const swap = { ...earlierSwaps };
+    const add = [];
+    const measure = [];
+    for (const list of taken.lists) {
+      if (sameFile(list.part, assemblyPath, run)) continue;
+      const key = fileKey(list.part, run);
+      if (placedByList.has(key)) {
+        measure.push(built.get(key));
+      } else if (plan.isNew(list.part)) {
+        // A new part the assembly list does not import goes where it was drawn.
+        add.push(built.get(key));
+        measure.push(built.get(key));
+      } else {
+        swap[list.part] = built.get(key);
+        measure.push(list.part);
+      }
+    }
+    // A part is named in a fit by the file it is placed from.
+    const asPlaced = (file) => {
+      const key = fileKey(file, run);
+      if (placedByList.has(key)) return drawn.get(key) ?? file;
+      return plan.isNew(file) ? built.get(key) ?? file : file;
+    };
+    const fitRequest = taken.fits.map((fit) => ({ line: fit.line, a: asPlaced(fit.a), b: asPlaced(fit.b), kind: fit.kind, amount: fit.amountMm }));
+
+    // An assembly list of the answer may move any part, so every part is measured.
+    const measureAll = answerAssembly !== null;
+
+    // The baseline measures the same parts, as they are before this answer.
+    const baseMeasure = taken.lists
+      .filter((list) => !sameFile(list.part, assemblyPath, run) && !plan.isNew(list.part))
+      .map((list) => (earlierAssembly ? earlierStandIns.get(fileKey(list.part, run)) ?? list.part : list.part));
+    const baseKey = JSON.stringify([measureAll, ...[...baseMeasure].sort()]);
+    if (!run.baselines.has(baseKey)) {
+      const baseline = earlierAssembly
+        ? { assemblyList: { text: withDrawnModels(earlierAssembly.text, earlierStandIns, run).text, baseFolder: run.output, like: assemblyPath } }
+        : { assembly: assemblyPath, swap: earlierSwaps };
+      const asked = { kind: 'place', ...baseline, measure: baseMeasure, ...(measureAll ? { measureAll } : {}), baseline: true };
+      run.baselines.set(baseKey, await sendToRhino(asked, 'place the parts as they are', run));
+    }
+    const before = run.baselines.get(baseKey);
+    const assemblyList = placing
+      ? { text: placing.text, baseFolder: run.output, like: assemblyPath, ...(answerAssembly ? { out: built.get(fileKey(assemblyPath, run)) } : {}) }
+      : null;
+    const after = await sendToRhino(
+      { kind: 'place', ...(assemblyList ? { assemblyList } : { assembly: assemblyPath }), swap, add: add.filter(Boolean), measure, ...(measureAll ? { measureAll } : {}), fits: fitRequest },
+      'place the built parts',
+      run,
+    );
+    const judged = judgePlace(after, before, taken.fits, show);
+    problems.push(...judged.problems);
+    fits = judged.measured.map((fit) => `${fit.line}: ${fit.gapMm === null ? 'not measured' : `measured ${Math.round(fit.gapMm * 1000) / 1000} mm`}${fit.met ? '' : ' (not met)'}`);
+    const overlaps = (after.overlaps ?? []).filter((pair) => pair.overlap).length;
+    const why = [judged.wereThere ? `${judged.wereThere} there before this change` : '', judged.declared ? `${judged.declared} a declared grip or press fit` : ''].filter(Boolean);
+    const counted = judged.problems.length ? `, ${judged.problems.length} ${judged.problems.length === 1 ? 'problem' : 'problems'}` : '';
+    lines.push(`placed together: ${overlaps === 0 ? 'no overlap' : `${overlaps} ${overlaps === 1 ? 'overlap' : 'overlaps'}${why.length ? ` (${why.join(', ')})` : ''}`}${counted}`);
+    if (answerAssembly) run.pendingPreview = assemblyList.out;
+  }
+
+  // ---- views for the next try ------------------------------------------------------------------------
+  let views = [];
+  if (problems.length > 0 && differing.length > 0) {
+    try {
+      const reply = await sendToRhino(
+        { kind: 'views', items: differing.map((pair, index) => ({ part: pair.part, built: pair.built, folder: staging, prefix: `try-${attempt}-${index + 1}-beside`, names: ['perspective', 'front'] })) },
+        'capture the built parts beside the parts',
+        run,
+      );
+      views = reply.views ?? [];
+    } catch (error) {
+      if (!(error instanceof Halt)) throw error;
+      run.note(`the views of the built parts could not be captured: ${firstLine(error.message)}`);
+    }
+  }
+  return { problems, lines, fits, views, built };
+}
+
+/**
+ * A list as the checks build it: each import line that names a part with no model yet imports
+ * the model built from that part's list instead, by its full path.
+ *
+ * @param {string} text the list
+ * @param {Map<string, string>} drawn the file key of each part with no model yet, and its built model
+ * @returns {{ text: string, replaced: Set<string> }} the list to build, and the parts its imports were turned to
+ */
+function withDrawnModels(text, drawn, run) {
+  const replaced = new Set();
+  if (drawn.size === 0) return { text, replaced };
+  const staged = text.split('\n').map((line) => {
+    const match = /^(\s*-\s*Import:\s*)(.*?)\s*$/i.exec(line);
+    if (!match) return line;
+    const written = match[2].replace(/^"(.*)"$/, '$1').trim();
+    if (!written) return line;
+    const key = fileKey(run.paths.resolve(run.output, written), run);
+    if (!drawn.has(key)) return line;
+    replaced.add(key);
+    return `${match[1]}"${drawn.get(key)}"`;
+  });
+  return { text: staged.join('\n'), replaced };
+}
+
+// Writes the lists of an answer that passed every check into the output folder, each under
+// the name its part has in this run, and a copy of each into the record.
+function writeLists(taken, checked, { entry, plan, record }, run) {
+  const { io, paths, show } = run;
+  io.fs.mkdirSync(run.output, { recursive: true });
+  for (const list of taken.lists) {
+    const name = listFileName(list.part, { folder: run.output, names: run.listNames, fs: io.fs, paths });
+    io.fs.writeFileSync(paths.join(run.output, name), list.text, 'utf8');
+    const copy = `entry-${entry.number}.${name}`;
+    io.fs.writeFileSync(paths.join(run.recordFolder, copy), list.text, 'utf8');
+    const builtModel = checked.built.get(fileKey(list.part, run));
+    const isAssembly = sameFile(list.part, run.read.found.assembly.path, run);
+    run.written.set(fileKey(list.part, run), { part: list.part, text: list.text, name, built: builtModel, assembly: isAssembly });
+    record.listNames.push(name);
+    record.lists.push(`${name} (written), ${list.text.replace(/\s+$/, '').split('\n').length} lines, for ${show(list.part)}${plan.isNew(list.part) ? ', a new part' : ''}; a copy is ${copy}`);
+    if (plan.isNew(list.part) && !isAssembly) record.handSteps.push(`Build ${name} into ${show(list.part)} (listModeling --run, or the Embedded List panel) before the assembly list places it.`);
+  }
+  record.frozen = [...run.frozenWritten];
+  run.frozenWritten = [];
+  if (run.pendingPreview) run.preview = run.pendingPreview;
+  run.pendingPreview = null;
+  // The baseline of the next entry places what this entry wrote.
+  run.baselines.clear();
+}
+
+// The words of the record on a part's starting list.
+function startingWords(name, list, coverage) {
+  if (!list || list.source === 'none' || !String(list.text ?? '').trim()) return `${name}: none; the list is written from the part's numbers`;
+  const source = list.source === 'report' ? 'the list the report names' : 'the list the part carries';
+  const counts = coverage?.compare?.counts ?? {};
+  const findings = ['different', 'not built', 'extra'].filter((status) => counts[status]).map((status) => `${counts[status]} ${status === 'different' ? 'built differently' : status === 'extra' ? 'extra' : 'not built'}`);
+  return `${name}: ${source}, ${String(list.text).split('\n').length} lines; ${findings.length ? findings.join(', ') : 'it builds the part as it is'}`;
+}
+
+// The frozen copies each part's answer may import: one for each object its starting list
+// does not build, by its name, landing where it is.
+function frozenSuggestions(changeable, survey, coverage, run) {
+  const { paths } = run;
+  const suggestions = {};
+  run.frozenByPath = new Map();
+  for (const file of changeable) {
+    const compared = coverage[file]?.compare ?? survey.parts?.[file]?.coverage?.compare;
+    if (!compared) continue;
+    const units = survey.parts?.[file]?.units;
+    for (const object of compared.objects ?? []) {
+      if (object.status !== 'not built' || object.count > 1 || !object.part?.box) continue;
+      const side = object.part;
+      const copy = frozenCopyPath(file, side, paths);
+      const [min, max] = side.box;
+      const center = min.map((value, axis) => (value + max[axis]) / 2);
+      const entry = {
+        object: `${side.layer ? `"${side.layer}"` : 'an object'}${side.name ? ` "${side.name}"` : ''}`,
+        path: copy.relative,
+        position: `${round6(center[0])}, ${round6(center[1])}`,
+        z: `${round6(center[2])}`,
+        units,
+        part: file,
+        name: side.name ?? '',
+        layer: side.layer ?? '',
+      };
+      (suggestions[file] ??= []).push(entry);
+      run.frozenByPath.set(copy.relative.toLowerCase(), entry);
+    }
+  }
+  return suggestions;
+}
+
+// The paths of frozen copies a list imports: "- Import: housing-kept/front-shell.3dm".
+function keptImports(text) {
+  return [...text.matchAll(/^\s*[-*+]\s*Import\s*:\s*["'`]?([^"'`\n]*?-kept\/[^"'`\n]+?\.3dm)["'`]?\s*$/gim)].map((match) => match[1].trim().replace(/\\/g, '/'));
+}
+
+// Whether the assembly places parts at all: a placement or a part to add needs it.
+function assemblyPlaces(run) {
+  return Boolean(run.read.found.assembly.path);
+}
+
+function round6(value) {
+  const rounded = Number(Number(value).toFixed(6));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function fileKey(file, { io, paths }) {
+  return io.platform === 'linux' ? paths.resolve(file) : paths.resolve(file).toLowerCase();
+}
+
+// The output folder as the record names it: the folder of the report, a path from it, or a
+// full path when it is outside it.
+function outputWords(output, folder, run) {
+  if (sameFile(output, folder, run)) return 'the folder of the report';
+  const relative = run.paths.relative(folder, output);
+  return relative.startsWith('..') || run.paths.isAbsolute(relative) ? output : relative.split(run.paths.sep).join('/');
+}
+
+function sameFile(first, second, run) {
+  if (!first || !second) return false;
+  return fileKey(first, run) === fileKey(second, run);
+}
+
+function firstLine(text) {
+  return String(text ?? '').split('\n')[0];
 }
 
 // Shows a line in the command line of the Rhino of the run, whose window stays empty
@@ -676,8 +1038,15 @@ async function sendToRhino(request, what, run) {
 }
 
 /**
- * What one entry may touch: the parts a script may change, the parts Rhino measures for
- * the prompt, the models beside the master a script can read, and where a new part goes.
+ * What one entry may touch: the parts Rhino measures, the parts whose lists the answer may
+ * write (the master, the named parts, any part of the assembly when they are not known,
+ * and a new part an add line names by its path), whether the assembly places the master
+ * yet, and the lists the report names for them.
+ *
+ * `listFor` and `partFor` find the part a list or a fit of an answer names: by its path
+ * from the folder of the report, or by its file name when that is enough. `compareWith`
+ * gives the model a part's built list is compared with: the part, or for a new part the
+ * master it was drawn from when the master is not in the assembly; null for nothing.
  *
  * @param {object} entry an entry as `findPaths` returns it
  * @param {string[]} linked the files the assembly links now; used when the affected parts are not known
@@ -685,50 +1054,73 @@ async function sendToRhino(request, what, run) {
  */
 export function planEntry(entry, linked, run) {
   const { read, io, paths } = run;
-  const real = (file) => {
-    try {
-      return io.fs.realpathSync(file);
-    } catch {
-      return paths.resolve(file);
-    }
-  };
-  const inside = (file) => isInside(real(file), read.root, paths);
-  const isFile = (file) => {
-    try {
-      return io.fs.statSync(file).isFile();
-    } catch {
-      return false;
-    }
-  };
+  const show = (file) => shownPath(file, read.folder, io.platform);
+  const fold = (file) => (io.platform === 'linux' ? paths.resolve(file) : paths.resolve(file).toLowerCase());
+  const same = (first, second) => Boolean(first) && Boolean(second) && fold(first) === fold(second);
+  const assembly = read.found.assembly.path;
 
   const master = entry.masterPath;
-  const named = entry.parts.map((part) => part.path).filter(Boolean);
-  const any = entry.affected.kind === 'unknown';
-  const surveyParts = unique([master, ...named, ...(any ? linked.filter(isFile) : [])], run);
-  const changeable = surveyParts.filter(inside);
+  const named = (entry.parts ?? []).map((part) => part.path).filter((file) => file && !same(file, assembly));
+  const any = entry.affected?.kind === 'unknown';
+  const adds = entry.adds ?? (entry.affected?.adds ?? []).map((add) => ({ ...add, list: null }));
+  const newParts = adds.filter((add) => /\.3dm$/i.test(add.words.trim())).map((add) => paths.resolve(read.folder, add.words.trim()));
+  // When the parts are not known, every part the assembly links that is there to measure.
+  const surveyParts = unique([master, ...named, ...(any ? linked.filter((file) => exists(file, io.fs)) : [])], run).filter((file) => !same(file, assembly));
+  const changeable = unique([...surveyParts, ...newParts], run);
 
-  const folder = paths.dirname(master);
-  let beside = [];
-  try {
-    beside = io.fs
-      .readdirSync(folder)
-      .filter((name) => /\.3dm$/i.test(name) && !/\.resolving\.3dm$/i.test(name))
-      .sort()
-      .map((name) => paths.join(folder, name));
-  } catch {
-    // A folder that cannot be listed names no other model.
-  }
-  const taken = unique([...surveyParts, read.found.assembly.path], run);
-  const fold = (file) => (io.platform === 'linux' ? paths.resolve(file) : paths.resolve(file).toLowerCase());
-  const others = beside.filter((file) => !taken.some((other) => fold(other) === fold(file)));
+  // Whether the assembly places the master yet: by its file, or by a link of the same name,
+  // as the report check finds it.
+  const links = read.found.links;
+  const masterOutside =
+    Boolean(master) && links !== null && links !== undefined && !same(master, assembly) &&
+    !links.some((link) => link.path && (same(link.path, master) || paths.basename(link.path).toLowerCase() === paths.basename(master).toLowerCase()));
+
+  const reportLists = new Map();
+  if (entry.masterList?.path && master) reportLists.set(master, entry.masterList);
+  for (const part of entry.parts ?? []) if (part.list?.path && part.path) reportLists.set(part.path, part.list);
+  adds.forEach((add) => {
+    if (!add.list?.path) return;
+    const file = /\.3dm$/i.test(add.words.trim()) ? paths.resolve(read.folder, add.words.trim()) : null;
+    if (file) reportLists.set(file, add.list);
+  });
+
+  const assemblyChanges = assemblyMayChange({ entry: { ...entry, parts: entry.parts ?? [] }, assemblyPath: assembly, masterOutside, platform: io.platform });
+  const writable = [...changeable, ...(assemblyChanges && assembly ? [assembly] : [])];
+  const known = unique([...writable, ...(links ?? []).map((link) => link.path).filter(Boolean)], run);
+  const find = (written, among) => {
+    const wanted = written.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+    const byPath = among.find((file) => show(file).toLowerCase() === wanted || fold(file) === fold(paths.resolve(read.folder, written.trim())));
+    if (byPath) return byPath;
+    const byName = among.filter((file) => paths.basename(file).toLowerCase() === paths.basename(wanted));
+    return byName.length === 1 ? byName[0] : null;
+  };
+  // A new part the entry names in words gets its file from the answer: a .3dm path inside
+  // the folder of the report that is not there yet.
+  const inWords = adds.some((add) => !/\.3dm$/i.test(add.words.trim()));
+  const drawn = [];
+  const newFile = (written) => {
+    if (!inWords || !/\.3dm$/i.test(written.trim())) return null;
+    const target = paths.resolve(read.folder, written.trim());
+    const relative = paths.relative(read.folder, target);
+    if (relative.startsWith('..') || paths.isAbsolute(relative) || exists(target, io.fs) || known.some((file) => same(file, target))) return null;
+    if (!drawn.some((file) => same(file, target))) drawn.push(target);
+    return target;
+  };
+  const isNew = (file) => [...newParts, ...drawn].some((other) => same(other, file));
 
   return {
     surveyParts,
     changeable,
-    others,
-    newPartFolder: folder,
-    mayChange: any ? 'any' : 'named',
-    requestParts: surveyParts.map((file) => ({ name: paths.basename(file), path: file, mayChange: changeable.includes(file) })),
+    masterOutside,
+    newPartFolder: master ? paths.dirname(master) : read.folder,
+    reportLists,
+    listFor: (written) => find(written, writable) ?? newFile(written),
+    partFor: (written) => find(written, [...known, ...drawn]),
+    isNew,
+    compareWith: (file) => {
+      if (isNew(file)) return masterOutside && adds.length === 1 && exists(master, io.fs) ? master : null;
+      return exists(file, io.fs) ? file : null;
+    },
   };
 }
 
@@ -751,8 +1143,8 @@ function unique(files, { io, paths }) {
  * Decides what a resolve run uses. Value by value, the first of these wins: an option on
  * the command line, a setting line of the report, the saved settings, the default. The
  * time limit and the process are never saved. The time limit of a resolve run is none
- * unless one is given, for the AI and for Rhino, and a script that failed goes back to
- * the AI twice.
+ * unless one is given, for the AI and for Rhino, and lists that failed a check go back to
+ * the AI three times.
  *
  * @param {object} sources
  * @param {object} sources.flags the result of `parseCommandLine`
@@ -852,23 +1244,19 @@ function dryRunText(run) {
   const choice = (entry, sent) => (entry.value === undefined ? "the AI tool's own default" : `${sent ?? entry.value} (${sourceWords(entry.source)})`);
   const lines = ['Dry run: Rhino is not started, no AI tool is asked and nothing is written.', ''];
 
-  lines.push(`Report:   ${read.file}`, `Folder:   ${read.folder}`, '          A run writes only inside this folder.');
+  lines.push(`Report:   ${read.file}`, `Folder:   ${read.folder}`, '          A run changes no part: it writes lists, its record and the resolved lines of the report.');
   lines.push(`Assembly: ${read.found.assembly.path ?? (read.found.assembly.written === '' ? 'not named' : `${read.found.assembly.written} (not found)`)}`);
+  lines.push(...reportSettingLines(read, io));
 
-  const backupOf = (file) => {
-    const folder = paths.join(paths.dirname(file), '.backup');
-    const { name, ext } = paths.parse(file);
-    const date = backupStamp(run.started);
-    let candidate = paths.join(folder, `${name}-${date}${ext}`);
-    for (let count = 2; exists(candidate, io.fs); count += 1) candidate = paths.join(folder, `${name}-${date}-${count}${ext}`);
-    return candidate;
-  };
+  // The names the lists would get, in the order of the entries; a part keeps its name.
+  const names = new Map();
 
   for (const entry of read.found.entries) {
     const issue = entry.issues[0]?.text;
     const fate = entry.resolved === null ? run.fates.get(entry.number) : null;
     lines.push('', `Entry ${entry.number} (line ${entry.line})${entry.section === '' ? '' : `, section "${entry.section}"`}: ${entry.resolved === null ? FATE_WORDS[fate.fate] : 'resolved already, skipped'}`);
     lines.push(`  master:   ${entry.masterPath ? show(entry.masterPath) : `${entry.master.written || 'not written'}${entry.resolved === null ? ' (not found)' : ''}`}`);
+    if (entry.masterList) lines.push(`  list:     ${listWords(entry.masterList, show)}`);
     if (issue) lines.push(`  issue:    ${issue}`);
     if (entry.resolved !== null) {
       lines.push(`  resolved: ${entry.resolved.text}`);
@@ -878,18 +1266,21 @@ function dryRunText(run) {
     if (fate.fate === 'wait' || fate.fate === 'by-hand') continue;
 
     const kinds = [];
-    for (const part of entry.parts) kinds.push(part.path ? `${part.written}, found in ${part.place} as ${show(part.path)}` : `${part.written} (not found)`);
-    for (const add of entry.affected.adds) kinds.push(`a new part: ${add.words}`);
+    const withList = (words, list) => (list ? `${words}, list ${listWords(list, show)}` : words);
+    for (const part of entry.parts) kinds.push(withList(part.path ? `${part.written}, found in ${part.place} as ${show(part.path)}` : `${part.written} (not found)`, part.list));
+    for (const add of entry.adds) kinds.push(withList(`a new part: ${add.words}`, add.list));
     if (entry.affected.kind === 'unknown') kinds.push('not known: the AI looks through every part of the assembly');
     if (kinds.length === 0) kinds.push(entry.affected.written ? 'none' : 'none (not written)');
     lines.push(`  affected: ${kinds[0]}`, ...kinds.slice(1).map((kind) => `            ${kind}`));
 
-    const files = [entry.masterPath, ...entry.parts.map((part) => part.path), read.found.assembly.path].filter(Boolean);
-    if (files.length > 0) {
-      lines.push('  could be replaced, each after a backup:');
-      for (const file of unique(files, run)) lines.push(`    ${show(file)}  (backup: ${show(backupOf(file))})`);
-      if (entry.affected.kind === 'unknown') lines.push('    and any other part of the assembly that lies inside the folder');
-    }
+    if (entry.masterPath === null) continue;
+    const plan = planEntry(entry, [], run);
+    const wanted = [...plan.changeable, ...(assemblyMayChange({ entry, assemblyPath: read.found.assembly.path, masterOutside: plan.masterOutside, platform: io.platform }) && read.found.assembly.path ? [read.found.assembly.path] : [])];
+    const named = wanted.map((file) => `${listFileName(file, { folder: run.output, names, fs: io.fs, paths })} (for ${show(file)})`);
+    lines.push(`  lists:    ${named[0] ?? 'none'}`, ...named.slice(1).map((name) => `            ${name}`));
+    for (const add of entry.adds.filter((one) => !/\.3dm$/i.test(one.words.trim()))) lines.push(`            and a list for the new part (${add.words}), named after the .3dm file the AI gives it`);
+    if (entry.affected.kind === 'unknown') lines.push('            and a list for any other part of the assembly the change reaches');
+    lines.push('            A list is written only when it passes every check; the assembly list only when parts move, are added or swapped.');
   }
 
   if (read.problems.length > 0) {
@@ -904,10 +1295,14 @@ function dryRunText(run) {
     `Model:    ${choice(settings.model, model?.sent)}`,
     `Effort:   ${choice(settings.effort, effort.value)}`,
     `Timeout:  ${timeLimitText(settings.timeoutSeconds)} (${sourceWords(settings.timeoutSource)}), for each AI call and each wait on Rhino`,
-    `Repair:   ${settings.repairRounds} ${settings.repairRounds === 1 ? 'round' : 'rounds'} (${sourceWords(settings.repairRoundsSource)}): a script that failed goes back to the AI that often; one that gave up, once, for another way`,
+    `Repair:   ${settings.repairRounds} ${settings.repairRounds === 1 ? 'round' : 'rounds'} (${sourceWords(settings.repairRoundsSource)}): lists that fail a check go back to the AI that often; an answer that gave up, once, for another way`,
     `Process:  ${settings.process} (${sourceWords(settings.processSource)})`,
-    'Solids:   yes, prompts/procedures.md, the ways to change solids, is sent with every entry',
     'Fit text: yes, prompts/fit.md is sent with every entry',
+    run.checker.ok
+      ? `Checker:  ${run.checker.dll}, reads every list before Rhino builds it`
+      : `Checker:  not ready: ${run.checker.reason}. A real run stops before anything is started. Build it with: ${run.checker.build}`,
+    'Checks:   each list is built in Rhino, compared with the part it replaces, and placed among the other parts;',
+    '          in a real run Rhino also builds the list each part starts from, which a dry run cannot',
   );
   if (rhino.program === null) {
     lines.push('Rhino:    not found: a real run stops before anything is started.', ...rhino.message.split('\n').map((line) => `          ${line}`));
@@ -919,7 +1314,7 @@ function dryRunText(run) {
     );
   }
   lines.push(
-    `Close:    ${flags.close ? 'Rhino is closed when the last entry is done' : 'Rhino stays open and shows the assembly when the last entry is done'}`,
+    `Close:    ${flags.close ? 'Rhino is closed when the last entry is done' : 'Rhino stays open when the last entry is done, with the assembly as the new lists build it when an assembly list was written'}`,
     `Record:   ${paths.join(recordFolder, RESOLUTION_FILE_NAME)}`,
     `          A real run names the folder after the moment it starts; ${stamp} is now.`,
   );
@@ -940,13 +1335,17 @@ function dryRunText(run) {
       retry: retry && { ...retry, pictureFiles: retry.pictures.map((picture) => ({ file: show(picture.source), words: picture.words })), changes: undefined },
       reference: loadResolveReference({ fs: io.fs, toolDir: io.toolDir }),
       reportFolder: read.folder,
+      importFolder: run.output,
       report: { fileName: paths.basename(read.file), text: read.text },
       entry: firstLeft,
       total: read.found.entries.length,
       assemblyPath: read.found.assembly.path,
+      goal: read.report.settings.goal?.value ?? '',
+      printed: read.report.settings.printedParts,
+      masterOutside: plan.masterOutside,
       survey: null,
+      starting: null,
       changeable: plan.changeable,
-      others: plan.others,
       newPartFolder: plan.newPartFolder,
       files: adapter.files,
       done: [],
@@ -968,6 +1367,46 @@ function dryRunText(run) {
   return `${lines.join('\n')}\n`;
 }
 
+// The settings of a report a dry run shows below the assembly: where the lists go, the
+// goal, and which parts are printed in what.
+function reportSettingLines(read, io) {
+  const { settings } = read.report;
+  const more = (text) => `          ${text}`;
+  const lines = [];
+
+  const { output } = read.found;
+  lines.push(
+    output.path === null
+      ? `Output:   ${io.cwd} (the folder the command is run in: the report has no output line)`
+      : `Output:   ${output.path} (from the report, line ${output.line})`,
+    more('Each list is named after its part, with -1, -2 and so on when the name is taken.'),
+  );
+
+  const goal = settings.goal?.value ?? '';
+  if (goal === '') {
+    lines.push('Goal:     none written');
+  } else {
+    const [first, ...rest] = goal.split('\n');
+    lines.push(`Goal:     ${first}`, ...rest.map(more));
+  }
+
+  const printed = settings.printedParts;
+  if (printed === undefined || (printed.parts.length === 0 && !printed.none)) {
+    lines.push('Printed:  not written: the AI decides which parts are bought, and a part a list changes counts as printed in PLA');
+  } else if (printed.parts.length === 0) {
+    lines.push('Printed:  none: every part is bought and keeps its true size');
+  } else {
+    const [first, ...rest] = printed.parts.map((part) => `${part.written}: ${part.material}`);
+    lines.push(`Printed:  ${first}`, ...rest.map(more), more('Every other part is bought and keeps its true size.'));
+  }
+  return lines;
+}
+
+// A list line of a report as a dry run shows it.
+function listWords(list, show) {
+  return list.path === null ? `${list.written} (not found: a real run stops on it)` : show(list.path);
+}
+
 /**
  * Finds and reads a report, looks for the files it names and checks what a run would
  * write. A report that is not found is a wrong call. What is wrong inside a report is
@@ -977,9 +1416,10 @@ function dryRunText(run) {
  *   for the current folder
  * @param {object} io the machine of the run
  * @returns {Promise<{ file: string, folder: string, text: string, report: object, found: object,
- *   root: string, notes: string[], problems: string[] }>} `report` is the result of
- *   `parseReport`, `found` the result of `findPaths`, and `root` the real path of the folder
- *   a run may write in
+ *   root: string, notes: string[], problems: string[], listProblems: string[] }>} `report` is the
+ *   result of `parseReport`, `found` the result of `findPaths`, and `root` the real path of the
+ *   folder a run may write in. `listProblems` are the lists a report names that are not there:
+ *   they stop a run, and a dry run only tells them
  */
 export async function readReport(written, io) {
   const paths = io.platform === 'win32' ? path.win32 : path.posix;
@@ -1022,8 +1462,9 @@ export async function readReport(written, io) {
   // With nothing left to do, nothing would be written, so nothing can be in the way.
   const writes = checkWrites(left.length > 0 ? found : { ...found, assembly: { ...found.assembly, path: null }, entries: [] }, { fs: io.fs, reportFolder: folder, platform: io.platform });
 
-  const problems = [...problemLines([...report.problems, ...found.problems].sort((one, two) => one.line - two.line)), ...problemLines(writes.problems)];
-  return { file, folder, text, report, found, root: writes.root, notes, problems };
+  // A run changes no part, so a part outside the folder or open in Rhino is in nobody's way.
+  const problems = problemLines([...report.problems, ...found.problems].sort((one, two) => one.line - two.line));
+  return { file, folder, text, report, found, root: writes.root, notes, problems, listProblems: problemLines(found.listProblems) };
 }
 
 /**

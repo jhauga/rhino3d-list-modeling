@@ -1,6 +1,5 @@
 // Takes the list out of what the AI answered. The answer is treated as text and nothing
-// in it is ever run. (A resolve run is the one place where an answer is run: script.mjs
-// takes its script out and judges it first.)
+// in it is ever run. (A resolve run reads its answers with resolveAnswer.mjs, as text too.)
 
 import path from 'node:path';
 

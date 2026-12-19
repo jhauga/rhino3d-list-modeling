@@ -94,35 +94,56 @@ test('every problem of a report is listed at once, each with its line, and the e
     '    - drawing.pdf',
     '    - lid.3dm',
   ]);
+  // A part that is open in Rhino is no problem: a run changes no part.
   fs.writeFileSync(path.join(folder, 'parts', 'mount.3dm.rhl'), '');
   const file = path.join(folder, 'assembly-report.md');
-  const mount = path.join(folder, 'parts', 'mount.3dm');
 
   const result = await runTool(t, ['--resolve', folder], { cwd: folder });
   assert.equal(result.code, 2);
   assert.equal(result.out, '');
   assert.equal(
     said(result.err),
-    `listModeling: The report has 5 problems (${file}):\n` +
+    `listModeling: The report has 4 problems (${file}):\n` +
       `  line 5: parts/gone.3dm was not found. It was looked for in ${folder}.\n` +
       '  line 6: "master" has no path.\n' +
-      '  line 9: drawing.pdf is not a Rhino model (.3dm). A resolve run changes only Rhino models.\n' +
-      `  line 10: lid.3dm was not found. It was looked for in ${folder}, ${path.join(folder, 'parts')}.\n` +
-      `  ${mount} is open in Rhino (${mount}.rhl is beside it). Close it in Rhino first. A lock file left by a Rhino that was stopped can be removed.\n`,
+      '  line 9: drawing.pdf is not a Rhino model (.3dm). A resolve run writes lists of Rhino models only.\n' +
+      `  line 10: lid.3dm was not found. It was looked for in ${folder}, ${path.join(folder, 'parts')}.\n`,
   );
 });
 
-test('a part outside the folder of the report stops the run, and one problem is told as one', async (t) => {
-  const folder = job(t);
-  const outside = writeSample(tempDir(t), 'switch.3dm');
-  fs.appendFileSync(path.join(folder, 'assembly-report.md'), `- master: ${outside}\n`);
+test('a list the report names that is not there stops a run, after the other problems', async (t) => {
+  const folder = job(t, ['- master: parts/mount.3dm', '  - list: lists/mount.md', '  - issue: the wall is longer', '- master: parts/gone.3dm']);
+  const file = path.join(folder, 'assembly-report.md');
 
   const result = await runTool(t, ['--resolve'], { cwd: folder });
   assert.equal(result.code, 2);
   assert.equal(
     said(result.err),
+    `listModeling: The report has 2 problems (${file}):\n` +
+      `  line 8: parts/gone.3dm was not found. It was looked for in ${folder}.\n` +
+      `  line 6: the list lists/mount.md was not found (${path.join(folder, 'lists', 'mount.md')}).\n`,
+  );
+
+  // Read alone, the list is kept apart from the problems a dry run counts.
+  const read = await readReport(folder, machine(folder));
+  assert.deepEqual(read.listProblems, [`line 6: the list lists/mount.md was not found (${path.join(folder, 'lists', 'mount.md')}).`]);
+  assert.equal(read.problems.length, 1);
+});
+
+test('a part outside the folder of the report stops nothing: its list goes to the output folder; one problem is told as one', async (t) => {
+  const folder = job(t);
+  const outside = writeSample(tempDir(t), 'switch.3dm');
+  fs.appendFileSync(path.join(folder, 'assembly-report.md'), `- master: ${outside}\n`);
+  const read = await readReport('', machine(folder));
+  assert.deepEqual(read.problems, []);
+
+  fs.appendFileSync(path.join(folder, 'assembly-report.md'), '- master: parts/gone.3dm\n');
+  const result = await runTool(t, ['--resolve'], { cwd: folder });
+  assert.equal(result.code, 2);
+  assert.equal(
+    said(result.err),
     `listModeling: The report has a problem (${path.join(folder, 'assembly-report.md')}):\n` +
-      `  ${outside} is outside the folder of the report (${folder}), and a resolve run writes only inside it. Put the report in a folder that holds every part it changes.\n`,
+      `  line 10: parts/gone.3dm was not found. It was looked for in ${folder}.\n`,
   );
 });
 

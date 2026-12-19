@@ -491,6 +491,18 @@ namespace ListModeling.Core.Syntax
     public Measure? Pitch { get; set; }
 
     /// <summary>
+    /// The thread a "thread" line names, for a circle part: a kept or union part becomes a
+    /// threaded shank, a subtract part the cutter of a threaded hole. Null when not written.
+    /// </summary>
+    public ThreadSpec Thread { get; set; }
+
+    /// <summary>
+    /// The diametral clearance a thread takes: a shank is made that much smaller across, a
+    /// hole's cutter that much larger. Null when not written: 0.3 mm for a cutter, none for a shank.
+    /// </summary>
+    public Measure? ThreadClearance { get; set; }
+
+    /// <summary>
     /// The file an "Import" line names, as written and without the quotes around it; null
     /// when the part imports nothing. A sequence and a select part never have one.
     /// </summary>
@@ -504,6 +516,14 @@ namespace ListModeling.Core.Syntax
     /// builds no shape of its own: its position lines say where the block goes.
     /// </summary>
     public bool IsImport => !string.IsNullOrEmpty(ImportPath);
+
+    /// <summary>
+    /// True for an import read as solids: an "Import" of a Rhino model with "actions:
+    /// select" among the header's own lines. The model's closed solids come in as plain
+    /// objects, placed as an import is, and are kept solids of the element, which its
+    /// subtract and union parts cut and join. False for an import placed as a block.
+    /// </summary>
+    public bool ImportsSolids { get; set; }
 
     /// <summary>
     /// Degrees an import is turned about its depth axis, counter to the clock as seen from
@@ -670,8 +690,11 @@ namespace ListModeling.Core.Syntax
         Outline = Outline == null ? null : new List<OutlineSegment>(Outline),
         Turns = Turns,
         Pitch = Pitch,
+        Thread = Thread,
+        ThreadClearance = ThreadClearance,
         ImportPath = ImportPath,
         ImportLine = ImportLine,
+        ImportsSolids = ImportsSolids,
         Rotation = Rotation,
         ImportConflictLine = ImportConflictLine,
         HasProperties = HasProperties,

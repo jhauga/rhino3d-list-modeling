@@ -8,6 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import {
+  MATERIALS,
   REPORT_FILE_NAME,
   checkWrites,
   findPaths,
@@ -335,7 +336,10 @@ test('under affected parts: a path, a path after a key, a path with a drive lett
     ['lid.3dm', 8],
     ['C:\\Projects\\desk-display\\parts\\stand.3dm', 9],
   ]);
-  assert.deepEqual(entry.affected.adds, [{ words: 'a cable clip', line: 10 }, { words: 'a second clip', line: 11 }]);
+  assert.deepEqual(entry.affected.adds, [
+    { words: 'a cable clip', line: 10, list: null },
+    { words: 'a second clip', line: 11, list: null },
+  ]);
   assert.deepEqual(entry.dos, [{ text: 'keep every wall 0.08 thick', line: 12, under: 'affected' }]);
   assert.equal(entry.affected.kind, 'named');
 });
@@ -395,14 +399,14 @@ test('a report without an assembly, a master without a path, and a file that is 
   assert.deepEqual(problemLines(read.problems), [
     'line 1: the report names no assembly. Add a line such as "- assembly: assembly.3dm".',
     'line 3: "master" has no path.',
-    'line 4: parts/mount.stl is not a Rhino model (.3dm). A resolve run changes only Rhino models.',
-    'line 7: housing.step is not a Rhino model (.3dm). A resolve run changes only Rhino models.',
-    'line 8: drawings/plate.pdf is not a Rhino model (.3dm). A resolve run changes only Rhino models.',
-    'line 9: bracket.obj is not a Rhino model (.3dm). A resolve run changes only Rhino models.',
+    'line 4: parts/mount.stl is not a Rhino model (.3dm). A resolve run writes lists of Rhino models only.',
+    'line 7: housing.step is not a Rhino model (.3dm). A resolve run writes lists of Rhino models only.',
+    'line 8: drawings/plate.pdf is not a Rhino model (.3dm). A resolve run writes lists of Rhino models only.',
+    'line 9: bracket.obj is not a Rhino model (.3dm). A resolve run writes lists of Rhino models only.',
   ]);
 
   assert.deepEqual(problemLines(parseReport('- assembly:\n').problems), ['line 1: the report names no assembly. Add a line such as "- assembly: assembly.3dm".']);
-  assert.deepEqual(problemLines(parseReport('\n\n- assembly: assembly.stl\n').problems), ['line 3: assembly.stl is not a Rhino model (.3dm). A resolve run changes only Rhino models.']);
+  assert.deepEqual(problemLines(parseReport('\n\n- assembly: assembly.stl\n').problems), ['line 3: assembly.stl is not a Rhino model (.3dm). A resolve run writes lists of Rhino models only.']);
   assert.deepEqual(problemLines([{ message: 'no line' }]), ['no line']);
 });
 
@@ -412,6 +416,128 @@ test('a byte order mark and Windows line ends change nothing', () => {
   assert.equal(read.settings.assembly.line, 3);
   assert.equal(read.entries.length, 6);
   assert.doesNotMatch(read.entries[0].text, /\r/);
+});
+
+// ---- output, goal, printed parts and lists -----------------------------------------------------------------------
+
+test('output and goal keep their case, the goal goes on in what is nested under it, and printed parts are read with their materials', () => {
+  const read = parseReport(
+    [
+      '# Assembly Report',
+      '',
+      '- assembly: assembly.3dm',
+      '- Output: Lists/Round 2',
+      '- goal: Every printed part fits the parts it touches.',
+      '  - bought parts keep their true size',
+      '    and nothing is mirrored',
+      '- Printed Parts:',
+      '  - parts/mount.3dm: PLA',
+      '  - "parts/cover sleeve.3dm": tpu 95A',
+      '  * parts/lid.3dm:petg',
+      '',
+      'Text after a blank line is not part of the goal.',
+      '',
+      '- master: parts/mount.3dm',
+    ].join('\n'),
+  );
+
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.notes, []);
+  assert.deepEqual(read.settings.output, { value: 'Lists/Round 2', line: 4 });
+  assert.deepEqual(read.settings.goal, { value: 'Every printed part fits the parts it touches.\n- bought parts keep their true size\nand nothing is mirrored', line: 5 });
+  assert.deepEqual(read.settings.printedParts, {
+    value: '',
+    line: 8,
+    none: false,
+    parts: [
+      { written: 'parts/mount.3dm', material: 'pla', line: 9 },
+      { written: 'parts/cover sleeve.3dm', material: 'tpu', line: 10 },
+      { written: 'parts/lid.3dm', material: 'petg', line: 11 },
+    ],
+  });
+  assert.equal(read.entries.length, 1);
+});
+
+test('printed parts on its own line, none, a part named again, and lines that cannot be read', () => {
+  const inline = parseReport('- assembly: a.3dm\n- printed parts: mount.3dm: pla, lid.3dm: ASA\n');
+  assert.deepEqual(inline.problems, []);
+  assert.deepEqual(inline.settings.printedParts.parts.map((part) => [part.written, part.material]), [['mount.3dm', 'pla'], ['lid.3dm', 'asa']]);
+
+  const none = parseReport('- assembly: a.3dm\n- printed parts: none\n');
+  assert.deepEqual([none.settings.printedParts.none, none.settings.printedParts.parts], [true, []]);
+
+  const read = parseReport(
+    [
+      '- assembly: a.3dm',
+      '- printed parts:',
+      '  - mount.3dm: pla',
+      '  - mount.3dm: petg',
+      '  - lid.3dm: wood',
+      '  - stand.3dm',
+      '  - stand.3dm:',
+      '  - drawing.pdf: pla',
+      '  - every other part',
+    ].join('\n'),
+  );
+  assert.deepEqual(read.settings.printedParts.parts, [{ written: 'mount.3dm', material: 'petg', line: 4 }]);
+  assert.deepEqual(read.notes, ['line 4: mount.3dm is named again under "printed parts"; this later one is used.']);
+  assert.deepEqual(problemLines(read.problems), [
+    'line 5: the material "wood" of lid.3dm is not known. Write pla, petg, abs, asa, tpu, nylon or resin.',
+    'line 6: stand.3dm under "printed parts" has no material. Write it as "stand.3dm: pla", with pla, petg, abs, asa, tpu, nylon or resin.',
+    'line 7: stand.3dm under "printed parts" has no material. Write pla, petg, abs, asa, tpu, nylon or resin after the colon.',
+    'line 8: "drawing.pdf: pla" under "printed parts" is not a part with its material. Write each one as "<part>.3dm: <material>", with pla, petg, abs, asa, tpu, nylon or resin.',
+    'line 9: "every other part" under "printed parts" is not a part with its material. Write each one as "<part>.3dm: <material>", with pla, petg, abs, asa, tpu, nylon or resin.',
+  ]);
+  assert.deepEqual(MATERIALS, ['pla', 'petg', 'abs', 'asa', 'tpu', 'nylon', 'resin']);
+
+  // Written again, printed parts starts over, and what was wrong the first time is gone.
+  const again = parseReport('- assembly: a.3dm\n- printed parts:\n  - lid.3dm: wood\n- printed parts: lid.3dm: abs\n');
+  assert.deepEqual(again.problems, []);
+  assert.deepEqual(again.settings.printedParts.parts, [{ written: 'lid.3dm', material: 'abs', line: 4 }]);
+  assert.deepEqual(again.notes, ['line 4: "printed parts" is written again; this later one is used.']);
+
+  assert.deepEqual(problemLines(parseReport('- assembly: a.3dm\n- output: lists/mount.3dm\n').problems), [
+    'line 2: "output" names a Rhino model (lists/mount.3dm); it takes the folder the lists of a run are written into.',
+  ]);
+});
+
+test('a list line belongs to the affected part or the new part it is nested under, or else to the master', () => {
+  const read = parseReport(
+    report([
+      '- master: parts/mount.3dm',
+      '  - list: lists/mount-first.md',
+      '  - issue: the wall is longer',
+      '    - list: lists/mount.md',
+      '  - affected parts:',
+      '    - housing.3dm',
+      '      - list: "lists/housing shell.md"',
+      '    - add: parts/cover.3dm',
+      '      - list: lists/cover.md',
+      '    - list: lists/stray.md',
+      '    - lid.3dm',
+    ]),
+  );
+  const [entry] = read.entries;
+
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(entry.master, { written: 'parts/mount.3dm', line: 5, list: { written: 'lists/mount.md', line: 8 } });
+  assert.deepEqual(entry.affected.parts.map((part) => [part.written, part.list]), [
+    ['housing.3dm', { written: 'lists/housing shell.md', line: 11 }],
+    ['lid.3dm', null],
+  ]);
+  assert.deepEqual(entry.affected.adds, [{ words: 'parts/cover.3dm', line: 12, list: { written: 'lists/cover.md', line: 13 } }]);
+  assert.deepEqual(read.notes, [
+    'line 8: a second list is named for parts/mount.3dm; this later one is used.',
+    'line 14: a "list" line right under the affected parts belongs to no part and is not used; nest it under the part it builds.',
+  ]);
+  // The list lines stay in the text of the entry, which goes to the AI as written.
+  assert.match(entry.text, /\n {6}- list: "lists\/housing shell\.md"\n/);
+
+  const wrong = parseReport(report(['- master: parts/mount.3dm', '  - list:', '  - list: parts/mount.3dm']));
+  assert.deepEqual(problemLines(wrong.problems), [
+    'line 6: "list" has no path.',
+    'line 7: parts/mount.3dm is a Rhino model; "list" takes the list (a .md file) that builds the part.',
+  ]);
 });
 
 // ---- where the files are looked for -------------------------------------------------------------------------
@@ -471,13 +597,23 @@ test('a bare name that is nowhere else is looked for among the parts the assembl
   const asked = [];
   const linksOf = (assembly) => {
     asked.push(assembly);
-    return { links: [{ block: 'switch', file: path.join(work, 'library', 'Slide Switch.3dm') }, { block: 'gone', file: path.join(work, 'library', 'removed.3dm') }] };
+    return {
+      links: [
+        { block: 'switch', file: path.join(work, 'library', 'Slide Switch.3dm') },
+        { block: 'gone', file: path.join(work, 'library', 'removed.3dm') },
+        { block: 'mount', file: path.join(job, 'parts', 'mount.3dm') },
+      ],
+    };
   };
   const text = report(['- master: parts/mount.3dm', '  - affected parts:', '    - slide switch.3dm', '    - removed.3dm', '    - library/board.3dm', '    - sub/board.3dm']);
   const found = findPaths(parseReport(text), { ...machine, linksOf });
 
   assert.deepEqual(asked, [path.join(job, 'assembly.3dm')]);
-  assert.deepEqual(found.links.map((link) => [link.block, link.path]), [['switch', path.join(work, 'library', 'Slide Switch.3dm')], ['gone', null]]);
+  assert.deepEqual(found.links.map((link) => [link.block, link.path]), [
+    ['switch', path.join(work, 'library', 'Slide Switch.3dm')],
+    ['gone', null],
+    ['mount', path.join(job, 'parts', 'mount.3dm')],
+  ]);
   assert.deepEqual(found.entries[0].parts.map((part) => [part.written, part.path, part.place]), [
     ['slide switch.3dm', path.join(work, 'library', 'Slide Switch.3dm'), 'the parts the assembly links'],
     ['removed.3dm', null, ''],
@@ -569,6 +705,75 @@ test('on a system other than Windows a backslash in a path of a report is read a
   assert.deepEqual(found.problems, []);
   assert.equal(found.entries[0].masterPath, '/home/demo-user/job/parts/mount.3dm');
   assert.equal(found.entries[0].parts[0].path, '/home/demo-user/job/parts/housing.3dm');
+});
+
+test('the output folder and the lists are taken from the folder of the report, and a list that is not there is kept apart', (t) => {
+  const { work, job, machine } = tree(t, ['job/assembly.3dm', 'job/parts/mount.3dm', 'job/parts/housing.3dm']);
+  writeSample(job, 'lists/mount.md', '# Mount\n');
+  writeSample(work, 'lists/housing.md', '# Housing\n');
+  const text = [
+    '- assembly: assembly.3dm',
+    '- output: lists/round 2',
+    '- master: parts/mount.3dm',
+    '  - list: lists/mount.md',
+    '  - affected parts:',
+    '    - housing.3dm',
+    '      - list: ../lists/housing.md',
+    '    - add: a cable clip',
+    '      - list: lists/clip.md',
+  ].join('\n');
+  const found = findPaths(parseReport(text), machine);
+
+  assert.deepEqual(found.problems, []);
+  assert.deepEqual(found.output, { written: 'lists/round 2', line: 2, path: path.join(job, 'lists', 'round 2') });
+  assert.deepEqual(found.notes, [`the output folder ${path.join(job, 'lists', 'round 2')} is not there yet; a run makes it.`]);
+  const [entry] = found.entries;
+  assert.deepEqual(entry.masterList, { written: 'lists/mount.md', line: 4, path: path.join(job, 'lists', 'mount.md') });
+  assert.deepEqual(entry.parts[0].list, { written: '../lists/housing.md', line: 7, path: path.join(work, 'lists', 'housing.md') });
+  assert.deepEqual(entry.adds, [{ words: 'a cable clip', line: 8, list: { written: 'lists/clip.md', line: 9, path: null } }]);
+  assert.deepEqual(problemLines(found.listProblems), [`line 9: the list lists/clip.md was not found (${path.join(job, 'lists', 'clip.md')}).`]);
+
+  // An output folder that is there is taken without a word; one that is a file is a problem.
+  fs.mkdirSync(path.join(job, 'lists', 'round 2'));
+  assert.deepEqual(findPaths(parseReport(text), machine).notes, []);
+  writeSample(job, 'notes.md', 'words\n');
+  const file = findPaths(parseReport(text.replace('lists/round 2', 'notes.md')), machine);
+  assert.deepEqual(problemLines(file.problems), [`line 2: "output" names a file (${path.join(job, 'notes.md')}); it takes the folder the lists of a run are written into.`]);
+
+  // Without an output line, the path of the output is null: the lists go into the current folder.
+  assert.deepEqual(findPaths(parseReport(report(['- master: parts/mount.3dm'])), machine).output, { written: '', line: 0, path: null });
+});
+
+test('the lists of a resolved entry are not looked for', (t) => {
+  const { machine } = tree(t, ['job/assembly.3dm', 'job/parts/mount.3dm']);
+  const found = findPaths(parseReport(report(['- master: parts/mount.3dm', '  - list: lists/gone.md', '  - resolved: 2026-01-15 09:30, lists: mount.md'])), machine);
+  assert.deepEqual(found.listProblems, []);
+  assert.equal(found.entries[0].masterList, null);
+});
+
+test('a master the assembly does not hold is a problem, unless its entry adds a part or names the assembly', (t) => {
+  const { job, machine } = tree(t, ['job/assembly.3dm', 'job/parts/mount.3dm', 'job/sketch/cover.3dm']);
+  const linksOf = () => ({ links: [{ block: 'mount', file: path.join(job, 'parts', 'mount.3dm') }] });
+  const text = report(
+    ['- master: parts/mount.3dm'],
+    ['- master: sketch/cover.3dm', '  - issue: add the cover'],
+    ['- master: sketch/cover.3dm', '  - affected parts:', '    - add: parts/cover.3dm'],
+    ['- master: sketch/cover.3dm', '  - affected parts:', '    - assembly.3dm'],
+    ['- master: assembly.3dm'],
+  );
+  const found = findPaths(parseReport(text), { ...machine, linksOf });
+  assert.deepEqual(problemLines(found.problems), [
+    'line 6: sketch/cover.3dm is not a part of assembly.3dm, and this entry does not add it. Name the new part under its affected parts with "add:", or name assembly.3dm among them.',
+  ]);
+
+  // Without the links, nothing is known about what the assembly holds, and nothing is said.
+  assert.deepEqual(findPaths(parseReport(text), machine).problems, []);
+
+  // A copied folder whose assembly still links the files it was copied from: a link of
+  // the same file name counts.
+  const original = tree(t, ['library/Mount.3dm']).work;
+  const copied = () => ({ links: [{ block: 'mount', file: path.join(original, 'library', 'Mount.3dm') }] });
+  assert.deepEqual(findPaths(parseReport(report(['- master: parts/mount.3dm'])), { ...machine, linksOf: copied }).problems, []);
 });
 
 // ---- what a run may write ----------------------------------------------------------------------------------------
@@ -682,6 +887,22 @@ const PROCESS_NOTE =
   '()-> process: fdm, resin or none, for how the parts are made. It sets the clearances and the joint that holds a screw: ' +
   'on fdm a thread under M5 becomes a pilot hole for a thread-forming screw.';
 
+// The notes on goal, printed parts, output and list that follow it, each with a blank line after it.
+const HINTS = [
+  '()-> goal: what every change must keep true, given to the AI first with each entry, ' +
+    'for example "- goal: every printed part fits the parts it touches once printed".',
+  '',
+  '()-> printed parts: the parts that are printed, each in a bullet nested under it as "<part>.3dm: <material>", ' +
+    'with pla, petg, abs, asa, tpu, nylon or resin. A part not named is bought and keeps its true size.',
+  '',
+  "()-> output: the folder a run writes its lists into, from this file's folder. Without it the lists go into the folder " +
+    'the command is run in. Each list is named after its part, with -1, -2 and so on when the name is taken.',
+  '',
+  '()-> list: nested under a master or an affected part, the list that builds that part, used in place of the list ' +
+    'its model carries.',
+  '',
+];
+
 test('a new report: the settings, the parts of the assembly as a note, and an example inside a comment', () => {
   const text = reportFileText({
     aiTool: 'claude',
@@ -707,6 +928,7 @@ test('a new report: the settings, the parts of the assembly as a note, and an ex
       '',
       PROCESS_NOTE,
       '',
+      ...HINTS,
       '()-> The parts of assembly.3dm: 3d-components/mount.3dm, 3d-components/housing.3dm',
       '',
       EXAMPLE,
@@ -733,6 +955,7 @@ test('a new report with nothing known: empty lines, a note on the assembly, and 
       '',
       PROCESS_NOTE,
       '',
+      ...HINTS,
       '()-> No Rhino model was found in this folder. Write the assembly\'s model after "assembly:", for example assembly.3dm.',
       '',
       EXAMPLE,

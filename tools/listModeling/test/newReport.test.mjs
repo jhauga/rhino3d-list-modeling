@@ -65,6 +65,37 @@ test('--assembly-report with a folder writes there, whether the folder is named 
   assert.equal(elsewhere.out, `${path.join(full, 'assembly-report.md')}\n`);
 });
 
+test('a new report has the process line and notes on goal, printed parts, output and list, and the keys read once written in', async (t) => {
+  const work = tempDir(t);
+  writeSample(work, 'assembly.3dm');
+  const result = await runTool(t, ['--assembly-report'], { cwd: work });
+  assert.equal(result.code, 0, result.err);
+
+  const text = reportOf(work);
+  const lines = text.split('\n');
+  assert.ok(lines.includes('- process: fdm'));
+  for (const key of ['goal', 'printed parts', 'output', 'list']) {
+    assert.equal(lines.filter((line) => line.startsWith(`()-> ${key}: `)).length, 1, key);
+  }
+  // The notes are no settings, and the template holds no word outside plain ASCII.
+  const read = parseReport(text);
+  assert.deepEqual(Object.keys(read.settings).sort(), ['aiTool', 'assembly', 'effort', 'model', 'process', 'timeout']);
+  assert.match(text, /^[\x0a\x20-\x7e]*$/);
+
+  // The person fills in the keys the notes name.
+  const filled = text.replace(
+    '- assembly: assembly.3dm\n',
+    '- assembly: assembly.3dm\n- goal: the printed parts fit\n- output: lists\n- printed parts:\n  - parts/lid.3dm: petg\n',
+  );
+  const again = parseReport(`${filled}\n- master: parts/lid.3dm\n  - list: lists/lid.md\n`);
+  assert.deepEqual(again.problems, []);
+  assert.equal(again.settings.goal.value, 'the printed parts fit');
+  assert.equal(again.settings.output.value, 'lists');
+  const line = filled.split('\n').indexOf('  - parts/lid.3dm: petg') + 1;
+  assert.deepEqual(again.settings.printedParts.parts, [{ written: 'parts/lid.3dm', material: 'petg', line }]);
+  assert.deepEqual(again.entries[0].master.list.written, 'lists/lid.md');
+});
+
 test('the folder has to be there, and it has to be a folder', async (t) => {
   const work = tempDir(t);
   writeSample(work, 'plate.png');

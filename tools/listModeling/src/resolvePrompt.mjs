@@ -1,42 +1,46 @@
-// Builds the text that is sent to the AI tool in a resolve run: how to write a script, the
-// procedures for changing solids, the text on fits, the assembly and the parts as Rhino
-// measured them, the views, the report, and the one entry to resolve.
+// Builds the text that is sent to the AI tool in a resolve run: how to write the lists of
+// an entry, the syntax reference and example lists, the texts on fits and on placing, the
+// report and its goal, the entry, each part's starting list and what it builds of the part,
+// the assembly and the parts as Rhino measured them, and the views.
 //
-// No path of this machine goes into the text but the place of the views, where the AI
-// tool opens them itself: a model is named by its file name, or by its path from the
+// No path of this machine goes into the text but the place of the views and of the lists
+// staged for the AI to open: a model is named by its file name, or by its path from the
 // folder of the report.
 
 import path from 'node:path';
 
+import { plainLines } from './answer.mjs';
 import { runError } from './errors.mjs';
-import { FIT_TEXT_FILE, HOW_FILES_ARRIVE, MADE_BY_LINES, TOOL_DIR, quoted, tidy, wrap } from './prompt.mjs';
-import { numberedScript } from './script.mjs';
+import { ASSEMBLE_TEXTS, EXAMPLE_FILES, FIT_TEXT_FILE, HOW_FILES_ARRIVE, MADE_BY_LINES, TOOL_DIR, quoted, tidy, wrap } from './prompt.mjs';
 
-/** The text that tells the AI how to write a script. */
+/** The text that tells the AI how to write the lists of an entry. */
 export const RESOLVE_TEXT_FILE = 'resolve.md';
 
-/** The text on the ways to change solids that are already there, family by family. */
-export const PROCEDURES_TEXT_FILE = 'procedures.md';
+/** The text on placing parts with Import lines, sent when the assembly may change. */
+export const PLACING_TEXT_FILE = ASSEMBLE_TEXTS.assembly.find((name) => name.endsWith('placing.md'));
 
 /** What stands in a prompt that is only shown, where Rhino would have measured the models. */
 export const FILLED_IN_BY_RHINO = '(Rhino fills this in during a real run)';
 
 /** The last line of every resolve prompt. It repeats the rule for the answer. */
 export const RESOLVE_CLOSING_LINE =
-  'Answer with one Python code block that defines resolve(context), and nothing that has to be read for the script to work.';
+  'Answer with the tags of the guide: <said>, one <list part="..."> for each part you change, <fits> and <hand_steps>; ' +
+  'or <cannot>why</cannot>. Nothing outside the tags is read.';
 
 /** The last line of the prompt of a repair round. */
 export const RESOLVE_REPAIR_CLOSING_LINE =
-  'Write the script again so that it runs and passes the checks. Keep what worked, and change what went wrong. ' +
-  'Answer with the whole script in one Python code block that defines resolve(context), without the line numbers, ' +
-  'and nothing that has to be read for the script to work.';
+  'Write the lists again so that they pass the checks: keep what passed, and change what failed. ' +
+  'Answer with every list of the entry again, whole, in the tags of the guide, and nothing outside them.';
 
-/** The last line of the prompt after a script gave up: the round that asks for another way. */
+/** The last line of the prompt after an answer gave up: the round that asks for another way. */
 export const RESOLVE_GIVE_UP_CLOSING_LINE =
-  'Take another of the procedures for this kind of change; do not repeat the approach of the script above. ' +
-  'Give up only when no procedure fits, and say which you tried. ' +
-  'Answer with the whole script in one Python code block that defines resolve(context), without the line numbers, ' +
-  'and nothing that has to be read for the script to work.';
+  'Take another way to make the change; do not repeat the way of the answer above. Give up only when no list can do it, ' +
+  'and say what you tried. Answer in the tags of the guide, and nothing outside them.';
+
+/** The line that leads the notes of a person in the prompt of a retry. */
+export const PERSON_NOTES_LEAD =
+  'A person wrote these notes after the last try. Follow what they ask. A way a person describes is one way among others: ' +
+  'use it when the parts are like theirs, and choose another when it fits better.';
 
 // What each captured view shows, by the name of its file.
 const VIEW_WORDS = {
@@ -51,15 +55,16 @@ const VIEW_WORDS = {
 const AXES = ['x', 'y', 'z'];
 
 /**
- * Reads the three texts every resolve prompt starts with: how to write a script, the
- * procedures for changing solids, and the text on fits and fasteners. Each is sent as it is.
+ * Reads the texts every resolve prompt is built from: how to write the lists, the syntax
+ * reference, the example lists, the text on fits and fasteners, and the text on placing
+ * parts. Each is sent as it is.
  *
  * @param {{ fs: { readFileSync: Function }, toolDir?: string }} machine
- * @returns {{ resolve: string, procedures: string, fit: string }}
+ * @returns {{ resolve: string, syntax: string, examples: Array<{ name: string, text: string }>, fit: string, placing: string }}
  */
 export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
-  const read = (name, what) => {
-    const file = path.join(toolDir, 'prompts', name);
+  const repository = path.resolve(toolDir, '..', '..');
+  const read = (file, what) => {
     try {
       return tidy(fs.readFileSync(file, 'utf8')).replace(/\s+$/, '');
     } catch {
@@ -70,21 +75,24 @@ export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
     }
   };
   return {
-    resolve: read(RESOLVE_TEXT_FILE, 'The text that tells the AI how to write a script'),
-    procedures: read(PROCEDURES_TEXT_FILE, 'The text on the ways to change solids'),
-    fit: read(FIT_TEXT_FILE, 'The text on fits and fasteners'),
+    resolve: read(path.join(toolDir, 'prompts', RESOLVE_TEXT_FILE), 'The text that tells the AI how to write the lists of an entry'),
+    syntax: read(path.join(repository, 'docs', 'syntax.md'), 'The syntax reference'),
+    examples: EXAMPLE_FILES.map((name) => ({ name, text: read(path.join(repository, 'examples', name), `The example list ${name}`) })),
+    fit: read(path.join(toolDir, 'prompts', FIT_TEXT_FILE), 'The text on fits and fasteners'),
+    placing: read(path.join(toolDir, 'prompts', PLACING_TEXT_FILE), 'The text on placing parts'),
   };
 }
 
 /**
  * Builds the prompt for one entry.
  *
- * Its parts, in order, each in a tag of its own: how to write a script; the procedures for
- * changing solids; the text on fits;
- * the assembly with every placement; each part of the entry with its inventory and
- * whether a script may change it; the views; the whole report and what this run has done
- * so far; the entry word for word with what the command found about it; the line that
- * says how the parts are made, when they are printed; and the closing line.
+ * Its parts, in order, each in a tag of its own: how to write the lists; the syntax
+ * reference; the example lists; the text on fits; the text on placing parts, when the
+ * assembly may change; the whole report and its goal; the entry; each list the answer may
+ * write, from where it starts; the lists of other parts staged for the AI to open; what
+ * each starting list builds of its part; the assembly; the parts; the views; what this run
+ * has done; for a retry the last try and the person's notes; the line on how the parts are
+ * made; and the closing line.
  *
  * @param {ResolveParts} parts
  * @returns {string}
@@ -94,45 +102,53 @@ export function buildResolvePrompt(parts) {
 }
 
 /**
- * Builds the prompt of a repair round: everything the first prompt held, then the script
- * that failed with its line numbers, what went wrong, and the request for the whole
- * script. The AI starts fresh, so it is told all of it again.
+ * Builds the prompt of a repair round: everything the first prompt held, then what went
+ * wrong, with numbers, and the answer that failed with a number before each line. The AI
+ * starts fresh, so it is told all of it again.
  *
- * After a script that gave up (context.cannot without final), the round asks for another
- * way: the script is shown as the one that gave up, `why_it_gave_up` takes the place of
- * `what_went_wrong`, and the closing line asks for another procedure.
+ * After an answer that gave up, the round asks for another way: `why_it_gave_up` takes the
+ * place of `what_went_wrong`, and the closing line asks for another way.
  *
- * @param {ResolveParts & { script: string | null, wrong: string[], gaveUp?: { reason: string, said: string[] } }} parts
- *   `script` is the script of the try before, or null when the answer held none; `wrong` is
- *   what the guard or Rhino reported, one text for each thing; `gaveUp` is set when that
- *   script gave up: its reason and what it said before
+ * @param {ResolveParts & { answer: string, wrong: string[], gaveUp?: { reason: string, said: string[] } }} parts
+ *   `answer` is the answer of the try before; `wrong` is what the checks found, one text for
+ *   each thing; `gaveUp` is set when that answer gave up
  * @returns {string}
  */
 export function buildResolveRepairPrompt(parts) {
   const gaveUp = parts.gaveUp ?? null;
-  const failed =
-    parts.script === null
-      ? wrap('script_that_failed', 'The answer before this one\n\nIt held no script that could be run.')
-      : wrap(
-          'script_that_failed',
-          `${gaveUp ? 'The script that gave up' : 'The script that failed'}\n\n` +
-            'This script was written for the entry above. Each line starts with its line number and a bar. ' +
-            'They are there to find a line by, and are not part of the script.\n\n' +
-            numberedScript(parts.script),
-        );
+  const failed = wrap(
+    'answer_that_failed',
+    `${gaveUp ? 'The answer that gave up' : 'The answer that failed the checks'}\n\n` +
+      'Each line starts with its line number and a bar, to find a line by; they are not part of the answer. ' +
+      'The line numbers of a list problem count from the first line of that list.\n\n' +
+      numberedLines(parts.answer),
+  );
   if (gaveUp) {
     const said = gaveUp.said.length > 0 ? gaveUp.said.map((line) => `- ${tidy(line).trim()}`).join('\n') : 'Nothing.';
     const why = wrap(
       'why_it_gave_up',
-      'Why it gave up\n\n' +
-        `It called context.cannot: ${tidy(gaveUp.reason).trim() || 'no reason given'}\n\n` +
-        `What it said before it gave up:\n\n${said}\n\n` +
-        'Nothing was saved: the models are as the survey above shows them.',
+      `Why it gave up\n\n${tidy(gaveUp.reason).trim() || 'no reason given'}\n\nWhat it said before it gave up:\n\n${said}\n\n` +
+        'No list was written: the parts are as the sections above show them.',
     );
     return `${[...sections(parts), failed, why, RESOLVE_GIVE_UP_CLOSING_LINE].join('\n\n')}\n`;
   }
-  const wrong = wrap('what_went_wrong', `What went wrong\n\n${parts.wrong.map((text) => tidy(text).trim()).join('\n\n')}\n\nNothing was saved: the models are as the survey above shows them.`);
+  const wrong = wrap(
+    'what_went_wrong',
+    `What went wrong\n\n${parts.wrong.map((text) => tidy(text).trim()).join('\n\n')}\n\nNo list was written: the parts are as the sections above show them.`,
+  );
   return `${[...sections(parts), failed, wrong, RESOLVE_REPAIR_CLOSING_LINE].join('\n\n')}\n`;
+}
+
+/**
+ * A text with a number before each line, for the prompt of a repair round.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function numberedLines(text) {
+  const lines = plainLines(text).replace(/\s+$/, '').split('\n');
+  const width = String(lines.length).length;
+  return lines.map((line, index) => `${String(index + 1).padStart(width)} | ${line}`.trimEnd()).join('\n');
 }
 
 /**
@@ -157,24 +173,295 @@ function sections(parts) {
   const madeBy = MADE_BY_LINES[process];
   return [
     wrap('resolve_guide', reference.resolve),
-    wrap('procedures', reference.procedures),
+    wrap('syntax_reference', reference.syntax),
+    ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
     wrap('fit_guide', reference.fit),
+    ...(assemblyMayChange(parts) ? [wrap('placing_guide', reference.placing)] : []),
+    reportSection(parts),
+    goalSection(parts),
+    entrySection(parts),
+    startingListsSection(parts),
+    ...otherListsSection(parts),
+    coverageSection(parts),
     assemblySection(parts),
     partsSection(parts),
     viewsSection(parts),
-    reportSection(parts),
-    entrySection(parts),
+    ...doneSection(parts),
     ...retrySections(parts),
     ...(madeBy === undefined ? [] : [madeBy]),
   ];
 }
 
-// ---- a retry: the last try, the person's notes, the entries they name, what changed -------------
+/**
+ * Whether an entry may change the assembly: it adds a part, names the assembly among its
+ * affected parts, leaves them unknown, or starts in a part the assembly does not hold.
+ *
+ * @param {ResolveParts} parts
+ */
+export function assemblyMayChange(parts) {
+  const { entry } = parts;
+  if ((entry.affected?.adds ?? []).length > 0 || entry.affected?.kind === 'unknown') return true;
+  if ((entry.parts ?? []).some((part) => samePath(part.path, parts.assemblyPath, parts))) return true;
+  return parts.masterOutside === true;
+}
 
-/** The line that leads the notes of a person in the prompt of a retry. */
-export const PERSON_NOTES_LEAD =
-  'A person wrote these notes after the last try. Follow what they ask. A way a person describes is one way among the ' +
-  'procedures: use it when the geometry is like theirs, and choose another when it fits better.';
+function reportSection(parts) {
+  const { report } = parts;
+  return wrap(
+    'report',
+    `The whole report, for context\n\nOnly one entry of it is yours: the one after this report. The others are done in steps of their own.\n\n${tidy(report.text).replace(/\s+$/, '')}`,
+    ` file="${report.fileName}"`,
+  );
+}
+
+function goalSection(parts) {
+  const lines = ['The goal of the report', ''];
+  lines.push(parts.goal ? tidy(parts.goal).trim() : 'The report names no goal: the parts must still fit the parts they touch.');
+  lines.push('');
+  const printed = parts.printed;
+  if (!printed || (printed.parts.length === 0 && !printed.none)) {
+    lines.push(
+      'The report does not say which parts are printed. Decide it from their names and say so in <said>: a bought part keeps its ' +
+        'true size; a part you change is taken as printed in PLA.',
+    );
+  } else if (printed.parts.length === 0) {
+    lines.push('No part is printed: every part is bought and keeps its true size.');
+  } else {
+    lines.push('Printed parts, with their material:', ...printed.parts.map((part) => `- ${part.written}: ${part.material}`));
+    lines.push('Every other part is bought and keeps its true size.');
+  }
+  return wrap('goal', lines.join('\n'));
+}
+
+function entrySection(parts) {
+  const { entry, total } = parts;
+  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
+  const lines = ['The entry to resolve', ''];
+
+  lines.push(`Entry ${entry.number} of ${total}${entry.section === '' ? '' : `, in the section ${quoted(entry.section)}`}.`);
+  lines.push(`Master: ${entry.masterPath ? show(entry.masterPath) : entry.master.written}`);
+  if (parts.masterOutside) lines.push('The assembly does not place the master yet: the entry adds it.');
+
+  const named = entry.parts ?? [];
+  if (entry.affected.kind === 'unknown') {
+    lines.push('Affected parts: not known. Look through the parts of the assembly, and change the ones that must follow the master.');
+  } else if (named.length > 0) {
+    lines.push(`Affected parts: ${named.map((part) => show(part.path ?? part.written)).join(', ')}.`);
+  } else {
+    lines.push(`Affected parts: none${entry.affected.written ? '' : ' are written, which means none'}. Change the master only.`);
+  }
+  for (const add of entry.affected.adds) {
+    const file = /\.3dm$/i.test(add.words.trim());
+    lines.push(
+      `A new part: ${add.words}. Give it a list of its own${file ? '' : ', with a new .3dm file name of your choosing in the part of the list tag'}, and an assembly list that places it.`,
+    );
+  }
+
+  const lists = parts.changeable.map(show);
+  lines.push(`Lists you may write: ${lists.join(', ')}${assemblyMayChange(parts) ? `, and the assembly, ${show(parts.assemblyPath)}` : ''}.`);
+  if (parts.newPartFolder) lines.push(`A new part goes ${newPartPlace(parts)}.`);
+  if (importsElsewhere(parts)) {
+    lines.push(
+      `The lists are written to ${importFolderWords(parts)}, and an Import line of a list starts there: ` +
+        'write each file by its path from that folder, as the assembly section gives it.',
+    );
+  }
+
+  lines.push('', 'The entry, word for word:', '', tidy(entry.text).replace(/\s+$/, ''));
+  return wrap('entry', lines.join('\n'));
+}
+
+// Where a new part goes, in words: a folder under the folder of the report, that folder
+// itself, or beside the master when nothing else is known.
+function newPartPlace(parts) {
+  const paths = pathsOf(parts);
+  const relative = paths.relative(parts.reportFolder, parts.newPartFolder);
+  if (relative === '') return 'in the folder of the report';
+  if (relative.startsWith('..') || paths.isAbsolute(relative)) return 'beside the master';
+  return `in ${relative.split(paths.sep).join('/')}/, beside the master`;
+}
+
+const SOURCE_WORDS = {
+  report: 'the list the report names on a "list:" line',
+  embedded: 'the list the part carries',
+  earlier: 'the list an earlier entry of this run wrote; the part is taken as it builds',
+  none: 'none',
+};
+
+function startingListsSection(parts) {
+  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
+  if (!parts.starting) return wrap('starting_lists', `The lists you start from\n\n${FILLED_IN_BY_RHINO}`);
+  const lines = ['The lists you start from', ''];
+  lines.push('Each part you may change, with the list it starts from. Write each one again, whole, with the change.');
+  for (const file of parts.changeable) {
+    const start = parts.starting[file] ?? { source: 'none', text: '' };
+    const part = parts.survey?.parts?.[file];
+    lines.push('', `Part ${show(file)}`);
+    if (part && !part.problem) lines.push(`Units: ${part.units}. Absolute tolerance: ${number(part.tolerance)}.`);
+    if (start.source === 'none' || !start.text.trim()) {
+      lines.push('Starting list: none. Write the list from the numbers of the parts section and the views.');
+      continue;
+    }
+    const text = tidy(start.text).replace(/\s+$/, '');
+    lines.push(`Starting list: ${SOURCE_WORDS[start.source] ?? start.source}, ${text.split('\n').length} lines:`, '');
+    lines.push(`<starting_list part="${show(file)}">`, text, '</starting_list>');
+  }
+  return wrap('starting_lists', lines.join('\n'));
+}
+
+function otherListsSection(parts) {
+  const staged = parts.otherLists ?? [];
+  if (staged.length === 0) return [];
+  const lines = ['The lists of the other parts', '', 'To read when a change reaches them, not to write again:', HOW_FILES_ARRIVE[parts.files ?? 'open'](staged.length === 1), ''];
+  for (const list of staged) lines.push(`  File: ${list.file} (the list of ${list.part})`);
+  return [wrap('other_lists', lines.join('\n'))];
+}
+
+const STATUS_WORDS = {
+  same: 'built the same',
+  different: 'built differently',
+  extra: 'built, but the part does not have it',
+  'not built': 'not built',
+};
+
+function coverageSection(parts) {
+  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
+  if (!parts.survey) return wrap('coverage', `What each starting list builds of its part\n\n${FILLED_IN_BY_RHINO}`);
+  const lines = ['What each starting list builds of its part', ''];
+  lines.push(
+    'Each list was built in Rhino, out of sight, and its objects matched with the part\'s by layer and name, then by place. ' +
+      'Extents: how far the boxes are apart. Volume: the change from the part\'s. Surface: the largest distance between the two ' +
+      'surfaces. In the part\'s units.',
+  );
+  for (const file of parts.changeable) {
+    const coverage = parts.coverage?.[file] ?? parts.survey.parts?.[file]?.coverage;
+    lines.push('', `Part ${show(file)}`);
+    if (!coverage) {
+      lines.push('No starting list, so nothing was built.');
+      continue;
+    }
+    const build = coverage.build ?? {};
+    for (const error of build.errors ?? []) lines.push(`- the list did not build cleanly: ${error}`);
+    const compare = coverage.compare;
+    if (!compare) continue;
+    for (const object of compare.objects) lines.push(coverageLine(object));
+    for (const frozen of (parts.frozen ?? {})[file] ?? []) {
+      lines.push(
+        `- its frozen copy, if you cannot rebuild ${frozen.object}: an Import of ${frozen.path}, which lands where it is with ` +
+          `"- position: ${frozen.position}" and "- z-position: ${frozen.z}"${frozen.units ? `, in a list of ${frozen.units}` : ''}`,
+      );
+    }
+  }
+  return wrap('coverage', lines.join('\n'));
+}
+
+function coverageLine(object) {
+  const side = object.part ?? object.built;
+  const named = `${quoted(side.layer ?? '')}${side.name ? ` ${quoted(side.name)}` : ''}`;
+  const count = object.count > 1 ? `${object.count} objects ` : '';
+  const words = STATUS_WORDS[object.status] ?? object.status;
+  if (object.status === 'same' || object.status === 'different') {
+    const numbers = [`extents ${number(object.extents)}`];
+    if (object.volumeChange !== null && object.volumeChange !== undefined) numbers.push(`volume ${number(object.volumeChange * 100, 2)}%`);
+    if (object.surface !== null && object.surface !== undefined) numbers.push(`surface ${number(object.surface)}`);
+    return `- ${count}${named}: ${words} (${numbers.join(', ')})`;
+  }
+  return `- ${count}${named}: ${words}${side.box ? `, box ${boxText(side.box)}` : ''}`;
+}
+
+function assemblySection(parts) {
+  const { survey, assemblyPath } = parts;
+  if (!survey) return wrap('assembly', `The assembly\n\n${FILLED_IN_BY_RHINO}`);
+  const assembly = survey.assembly;
+  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
+
+  const lines = [
+    'The assembly',
+    '',
+    `File: ${show(assemblyPath)}`,
+    `Units: ${assembly.units}. Absolute tolerance: ${number(assembly.tolerance)}.`,
+    '',
+    assembly.placements.length === 1
+      ? 'It places 1 part. The box is the box around the part where it sits, in the coordinates of the assembly. ' +
+        'The placement is the first three rows of the transform that takes the coordinates of the part to those of the assembly.'
+      : `It places ${assembly.placements.length} parts. A box is the box around a part where it sits, in the coordinates of the assembly. ` +
+        'A placement is the first three rows of the transform that takes the coordinates of a part to those of the assembly.',
+  ];
+
+  assembly.placements.forEach((placement, index) => {
+    const named = placement.name === '' ? 'no name' : `name ${quoted(placement.name)}`;
+    lines.push('', `${index + 1}. ${placement.block}, layer ${quoted(placement.layer)}, ${named}`);
+    if (placement.linked === false || !placement.file) lines.push('   a block kept inside the assembly, not a file');
+    else {
+      const imported = importsElsewhere(parts) ? `; an Import writes it as ${importPath(placement.file, parts)}` : '';
+      lines.push(`   file: ${show(placement.file)} (${changeable(placement.file, parts) ? 'you may write its list' : 'read only'})${imported}`);
+    }
+    if (placement.box) lines.push(`   box: ${boxText(placement.box)}`);
+    lines.push(`   placement: ${placement.xform.map((row) => `[${row.map((value) => number(value, 6)).join(', ')}]`).join(' ')}`);
+  });
+
+  const own = assembly.objects ?? [];
+  if (own.length > 0) {
+    lines.push('', own.length === 1 ? 'One object is kept in the assembly itself:' : `${own.length} objects are kept in the assembly itself:`);
+    own.forEach((object, index) => lines.push('', ...objectLines(object, index + 1)));
+  }
+  if (assembly.list) lines.push('', `The assembly carries a list of ${assembly.list.split('\n').length} lines, the one an assembly list starts from.`);
+  return wrap('assembly', lines.join('\n'));
+}
+
+function partsSection(parts) {
+  if (!parts.survey) return wrap('parts', `The parts of this entry\n\n${FILLED_IN_BY_RHINO}`);
+  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
+  const files = Object.keys(parts.survey.parts ?? {});
+  const lines = ['The parts of this entry', ''];
+  lines.push(
+    files.length === 0
+      ? 'No part was measured for this entry.'
+      : 'Each part below is in its own coordinates and its own units. The numbers were measured in Rhino and are exact. ' +
+          'A round face is a hole when the solid is around it, and an outside when the solid is inside it.',
+  );
+
+  files.forEach((file, index) => {
+    const part = parts.survey.parts[file];
+    lines.push('', `Part ${index + 1}: ${show(file)} (${changeable(file, parts) ? 'you may write its list' : 'read only'})`);
+    if (part.problem) {
+      lines.push(`  It could not be measured: ${part.problem}.`);
+      return;
+    }
+    lines.push(`Units: ${part.units}. Absolute tolerance: ${number(part.tolerance)}.`);
+    if (part.layers?.length > 0) lines.push(`Layers: ${part.layers.map((layer) => `${quoted(layer.path)} (${layer.objects})`).join(', ')}`);
+    const solids = part.solids === 1 ? '1 is a closed solid' : `${part.solids} are closed solids`;
+    lines.push(`Objects: ${part.count}, of which ${solids}${part.more > 0 ? `; the ${part.objects.length} largest are listed` : ''}`);
+    part.objects.forEach((object, position) => lines.push('', ...objectLines(object, position + 1)));
+  });
+  return wrap('parts', lines.join('\n'));
+}
+
+function viewsSection(parts) {
+  if (!parts.survey) return wrap('views', `Views\n\n${FILLED_IN_BY_RHINO}`);
+  const views = [...(parts.survey.views ?? []), ...(parts.extraViews ?? [])];
+  if (views.length === 0) return wrap('views', 'Views\n\nNo picture of the models could be made. Work from the numbers above.');
+  const paths = pathsOf(parts);
+  const lines = ['Views', '', `The ${views.length === 1 ? 'picture shows' : `${views.length} pictures show`} the models, shaded.`];
+  lines.push(HOW_FILES_ARRIVE[parts.files ?? 'open'](views.length === 1));
+  lines.push('');
+  for (const view of views) {
+    const fileName = paths.basename(view);
+    const name = parts.files === 'at-names' ? `@${fileName}` : parts.files === 'attached' ? fileName : view;
+    const stem = fileName.replace(/\.png$/i, '');
+    const words = VIEW_WORDS[stem] ?? (stem.includes('-beside-') ? 'the part on the left, what the list built on the right' : undefined);
+    lines.push(`  File: ${name}${words ? ` (${words})` : ''}`);
+  }
+  return wrap('views', lines.join('\n'));
+}
+
+function doneSection(parts) {
+  const done = parts.done ?? [];
+  if (done.length === 0) return [];
+  return [wrap('done_in_this_run', `Done earlier in this run\n\nThese entries wrote their lists; the lists above start from them.\n\n${done.map((line) => `- ${line}`).join('\n')}`)];
+}
+
+// ---- a retry: the last try, the person's notes, the entries they name, what changed -------------
 
 function retrySections(parts) {
   const retry = parts.retry;
@@ -188,10 +475,22 @@ function retrySections(parts) {
 function earlierTryText(retry) {
   const when = retry.started ? `It was made on ${retry.started} (${retry.record}).` : `It is in ${retry.record}.`;
   const lines = ['The last try of this entry', '', `${when} Outcome: ${retry.outcome}${retry.reason ? ` (${retry.reason})` : ''}.`];
-  lines.push(retry.said.length > 0 ? `What its script said:\n${retry.said.map((line) => `- ${line}`).join('\n')}` : 'Its script said nothing.');
+  lines.push(retry.said.length > 0 ? `What it said:\n${retry.said.map((line) => `- ${line}`).join('\n')}` : 'It said nothing.');
   lines.push('This approach did not work. Do not repeat it unless the notes say to.');
-  if (retry.script === null) lines.push('', 'Its script is not in the record.');
-  else lines.push('', `Its script, ${retry.scriptName}, with a line number and a bar before each line:`, '', numberedScript(retry.script));
+  const checks = retry.checks ?? [];
+  if (checks.length > 0) lines.push('', 'What its checks said:', ...checks.map((check) => `- ${check}`));
+  if (retry.wrong) {
+    const title = retry.wrong.title || 'what went wrong';
+    lines.push('', `Its round ${retry.wrong.try}, ${title}:`, '', tidy(retry.wrong.text).replace(/\s+$/, ''));
+  }
+  for (const list of retry.lists ?? []) {
+    lines.push('', `Its list of ${list.part} (from ${list.name}):`, '', `<earlier_list part="${list.part}">`, tidy(list.text).replace(/\s+$/, ''), '</earlier_list>');
+  }
+  if ((retry.lists ?? []).length === 0 && retry.script) {
+    lines.push('', `An earlier script, ${retry.scriptName}, from a version that edited parts, with a line number and a bar before each line:`, '', numberedLines(retry.script));
+  } else if ((retry.lists ?? []).length === 0) {
+    lines.push('', 'Its lists are not in the record.');
+  }
   return lines.join('\n');
 }
 
@@ -203,9 +502,7 @@ function personNotesText(retry, parts) {
     const [first, ...more] = note.text.split('\n');
     lines.push(`${indent}- ${first}`, ...more.map((line) => `${indent}  ${line}`));
   }
-  for (const history of retry.histories) {
-    lines.push('', `How the person worked by hand: "${history.heading}"`, '', ...history.lines);
-  }
+  for (const history of retry.histories) lines.push('', `How the person worked by hand: "${history.heading}"`, '', ...history.lines);
   for (const anchor of retry.missingHistories ?? []) lines.push('', `A note links "#${anchor}", which is no heading under "## User Resolved" of the record.`);
 
   const pictures = retry.pictureFiles ?? [];
@@ -221,15 +518,17 @@ function personNotesText(retry, parts) {
 function namedEntryText(entry) {
   const lines = [`Entry ${entry.number}, which the notes name: ${entry.master}${entry.issues[0] ? `, "${entry.issues[0]}"` : ''}`, ''];
   lines.push(`Outcome: ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ''}.`);
-  if (entry.said.length > 0) lines.push(`What its script said:\n${entry.said.map((line) => `- ${line}`).join('\n')}`);
-  if (entry.script !== null) lines.push('', `Its script, ${entry.scriptName}, with a line number and a bar before each line:`, '', numberedScript(entry.script));
+  if (entry.said.length > 0) lines.push(`What it said:\n${entry.said.map((line) => `- ${line}`).join('\n')}`);
+  for (const list of entry.lists ?? []) {
+    lines.push('', `Its list of ${list.part} (from ${list.name}):`, '', `<earlier_list part="${list.part}">`, tidy(list.text).replace(/\s+$/, ''), '</earlier_list>');
+  }
+  if ((entry.lists ?? []).length === 0 && entry.script) lines.push('', `An earlier script, ${entry.scriptName}, from a version that edited parts:`, '', numberedLines(entry.script));
   return lines.join('\n');
 }
 
 function changedText(retry) {
   const lines = ['What changed in the parts since the last try began', ''];
   if (retry.changes === undefined) {
-    // A prompt that is only shown: Rhino measures the parts in a real run.
     lines.push(FILLED_IN_BY_RHINO);
     return lines.join('\n');
   }
@@ -254,165 +553,6 @@ function changedText(retry) {
   return lines.join('\n').trimEnd();
 }
 
-// How a script reaches a model, and whether it may change it.
-function reach(file, parts) {
-  const paths = pathsOf(parts);
-  const name = paths.basename(file);
-  if (samePath(file, parts.entry.masterPath, parts)) return { words: 'the master; a script may change it', call: 'context.master' };
-  if (parts.changeable.some((other) => samePath(other, file, parts))) return { words: 'a script may change it', call: `context.part("${name}")` };
-  return { words: 'to read only', call: `context.look("${name}")` };
-}
-
-function assemblySection(parts) {
-  const { survey, assemblyPath } = parts;
-  if (!survey) return wrap('assembly', `The assembly\n\n${FILLED_IN_BY_RHINO}`);
-  const assembly = survey.assembly;
-  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
-
-  const lines = [
-    'The assembly',
-    '',
-    `File: ${show(assemblyPath)}`,
-    `Units: ${assembly.units}. Absolute tolerance: ${number(assembly.tolerance)}.`,
-    'A script reaches it with context.assembly, and may always change it.',
-    '',
-    assembly.placements.length === 1
-      ? 'It places 1 part. The box is the box around the part where it sits, in the coordinates of the assembly. ' +
-        'The placement is the first three rows of the transform that takes the coordinates of the part to those of the assembly.'
-      : `It places ${assembly.placements.length} parts. A box is the box around a part where it sits, in the coordinates of the assembly. ` +
-        'A placement is the first three rows of the transform that takes the coordinates of a part to those of the assembly.',
-  ];
-
-  assembly.placements.forEach((placement, index) => {
-    const named = placement.name === '' ? 'no name' : `name ${quoted(placement.name)}`;
-    lines.push('', `${index + 1}. ${placement.block}, layer ${quoted(placement.layer)}, ${named}`);
-    if (placement.linked === false || !placement.file) {
-      lines.push('   a block kept inside the assembly, not a file');
-    } else {
-      const how = reach(placement.file, parts);
-      lines.push(`   file: ${show(placement.file)} (${how.words}: ${how.call})`);
-    }
-    if (placement.box) lines.push(`   box: ${boxText(placement.box)}`);
-    lines.push(`   placement: ${placement.xform.map((row) => `[${row.map((value) => number(value, 6)).join(', ')}]`).join(' ')}`);
-  });
-
-  const own = assembly.objects ?? [];
-  if (own.length > 0) {
-    lines.push('', own.length === 1 ? 'One object is kept in the assembly itself:' : `${own.length} objects are kept in the assembly itself:`);
-    own.forEach((object, index) => lines.push('', ...objectLines(object, index + 1)));
-  }
-  return wrap('assembly', lines.join('\n'));
-}
-
-function partsSection(parts) {
-  if (!parts.survey) return wrap('parts', `The parts of this entry\n\n${FILLED_IN_BY_RHINO}`);
-  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
-  const files = Object.keys(parts.survey.parts ?? {});
-  const lines = ['The parts of this entry', ''];
-  lines.push(
-    files.length === 0
-      ? 'No part was measured for this entry.'
-      : 'Each part below is in its own coordinates and its own units. The numbers were measured in Rhino and are exact. ' +
-          'A round face is a hole when the solid is around it, and an outside when the solid is inside it.',
-  );
-
-  files.forEach((file, index) => {
-    const part = parts.survey.parts[file];
-    const how = reach(file, parts);
-    lines.push('', `Part ${index + 1}: ${show(file)} (${how.words}: ${how.call})`);
-    if (part.problem) {
-      lines.push(`  It could not be measured: ${part.problem}.`);
-      return;
-    }
-    lines.push(`Units: ${part.units}. Absolute tolerance: ${number(part.tolerance)}.`);
-    if (part.layers?.length > 0) lines.push(`Layers: ${part.layers.map((layer) => `${quoted(layer.path)} (${layer.objects})`).join(', ')}`);
-    const solids = part.solids === 1 ? '1 is a closed solid' : `${part.solids} are closed solids`;
-    lines.push(`Objects: ${part.count}, of which ${solids}${part.more > 0 ? `; the ${part.objects.length} largest are listed` : ''}`);
-    part.objects.forEach((object, position) => lines.push('', ...objectLines(object, position + 1)));
-  });
-  return wrap('parts', lines.join('\n'));
-}
-
-function viewsSection(parts) {
-  if (!parts.survey) return wrap('views', `Views\n\n${FILLED_IN_BY_RHINO}`);
-  const views = parts.survey.views ?? [];
-  if (views.length === 0) {
-    return wrap('views', 'Views\n\nNo picture of the models could be made. Work from the numbers above.');
-  }
-  const paths = pathsOf(parts);
-  const lines = ['Views', '', `The ${views.length === 1 ? 'picture shows' : `${views.length} pictures show`} the models as they are now, shaded.`];
-  lines.push(HOW_FILES_ARRIVE[parts.files ?? 'open'](views.length === 1));
-  lines.push('');
-  for (const view of views) {
-    const fileName = paths.basename(view);
-    const name = parts.files === 'at-names' ? `@${fileName}` : parts.files === 'attached' ? fileName : view;
-    const words = VIEW_WORDS[fileName.replace(/\.png$/i, '')];
-    lines.push(`  File: ${name}${words ? ` (${words})` : ''}`);
-  }
-  return wrap('views', lines.join('\n'));
-}
-
-function reportSection(parts) {
-  const { report, done = [] } = parts;
-  const sections = [
-    wrap(
-      'report',
-      `The whole report, for context\n\nOnly one entry of it is yours: the one after this report. The others are done in runs of their own.\n\n${tidy(report.text).replace(/\s+$/, '')}`,
-      ` file="${report.fileName}"`,
-    ),
-  ];
-  if (done.length > 0) {
-    sections.push(wrap('done_in_this_run', `Done earlier in this run\n\nThe models above already hold these changes.\n\n${done.map((line) => `- ${line}`).join('\n')}`));
-  }
-  return sections.join('\n\n');
-}
-
-function entrySection(parts) {
-  const { entry, total } = parts;
-  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
-  const lines = ['The entry to resolve', ''];
-
-  lines.push(`Entry ${entry.number} of ${total}${entry.section === '' ? '' : `, in the section ${quoted(entry.section)}`}.`);
-  lines.push(`Master: ${entry.masterPath ? show(entry.masterPath) : entry.master.written} (context.master)`);
-
-  const named = entry.parts ?? [];
-  const others = parts.changeable.filter((file) => !samePath(file, entry.masterPath, parts) && !named.some((part) => samePath(part.path, file, parts)));
-  if (entry.affected.kind === 'unknown') {
-    lines.push(
-      'Affected parts: not known. Look through the parts of the assembly, and change the ones that must follow the master.' +
-        (named.length > 0 ? ` The entry names: ${named.map((part) => show(part.path)).join(', ')}.` : ''),
-    );
-    lines.push(others.length > 0 ? `Beside the master you may change: ${others.map(show).join(', ')}.` : 'Beside the master there is no part you may change.');
-  } else if (named.length > 0) {
-    lines.push(`Affected parts: ${named.map((part) => `${show(part.path)} (context.part("${pathsOf(parts).basename(part.path)}"))`).join(', ')}.`);
-  } else {
-    lines.push(`Affected parts: none${entry.affected.written ? '' : ' are written, which means none'}. Change the master only.`);
-  }
-
-  for (const add of entry.affected.adds) {
-    lines.push(`A new part: ${add.words}. Make it with context.new_part(file_name), and put it into the assembly with context.place.`);
-  }
-  lines.push(`A new part is saved ${newPartPlace(parts)}.`);
-  if ((parts.others ?? []).length > 0) {
-    // By file name, which is what context.look takes for a model beside the master.
-    lines.push(`Other models beside the master, which context.look can read: ${parts.others.map((file) => pathsOf(parts).basename(file)).join(', ')}.`);
-  }
-
-  lines.push('', 'The entry, word for word:', '', tidy(entry.text).replace(/\s+$/, ''));
-  return wrap('entry', lines.join('\n'));
-}
-
-// Where a new part goes, in words: a folder under the folder of the report, that folder
-// itself, or beside the master when nothing else is known.
-function newPartPlace(parts) {
-  if (!parts.newPartFolder) return 'beside the master';
-  const paths = pathsOf(parts);
-  const relative = paths.relative(parts.reportFolder, parts.newPartFolder);
-  if (relative === '') return 'in the folder of the report';
-  if (relative.startsWith('..') || paths.isAbsolute(relative)) return 'beside the master';
-  return `in ${relative.split(paths.sep).join('/')}/, beside the master`;
-}
-
 // ---- one object -------------------------------------------------------------------------------
 
 const KIND_WORDS = {
@@ -426,7 +566,7 @@ function objectLines(object, position) {
   const words = KIND_WORDS[object.kind]?.[object.closed ? 0 : 1] ?? (object.kind === 'block' ? `block ${quoted(object.block ?? '')}` : object.kind);
   const named = object.name === '' ? 'no name' : `name ${quoted(object.name)}`;
   const state = [object.hidden ? 'hidden' : null, object.locked ? 'locked' : null].filter(Boolean);
-  const lines = [`${position}. ${words}, layer ${quoted(object.layer)}, ${named}${state.length > 0 ? `, ${state.join(' and ')}` : ''}`, `   id: ${object.id}`];
+  const lines = [`${position}. ${words}, layer ${quoted(object.layer)}, ${named}${state.length > 0 ? `, ${state.join(' and ')}` : ''}`];
   if (object.box) lines.push(`   box: ${boxText(object.box)}`);
 
   const facts = [];
@@ -457,8 +597,33 @@ function number(value, decimals = 5) {
   return String(Object.is(rounded, -0) ? 0 : rounded);
 }
 
+// The lists of a run are written to its output folder, and an Import line starts there. Only
+// when that is another folder than the report's are the AI's paths to be written otherwise.
+function importsElsewhere(parts) {
+  if (!parts.importFolder) return false;
+  const paths = pathsOf(parts);
+  return paths.relative(parts.reportFolder, parts.importFolder) !== '';
+}
+
+function importFolderWords(parts) {
+  const paths = pathsOf(parts);
+  const relative = paths.relative(parts.reportFolder, parts.importFolder);
+  return relative.startsWith('..') || paths.isAbsolute(relative) ? 'a folder outside the folder of the report' : `${relative.split(paths.sep).join('/')}/`;
+}
+
+// A file as an Import line of a list writes it: its path from the folder the lists go to.
+function importPath(file, parts) {
+  const paths = pathsOf(parts);
+  const relative = paths.relative(parts.importFolder, file);
+  return paths.isAbsolute(relative) ? file : relative.split(paths.sep).join('/');
+}
+
 function pathsOf(parts) {
   return (parts.platform ?? process.platform) === 'win32' ? path.win32 : path.posix;
+}
+
+function changeable(file, parts) {
+  return parts.changeable.some((other) => samePath(other, file, parts));
 }
 
 function samePath(first, second, parts) {
@@ -470,24 +635,33 @@ function samePath(first, second, parts) {
 
 /**
  * @typedef {object} ResolveParts
- * @property {{ resolve: string, procedures: string, fit: string }} reference the result of `loadResolveReference`
+ * @property {ReturnType<typeof loadResolveReference>} reference
  * @property {string} reportFolder the folder of the report, which models are named from
+ * @property {string} [importFolder] the folder the lists go to, where an Import line of a list starts
  * @property {{ fileName: string, text: string }} report the report as it is written
+ * @property {string} [goal] the report's goal
+ * @property {{ parts: Array<{ written: string, material: string }>, none: boolean } | undefined} [printed] its printed parts
  * @property {object} entry one entry as `findPaths` returns it: with `masterPath` and `parts`
  * @property {number} total how many entries the report has
  * @property {string} assemblyPath the assembly's model
+ * @property {boolean} [masterOutside] the assembly does not place the master yet
  * @property {object | null} survey what the script in Rhino answered to a survey:
- *   `assembly`, `parts` by path, and `views`, the pictures it captured; null for a prompt
- *   that is only shown, which then says where Rhino would fill it in
- * @property {string[]} changeable the parts a script may change, the master among them
- * @property {string[]} [others] models beside the master that a script can read
- * @property {string} [newPartFolder] where a new part is saved
- * @property {'open' | 'attached' | 'at-names'} [files] how the AI tool takes the views
+ *   `assembly`, `parts` by path (each with its `list` and `coverage`), and `views`; null for
+ *   a prompt that is only shown, which then says where Rhino would fill it in
+ * @property {string[]} changeable the parts whose lists the answer may write, the master first
+ * @property {Record<string, { source: string, text: string }> | null} [starting] each changeable
+ *   part's starting list; null for a prompt that is only shown
+ * @property {Record<string, object>} [coverage] what a starting list builds of its part, when
+ *   it is not the survey's (a list an earlier entry wrote)
+ * @property {Record<string, Array<{ object: string, path: string, position: string, z: string, units?: string }>>} [frozen]
+ *   for each part, the frozen copies the answer may import
+ * @property {Array<{ part: string, file: string }>} [otherLists] lists of other parts staged for the AI
+ * @property {string[]} [extraViews] pictures beside the survey's: a built part beside the part
+ * @property {string} [newPartFolder] where a new part goes
+ * @property {'open' | 'attached' | 'at-names'} [files] how the AI tool takes the files
  * @property {string[]} [done] one line for each entry this run has resolved already
  * @property {'fdm' | 'resin' | 'none'} [process] how the parts are made
- * @property {object} [retry] for an entry a person asked to try again: what `retryContext` of
- *   resolveNotes.mjs gives, with `pictureFiles` (each picture as the prompt names it, and
- *   what the notes say of it) and `changes` (what `changedSince` found, or null when the last
- *   try kept no survey)
+ * @property {object} [retry] for an entry a person asked to try again: what `retryContext`
+ *   of resolveNotes.mjs gives, with `pictureFiles` and `changes`
  * @property {string} [platform]
  */

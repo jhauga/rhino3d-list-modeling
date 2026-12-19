@@ -429,6 +429,85 @@ def helixes(context):
     h.compare_golden(context, "rhino--helixes.json", added)
 
 
+# ---- Threads -------------------------------------------------------------------
+
+MM3_PER_IN3 = 16387.064
+
+
+def _thread_volume(major, pitch, length, inside, clearance):
+    """
+    The volume of a thread worked out by hand: the core cylinder at the root radius, and
+    the ISO ridge outside it (a trapezoid 0.75 P wide at the root and P / 8 at the crest,
+    5/8 H deep), which a screw motion sweeps through area x 2 pi x its centroid's radius
+    in each pitch. For the M8 cutter of the 3d-printing skill this gives 538.08 mm3, and
+    its tested Python script measured 538.09.
+    """
+    pi = 3.14159265358979
+    crest = major / 2.0 + (clearance / 2.0 if inside else -clearance / 2.0)
+    depth = 0.625 * 0.8660254037844386 * pitch
+    root = crest - depth
+    wide, narrow = 0.75 * pitch, 0.125 * pitch
+    area = (wide + narrow) / 2.0 * depth
+    centroid = root + depth * (wide + 2 * narrow) / (3 * (wide + narrow))
+    return pi * root * root * length + area * 2 * pi * centroid * length / pitch
+
+
+@SUITE.case("a thread line builds an ISO or inch thread as a shank or as the cutter of a threaded hole")
+def threads(context):
+    ran, added, ids = _build(context, "threads.md")
+    summary = context.lm.LastSummary
+    h.ok(ran, "threads.md reported errors: %s" % summary)
+    h.ok("Warnings:" not in summary, "threads.md warned: %s" % summary)
+    h.equal(sorted(item["name"] for item in added), ["Block M3", "Block M8", "Shank 1/4-20", "Shank 2-56", "Shank M3"],
+            "one object per shank and per block; the cutters are consumed")
+    mm = 1 / 25.4
+
+    # name: (expected volume in cubic inches, the thread's crest diameter, its length, the bottom)
+    expected = {
+        "Shank M3": (_thread_volume(3.0, 0.5, 10.0, False, 0) / MM3_PER_IN3, 3 * mm, 10 * mm, 0),
+        "Shank 2-56": (_thread_volume(0.086, 1 / 56.0, 0.5, False, 0), 0.086, 0.5, 0),
+        "Shank 1/4-20": (_thread_volume(0.25, 0.05, 0.75, False, 0), 0.25, 0.75, 0),
+    }
+    measured_volumes = dict((name, _volume(_brep(context, _id_named(context, ids, name)))) for name in expected)
+    ratios = ", ".join("%s %.5f" % (name, measured_volumes[name] / expected[name][0]) for name in sorted(expected))
+    m8_taken = 20 * 20 * 10 - _volume(_brep(context, _id_named(context, ids, "Block M8"))) * MM3_PER_IN3
+    m3_taken = 10 * 10 * 6 - _volume(_brep(context, _id_named(context, ids, "Block M3"))) * MM3_PER_IN3
+    ratios += ", M8 hole %.5f, M3 hole %.5f" % (m8_taken / (538.09 * 10 / 12), m3_taken / _thread_volume(3.0, 0.5, 6.0, True, 0.6))
+    for name in sorted(expected.keys()):
+        volume, crest, length, bottom = expected[name]
+        item = h.by_name(added, name)
+        brep = _brep(context, _id_named(context, ids, name))
+        h.ok(item["solid"] and brep.IsValid and brep.IsSolid, "%s is one valid closed solid" % name)
+        h.close(measured_volumes[name], volume, "%s volume (measured over worked: %s)" % (name, ratios), volume * 3e-3)
+        box = brep.GetBoundingBox(True)
+        h.close(box.Max.Z - box.Min.Z, length, "%s is cut square to its depth" % name, 1e-4)
+        h.close(box.Min.Z, bottom, "%s starts at its position" % name, 1e-4)
+        h.close(box.Max.X - box.Min.X, crest, "%s is as wide as its crest" % name, crest * 5e-3)
+
+    # The M8 hole: the block less the cutter, 0.3 mm over size across, for the 10 mm of it
+    # inside the block. The skill's script measured that cutter at 538.09 mm3 over 12 mm.
+    block = _brep(context, _id_named(context, ids, "Block M8"))
+    h.ok(block.IsValid and block.IsSolid, "the block with the M8 hole is one valid closed solid")
+    measured = (20 * 20 * 10 - 538.09 * 10 / 12) / MM3_PER_IN3
+    h.close(_volume(block), measured, "the M8 hole takes what the skill's script measured", measured * 1e-3)
+    h.close(_thread_volume(8.0, 1.25, 12.0, True, 0.3), 538.09, "the worked volume of the M8 cutter is the measured one", 0.05)
+    h.ok(not _inside(block, 2110, 0, 5 * mm), "the M8 hole is open on its axis")
+    h.ok(_inside(block, 2110 + 4.3 * mm, 0, 5 * mm), "the block is solid just outside the cutter's crest")
+
+    # A through cutter: the M3 hole, 0.6 mm over size across, runs the whole 6 mm of the block.
+    small = _brep(context, _id_named(context, ids, "Block M3"))
+    h.ok(small.IsValid and small.IsSolid, "the block with the M3 hole is one valid closed solid")
+    left = (10 * 10 * 6 - _thread_volume(3.0, 0.5, 6.0, True, 0.6)) / MM3_PER_IN3
+    h.close(_volume(small), left, "the M3 hole takes the cutter's volume", left * 1e-3)
+
+    # A size the list does not know is an error that says how to write it, and nothing is built.
+    before = context.object_ids()
+    h.ok(not context.lm.RunText("# Element: Boolean\n\n## Odd\n\n- thread: M7\n- depth: .5\n- position: 2130, 0\n"),
+         "a thread of an unknown size reports an error")
+    h.contains(context.lm.LastSummary, "write its pitch after an x, as M7x1", "the error says what to write")
+    h.equal(len(context.added_ids_since(before)), 0, "nothing is built")
+
+
 # ---- Edge blocks ---------------------------------------------------------------
 
 
@@ -2279,6 +2358,57 @@ def import_relative_path_in_text(context):
         h.contains(errors[0], "Import: \"%s\" was not found." % os.path.join(os.path.dirname(model), "text-run-plate.stl"),
                    "a saved model: the path starts at its folder")
     h.equal(len(context.added_since(before)), 0, "nothing is placed")
+
+
+# ---- Import: a model read as solids ---------------------------------------------
+
+
+@SUITE.case("an Import with actions: select reads a model's closed solids, which the element then cuts")
+def import_reads_solids(context):
+    # A millimeter model: a 40 x 20 x 10 mm box, a box on a hidden layer, and an open surface.
+    file3dm = Rhino.FileIO.File3dm()
+    file3dm.Settings.ModelUnitSystem = Rhino.UnitSystem.Millimeters
+    file3dm.AllLayers.AddLayer("Shell", System.Drawing.Color.Black)
+    file3dm.AllLayers.AddLayer("Hidden", System.Drawing.Color.Black)
+    file3dm.AllLayers.FindIndex(1).IsVisible = False
+    shown = Rhino.DocObjects.ObjectAttributes()
+    shown.LayerIndex = 0
+    hidden = Rhino.DocObjects.ObjectAttributes()
+    hidden.LayerIndex = 1
+
+    def box(x0, x1, y0, y1, z0, z1):
+        return Rhino.Geometry.Box(Rhino.Geometry.Plane.WorldXY, Rhino.Geometry.Interval(x0, x1),
+                                  Rhino.Geometry.Interval(y0, y1), Rhino.Geometry.Interval(z0, z1)).ToBrep()
+    file3dm.Objects.AddBrep(box(-20, 20, -10, 10, 0, 10), shown)
+    file3dm.Objects.AddBrep(box(100, 110, 0, 10, 0, 10), hidden)
+    sheet = Rhino.Geometry.PlaneSurface(Rhino.Geometry.Plane.WorldXY, Rhino.Geometry.Interval(0, 5), Rhino.Geometry.Interval(0, 5))
+    file3dm.Objects.AddSurface(sheet, shown)
+    path = _import_file(context, "shell-mm.3dm")
+    h.ok(file3dm.Write(path, 8), "the test model could not be written: %s" % path)
+
+    # 55880 mm is 2200 in.
+    result = _run_import_list(context, "solids.md", (
+        "# Document\n\n- units: mm\n\n# Element: BooleanDifference\n\n## Kept Shell\n\n"
+        "- Import: shell-mm.3dm\n- LayerName: Test_Imports::Solids\n- position: 55880, 0\n- actions: select\n\n"
+        "## Screw Hole\n\n- radius: 3\n- depth: through\n- position: 55880, 0\n- actions: subtract\n"))
+    h.equal(result["errors"], [], "the list should run without an error")
+    h.equal(result["warnings"], ["Part 'Kept Shell' (line 7): 1 object of \"shell-mm.3dm\" is not a closed solid and was left out."],
+            "the open surface is left out with one warning; the hidden box without one")
+
+    h.equal(len(result["added"]), 1, "one solid is added: the box, cut")
+    item = result["added"][0]
+    h.equal(item["type"], "Brep", "what is added is a plain solid, not a block instance")
+    h.equal(item["name"], "Kept Shell", "the solid is named after its header")
+    h.ok(item["solid"], "the cut box is a closed solid")
+    h.equal(_layer_path(context, result["ids"][0]), "Test_Imports::Solids", "the solid is on the part's layer")
+    # The center of the box lands on the place: 2200, 0, 0.
+    h.bbox_equal(item["bbox"], _box_around(2200, 0, 0, 40 * MM, 20 * MM, 10 * MM), "the box, in inches", 1e-4)
+    pi = 3.14159265358979
+    h.close(_volume(_brep(context, result["ids"][0])), (40 * 20 * 10 - pi * 9 * 10) * MM * MM * MM, "the box less the hole", 1e-6)
+    h.ok(not _inside(_brep(context, result["ids"][0]), 2200, 0, 0), "the hole is open at the center")
+
+    h.equal(_blocks(context).get("shell-mm.3dm"), None, "no block is made for a model read as solids")
+    h.contains(result["messages"], "Imported shell-mm.3dm as 1 solid: 1.5748 x 0.7874 x 0.3937, center at 2200, 0, 0.", "the report says what was read")
 
 
 # ---- Import: another list, run and placed as a block ---------------------------
