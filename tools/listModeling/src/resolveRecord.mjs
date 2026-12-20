@@ -117,6 +117,7 @@ export function resolutionText({ reportName, started, settings, rhino, output = 
     }
     if (entry.tries > 0) lines.push(`- tries: ${entry.tries}`);
     if (entry.ai?.calls > 0) lines.push(`- ai tool: ${aiText(entry.ai)}`);
+    list(lines, 'notes of the run', entry.notes);
 
     list(lines, 'what the AI said', entry.said);
     list(lines, 'starting lists', entry.starting);
@@ -155,9 +156,11 @@ export function resolutionText({ reportName, started, settings, rhino, output = 
 export const LISTS_HELP = [
   '<!-- A list rebuilds a whole part. To use one: open the part in Rhino, select',
   '     everything and delete it, then paste the list into the Embedded List',
-  '     panel and run it (or Import File to Embedded List), or run',
-  '     "listModeling --run <list>" to build it into a new model. A list of the',
-  '     assembly places every part; build changed parts from their lists first. -->',
+  '     panel and run it (or Import File to Embedded List). Its Import paths',
+  '     start at the folder of the part, where its frozen copies lie, so build',
+  '     it inside the part: Load List and "listModeling --run" start them at the',
+  '     folder of the list file instead. A list of the assembly places every',
+  '     part; build changed parts from their lists first. -->',
 ];
 
 export const RETRY_HELP = [

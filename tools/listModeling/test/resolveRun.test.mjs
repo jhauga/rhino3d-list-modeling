@@ -124,6 +124,12 @@ async function resolve(t, { entries, settings, answers = [GOOD], answerNames, wo
     report: () => fs.readFileSync(path.join(folder, 'assembly-report.md'), 'utf8'),
     rhino: () => (fs.existsSync(rhinoRecord) ? readJson(rhinoRecord) : null),
     kinds: () => (fs.existsSync(rhinoRecord) ? readJson(rhinoRecord).requests.map((kept) => kept.request.kind) : []),
+    // What the plain Rhino that shows the model at the end was started with, once it has started.
+    plain: async (waitMs = 5000) => {
+      const file = `${rhinoRecord}.plain.json`;
+      for (let waited = 0; !fs.existsSync(file) && waited < waitMs; waited += 20) await new Promise((done) => setTimeout(done, 20));
+      return fs.existsSync(file) ? readJson(file) : null;
+    },
   };
 }
 
@@ -209,14 +215,18 @@ test('what Rhino and the AI are given: the survey with the starting lists, the b
   assert.deepEqual(survey.parts, [path.join(folder, 'parts', 'mount.3dm'), path.join(folder, 'parts', 'housing.3dm')]);
   assert.equal(survey.coverage, true);
   assert.equal(survey.coverageFolder, path.join(result.record, 'built', 'entry-1', 'coverage'));
-  assert.deepEqual(build.items, [{ name: 'mount.3dm', text: LIST('mount'), baseFolder: folder, out: path.join(result.record, 'built', 'entry-1', 'try-1', 'mount.3dm'), like: path.join(folder, 'parts', 'mount.3dm') }]);
+  // A list is built from the folder of its part, where a pasted list starts its Import paths.
+  assert.deepEqual(build.items, [{ name: 'mount.3dm', text: LIST('mount'), baseFolder: path.join(folder, 'parts'), out: path.join(result.record, 'built', 'entry-1', 'try-1', 'mount.3dm'), like: path.join(folder, 'parts', 'mount.3dm') }]);
   assert.deepEqual(compare.pairs, [{ part: path.join(folder, 'parts', 'mount.3dm'), built: build.items[0].out }]);
   assert.equal(baseline.baseline, true);
   assert.deepEqual(placed.swap, { [path.join(folder, 'parts', 'mount.3dm')]: build.items[0].out });
   assert.deepEqual(placed.measure, [path.join(folder, 'parts', 'mount.3dm')]);
   // The second entry's baseline places the list the first one wrote.
   assert.deepEqual(requests[8].swap, { [path.join(folder, 'parts', 'mount.3dm')]: build.items[0].out });
-  assert.deepEqual(requests.at(-1), { kind: 'stop', close: false, open: path.join(folder, 'assembly.3dm') });
+  // The Rhino of the run closes, and a plain Rhino opens the assembly with nothing but its path.
+  assert.deepEqual(requests.at(-1), { kind: 'stop', close: true });
+  assert.deepEqual((await result.plain()).argv, [path.join(folder, 'assembly.3dm')]);
+  assert.match(result.err, /\nThe Rhino the run worked in was closed\. A new Rhino opens the assembly \(process id \d+\); no part was changed\.\n/);
 
   // The AI: one call for each entry, with the views and the lists it starts from.
   assert.equal(result.calls.length, 2);
@@ -257,7 +267,8 @@ test('the report\'s output folder takes the lists, a taken name gets -1, and a p
 test('--close closes Rhino when the last entry is done', withChecker, async (t) => {
   const result = await resolve(t, { argv: ['--close'] });
   assert.equal(result.code, 0, result.err);
-  assert.deepEqual(result.rhino().requests.at(-1).request, { kind: 'stop', close: true, open: path.join(result.folder, 'assembly.3dm') });
+  assert.deepEqual(result.rhino().requests.at(-1).request, { kind: 'stop', close: true });
+  assert.equal(await result.plain(1000), null);
   assert.match(result.err, /\nRhino was closed\.\nDone: 1 of 1 entry; 0 with steps left for a person; 0 not done\. /);
   assert.equal(await until(() => !alive(result.rhino().pid)), true);
 });
@@ -386,20 +397,65 @@ test('a new part: its list is built and placed where it was drawn, and an assemb
     requests.filter((request) => request.kind === 'compare').map((request) => request.pairs),
     [[{ part: path.join(result.folder, 'assembly.3dm'), built: path.join(result.record, 'built', 'entry-1', 'try-1', 'assembly.3dm') }]],
   );
-  assert.equal(requests.at(-1).open, path.join(result.record, 'built', 'entry-1', 'try-1', 'assembly.3dm'));
+  assert.deepEqual((await result.plain()).argv, [path.join(result.record, 'built', 'entry-1', 'try-1', 'assembly.3dm')]);
+  assert.match(result.err, /\nThe Rhino the run worked in was closed\. A new Rhino opens a preview of the assembly as the new lists build it \(process id \d+\); no part was changed\.\n/);
   assert.match(result.report(), /, lists: clip\.md, assembly\.md \(hand steps left\)\n/);
-  assert.match(result.resolution(), /\n {2}- Build clip\.md into parts\/clip\.3dm \(listModeling --run, or the Embedded List panel\) before the assembly list places it\.\n/);
+  assert.match(result.resolution(), /\n {2}- Save a new model as parts\/clip\.3dm, run clip\.md in its Embedded List panel and save it, before the assembly list places it\.\n/);
 });
 
-test('an object a starting list does not build comes with a frozen copy to import, by its path from the output folder', withChecker, async (t) => {
-  const result = await resolve(t, { words: 'survey-not-built' });
+test("an object a starting list does not build comes with a frozen copy, written beside its part, where the part's list finds it once pasted", withChecker, async (t) => {
+  const keeps = `${LIST('mount').trimEnd()}\n\n## Strain Relief\n\n- Import: mount-kept/strain-relief.3dm\n- position: 1.4, 0.4\n- z-position: 0.488\n`;
+  const result = await resolve(t, { words: 'survey-not-built', answers: [answer({ said: ['Grew the mount; "Parts" "Strain Relief" is its frozen copy.'], list: keeps })] });
   assert.equal(result.code, 0, result.err);
   const coverage = /\n<coverage>\n([\s\S]*?)\n<\/coverage>\n/.exec(result.calls[0].stdin)[1];
   assert.match(
     coverage,
-    /\n- "Parts" "Strain Relief": not built, box x 1\.2 to 1\.6, y 0\.3 to 0\.5, z 0\.388 to 0\.588 {2}\(size 0\.4 x 0\.2 x 0\.2\)\n- its frozen copy, if you cannot rebuild "Parts" "Strain Relief": an Import of mount-kept\/strain-relief\.3dm, which lands where it is with "- position: 1\.4, 0\.4" and "- z-position: 0\.488", in a list of inches\n/,
+    /\n- "Parts" "Strain Relief": not built, box x 1\.2 to 1\.6, y 0\.3 to 0\.5, z 0\.388 to 0\.588 {2}\(size 0\.4 x 0\.2 x 0\.2\)\n- its frozen copy, if you cannot rebuild "Parts" "Strain Relief": an Import of mount-kept\/strain-relief\.3dm \(written beside the part, so the path starts at the part's folder\), which lands where it is with "- position: 1\.4, 0\.4" and "- z-position: 0\.488", in a list of inches\n/,
   );
   assert.doesNotMatch(coverage, new RegExp(result.folder.replace(/[\\.]/g, '\\$&')));
+
+  // The copy lands beside the part, not beside the list: a person pastes the list into the
+  // part, whose folder its Import paths start at. ListCheck and the build start there too.
+  const requests = result.rhino().requests.map((kept) => kept.request);
+  const kept = path.join(result.folder, 'parts', 'mount-kept', 'strain-relief.3dm');
+  assert.deepEqual(requests.find((request) => request.kind === 'freeze'), {
+    kind: 'freeze',
+    part: path.join(result.folder, 'parts', 'mount.3dm'),
+    object: { name: 'Strain Relief', layer: 'Parts' },
+    out: kept,
+  });
+  assert.equal(fs.existsSync(kept), true);
+  assert.equal(fs.existsSync(path.join(result.folder, 'mount-kept')), false);
+  assert.equal(requests.find((request) => request.kind === 'build').items[0].baseFolder, path.join(result.folder, 'parts'));
+  assert.equal(fs.readFileSync(path.join(result.folder, 'mount.md'), 'utf8'), keeps);
+  assert.match(result.resolution(), /\n- frozen copies:\n {2}- mount-kept\/strain-relief\.3dm: "Parts" "Strain Relief" of parts\/mount\.3dm, alone, where it is\n/);
+});
+
+test('a report reached through a link to another folder: the parts Rhino names by their real paths are named as the report names them', withChecker, async (t) => {
+  const real = job(t);
+  const linked = path.join(tempDir(t), 'linked-job');
+  fs.symlinkSync(real, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const result = await resolve(t, { folder: linked, env: { _LIST_MODELING_FAKE_RHINO_REAL_PATHS: '1' } });
+  assert.equal(result.code, 0, result.err);
+  const assembly = /\n<assembly>\n([\s\S]*?)\n<\/assembly>\n/.exec(result.calls[0].stdin)[1];
+  // Not "mount.3dm (read only)": the part the entry changes, by its path from the report.
+  assert.match(assembly, /\n {3}file: parts\/mount\.3dm \(you may write its list\); an Import writes it as parts\/mount\.3dm\n/);
+  assert.match(assembly, /\n {3}file: parts\/housing\.3dm \(you may write its list\); an Import writes it as parts\/housing\.3dm\n/);
+  assert.doesNotMatch(result.calls[0].stdin, new RegExp(real.replace(/[\\.]/g, '\\$&'), 'i'));
+});
+
+test('an Import that is not found goes back with the path the list must write for that file, from the folder of its model', withChecker, async (t) => {
+  const entries = ['- master: parts/mount.3dm', '  - issue: the mount moves up', '  - affected parts:', '    - assembly.3dm'];
+  const bare = `# Document\n\n- units: in\n\n# Element: Boolean\n\n## Mount\n\n- Import: mount.3dm\n- position: 0, 0\n`;
+  const fixed = bare.replace('- Import: mount.3dm', '- Import: parts/mount.3dm');
+  const first = answer({ part: 'assembly.3dm', said: ['Moved the mount up.'], list: bare });
+  const second = answer({ part: 'assembly.3dm', said: ['Moved the mount up.'], list: fixed });
+  const result = await resolve(t, { entries, answers: [first, second] });
+  assert.equal(result.code, 0, result.err);
+  assert.match(
+    result.calls[1].stdin,
+    /\n- line 9: Import: "[^"\n]*mount\.3dm" was not found\. The list of assembly\.3dm starts its Import paths at the folder of assembly\.3dm: write this file as parts\/mount\.3dm\.\n/,
+  );
 });
 
 test('an assembly list is checked with the parts as their lists build them, and a later entry is placed with it, before and after', withChecker, async (t) => {
@@ -588,11 +644,11 @@ test('an AI tool that is not signed in stops the run before Rhino starts, and no
   assert.equal(fs.existsSync(path.join(result.folder, 'resolved')), false);
 });
 
-test('Rhino is told in its command line which entry and which try the AI tool is writing the lists for, and that no part changed', withChecker, async (t) => {
+test('Rhino is told in its command line which entry and which try the AI tool is writing the lists for', withChecker, async (t) => {
   const result = await resolve(t, { entries: [...MOUNT, ...HOUSING], answers: [BROKEN, GOOD, HOUSING_GOOD] });
   assert.equal(result.code, 0, result.err);
   const line = (entry, attempt) => `Entry ${entry} of 2: claude is writing the lists (try ${attempt} of 4). The terminal shows how long it has worked.`;
-  assert.deepEqual(result.rhino().notes, [line(1, 1), line(1, 2), line(2, 1), 'The run has ended. No part was changed; the lists are in the output folder.']);
+  assert.deepEqual(result.rhino().notes, [line(1, 1), line(1, 2), line(2, 1)]);
   // A note is no request of another kind, and uses up no word of the stand-in.
   assert.deepEqual(result.kinds(), ['survey', 'build', 'compare', 'place', 'place', 'survey', 'build', 'compare', 'place', 'place', 'stop']);
 });
@@ -600,8 +656,8 @@ test('Rhino is told in its command line which entry and which try the AI tool is
 test('a note that Rhino does not take in time is let go, and the run goes on', async (t) => {
   const result = await resolve(t, { env: { _LIST_MODELING_FAKE_RHINO_NOTES: 'ignore' }, overrides: { noteWaitMs: 100 } });
   assert.equal(result.code, 0, result.err);
-  // The note of the entry and the note at the end are both let go.
-  assert.equal(result.rhino().notes.length, 2);
+  // The note of the entry is let go.
+  assert.equal(result.rhino().notes.length, 1);
   assert.deepEqual(result.rhino().requests.map((kept) => kept.request.kind), ['survey', 'build', 'compare', 'place', 'place', 'stop']);
   assert.match(result.resolution(), /\n- outcome: done\n/);
 });
@@ -617,6 +673,14 @@ test('while the AI tool works, the run says so now and then', async (t) => {
     result.err,
     /\nAsking claude for the lists \(try 1 of 4\)\.\nclaude is still working \(1 second so far; no time limit is set\)\. Ctrl\+C stops the run\.\nclaude answered after /,
   );
+});
+
+test('while Rhino works on a long check, the run says so now and then, and what it was asked', async (t) => {
+  const result = await resolve(t, { env: { _LIST_MODELING_FAKE_RHINO_SLOW: 'compare:1300' }, overrides: { waitNotes: { firstMs: [1000], everyMs: 600000 } } });
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.err, /\nRhino is still working \(1 second so far, asked to compare the built parts with the parts; no time limit is set\)\. Ctrl\+C stops the run\.\n/);
+  // Only the slow request gets a line.
+  assert.equal(result.err.match(/Rhino is still working/g).length, 1);
 });
 
 test('the prompt is kept in the record before the AI tool is asked, so a call that never ends still leaves it', async (t) => {
@@ -675,7 +739,7 @@ test('Ctrl+C while the AI tool works stops it, Rhino is asked to show the assemb
 
   assert.equal(result.code, 1);
   assert.match(result.err, /\nStopping the run\. Ctrl\+C again ends the command at once\.\n/);
-  assert.match(result.err, /\nRhino stays open with the assembly \(process id \d+\)\.\n/);
+  assert.match(result.err, /\nThe Rhino the run worked in was closed\. A new Rhino opens the assembly \(process id \d+\); no part was changed\.\n/);
   assert.ok(result.err.endsWith('listModeling: The run was stopped while claude was working.\n'), result.err);
   const resolution = result.resolution();
   assert.match(resolution, /\n- the run stopped early: The run was stopped while claude was working\.\n/);

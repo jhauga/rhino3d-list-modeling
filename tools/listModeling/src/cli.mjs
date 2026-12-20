@@ -280,7 +280,8 @@ out of sight, compares it with the part, and places it among the other parts; th
 parser checks every list first, so the checker must be built. Lists that fail a
 check go back to the AI. A list that passes is written into the output folder of the
 report (the current folder without one), named after its part. No part is changed:
-build a list into its part yourself, with --run or the Embedded List panel. The
+build a list into its part yourself: open the part, delete everything, and run the
+list in its Embedded List panel, where its Import paths start at the part's folder. The
 record of a run is in the folder resolved beside the report, and a finished entry gets
 a line "resolved" in the report.
 

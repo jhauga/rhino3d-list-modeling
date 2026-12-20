@@ -215,9 +215,10 @@ if (!retry) {
       items(1, 'starting lists').includes('parts/housing.3dm: the list the part carries, 189 lines; 1 not built'),
     items(1, 'starting lists').join(' | '));
   const firstPrompt = readText(`${recordFolder}/entry-1.try-1.prompt.md`);
-  check('the prompt offers a frozen copy of the Strain Relief, by its path from the output folder',
+  check("the prompt offers a frozen copy of the Strain Relief, by its path from the part's folder",
     firstPrompt.includes('- "Housing::back-shell" "Strain Relief": not built, box x 1.2 to 1.6, y 0.3 to 0.5, z 0.388 to 0.588') &&
-      firstPrompt.includes('an Import of housing-kept/strain-relief.3dm, which lands where it is with "- position: 1.4, 0.4" and "- z-position: 0.488", in a list of inches'));
+      firstPrompt.includes("an Import of housing-kept/strain-relief.3dm (written beside the part, so the path starts at the part's folder), which lands where it is with" +
+        ' "- position: 1.4, 0.4" and "- z-position: 0.488", in a list of inches'));
   check('the prompt holds the goal, the printed parts and the syntax reference',
     firstPrompt.includes('Printed parts, with their material:\n- parts/housing.3dm: pla\n- parts/mount.3dm: pla\n- parts/cover.3dm: tpu') && firstPrompt.includes('<syntax_reference>') && firstPrompt.includes('<fit_guide>'));
   check('entry 2: the mount starts from the list entry 1 wrote', items(2, 'starting lists').includes('parts/mount.3dm: the list mount.md, which an earlier entry of this run wrote'), items(2, 'starting lists').join(' | '));
@@ -234,7 +235,7 @@ if (!retry) {
   check('entry 1: both lists built, and the shells changed on purpose', checks(1).some((line) => line.startsWith('compare parts/mount.3dm with the part: 2 different, 1 same; changed on purpose:')) && checks(1).some((line) => line.startsWith('compare parts/housing.3dm with the part:')), checks(1).join(' | '));
   check('entry 3: the threaded screws are built, with the bosses and inserts', checks(3).some((line) => /^build of parts\/housing\.3dm: (\d+) objects$/.test(line) && Number(/(\d+) objects/.exec(line)[1]) >= 11), checks(3).join(' | '));
   check('entry 5: the new small circuit board is built and compared with nothing, and the assembly list with the assembly', checks(5).some((line) => line.startsWith('build of parts/smallCircuitBoard.3dm: 1 objects')) && checks(5).some((line) => line.startsWith('compare assembly.3dm with the part:')) && !checks(5).some((line) => line.startsWith('compare parts/smallCircuitBoard.3dm')), checks(5).join(' | '));
-  check('entry 5: a step left to build the new part before the assembly list places it', items(5, 'steps left for a person').some((line) => line.startsWith('Build smallCircuitBoard.md into parts/smallCircuitBoard.3dm')), items(5, 'steps left for a person').join(' | '));
+  check('entry 5: a step left to build the new part before the assembly list places it', items(5, 'steps left for a person').some((line) => line.startsWith('Save a new model as parts/smallCircuitBoard.3dm, run smallCircuitBoard.md in its Embedded List panel and save it')), items(5, 'steps left for a person').join(' | '));
   check('entry 6: the assembly list is compared with the one entry 5 wrote', checks(6).some((line) => line.startsWith('compare assembly.3dm with the list an earlier entry wrote:')), checks(6).join(' | '));
   const fit = items(7, 'fits').find((line) => line.startsWith('parts/cover.3dm over parts/mount.3dm: grip, 0.1 mm a side, carried by parts/cover.3dm: measured '));
   const measured = fit ? Number(/measured (-?[\d.]+) mm/.exec(fit)[1]) : NaN;
@@ -294,7 +295,8 @@ function filesUnder(folder, found = []) {
 }
 const leftOver = filesUnder(built).filter((file) => /\.rhl$|\.part$|\.part\.3dm$|\.3dmbak$/i.test(file));
 check('no lock, half-written or backup file is left in the folder', leftOver.length === 0, leftOver.map((file) => path.relative(built, file)).join(', '));
-check('no -kept folder was written: every object was built again', !fs.readdirSync(built).some((name) => name.endsWith('-kept')));
+// A frozen copy would lie beside its part, in parts/.
+check('no -kept folder was written: every object was built again', !filesUnder(built).some((file) => path.dirname(file).endsWith('-kept')));
 
 console.log(`${retry ? 'retry' : 'first run'}: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

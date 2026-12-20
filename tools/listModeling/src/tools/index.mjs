@@ -191,7 +191,7 @@ export async function askAiTool({ adapter, program, command, model, timeoutSecon
       // The adapter falls back to standard output.
     }
   }
-  const parsed = adapter.parse({ stdout: result.stdout, stderr: result.stderr, status: result.status, answerFileText });
+  const parsed = adapter.parse({ stdout: result.stdout, stderr: result.stderr, status: result.status, answerFileText, cwd: command.cwd, platform });
 
   if (result.status !== 0) {
     // What the tool says of its own failure is worth more than the bare code.
@@ -250,6 +250,23 @@ function happenedText(name, happened) {
   const when = happened.delayMs ? ` in ${durationText(happened.delayMs)}` : '';
   const which = happened.attempt ? ` (retry ${happened.attempt}${happened.maxRetries ? ` of ${happened.maxRetries}` : ''})` : '';
   return `${name}: ${why}. It asks again${when}${which}.`;
+}
+
+/**
+ * A line on the files an AI tool asked to read and was refused, besides the ones it was
+ * given; empty when there were none. Its answer stands, for it has read what it was given.
+ *
+ * @param {string} name the AI tool's name
+ * @param {{ refused?: Array<{ tool: string, target: string }> } | undefined} details what the call reported
+ * @param {(file: string) => string} [show] how a file is named
+ * @returns {string}
+ */
+export function refusedText(name, details, show = (file) => file) {
+  const refused = details?.refused ?? [];
+  if (refused.length === 0) return '';
+  const named = refused.slice(0, 3).map((one) => (one.target ? show(one.target) : one.tool));
+  const more = refused.length > 3 ? ` and ${refused.length - 3} more` : '';
+  return `${name} asked to read ${named.join(', ')}${more}, which it was not given, and was refused; its answer was used.`;
 }
 
 /**

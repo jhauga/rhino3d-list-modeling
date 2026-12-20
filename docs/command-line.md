@@ -99,19 +99,22 @@ What happens, in this order:
    template.
 4. The plugin builds the list in that model, the same way **Load List** does.
 5. The model is saved under its name.
-6. The command prints the full path of the model and ends. Rhino stays open
-   with the model, so you can look at it.
+6. The command prints the full path of the model and ends. The Rhino that
+   built it closes, and a new Rhino opens the model, so you can look at it.
+   The new Rhino is started as a double click on a model starts it, so a
+   linked block opens there as it should. When the list had errors, the
+   Rhino that built it stays open instead, showing them.
 
 What you see in the terminal:
 
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.5.0):
+Rhino built the list (List Modeling 0.0.0-alpha.3.5.1):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
-Rhino stays open with the model (process id 12345).
+The Rhino that built it was closed. A new Rhino opens the model (process id 12345).
 C:\Projects\sample\lists\bracket.3dm
 ```
 
@@ -471,9 +474,9 @@ node tools/listModeling --resolve C:\Projects\sample\shelf
 - An entry that failed or could not be done is not tried again on its own.
   It waits until notes under it in the record say `retry: true`, or
   `user-resolved: true` when you made the change yourself.
-- Rhino keeps its window empty while it works. At the end it stays open
-  with the assembly as the new lists build it, when an assembly list was
-  written, or with the assembly as it is. `--close` closes it.
+- Rhino keeps its window empty while it works. At the end it closes, and a
+  new Rhino opens the assembly as the new lists build it, when an assembly
+  list was written, or the assembly as it is. `--close` opens no new Rhino.
 - These options go with it: `-a`, `-m`, `-e`, `--timeout`, `--process`,
   `--repair-rounds`, `--close` and `--dry-run`.
 
@@ -516,8 +519,12 @@ passes.
   file again.
 - An object a starting list does not build can be kept as a frozen copy: a
   list imports `housing-kept/strain-relief.3dm`, which lands where the object
-  is. The run writes that file into the output folder only when a list
-  imports it.
+  is. The run writes that file beside the part, such as
+  `parts/housing-kept/`, only when a list imports it.
+- Every list starts its `Import` paths at the folder of the model it is for:
+  a part's list at the part's folder, and the assembly list at the
+  assembly's. That is where the Embedded List panel starts them when the
+  list is pasted into that model, and the run checks each list that way.
 - The marker in the report names the record and the lists:
   `- resolved: 2026-12-20 14:05, resolved/2026-12-20-133012/resolution.md, lists: housing.md, mount.md`,
   with ` (hand steps left)` at the end when steps are left for a person.
@@ -526,7 +533,9 @@ passes.
 
 To use a list, open the part in Rhino, select everything and delete it,
 then paste the list into the Embedded List panel and run it, or use Import
-File to Embedded List. `--run <list>` builds it into a new model instead. An
+File to Embedded List. `--run <list>` builds it into a new model instead,
+but it starts `Import` paths at the folder of the list, so it does not find
+a frozen copy. An
 assembly list places every part with `Import` lines, so build the changed
 parts from their lists first. A new part has to be built from its list before
 the assembly list can place it; the record names that as a step for a person.
@@ -549,7 +558,7 @@ first entry left to do:
 | `Checker` | The checker that reads every list, or that it is not built, with the command that builds it. A real run then stops before anything is started. |
 | `Checks` | Each list is built in Rhino, compared with the part it replaces, and placed among the other parts. A real run also builds the list each part starts from, which a dry run cannot. |
 | `Rhino`, `Command` | The Rhino program, and the command that would start it. |
-| `Close` | Whether Rhino is closed when the last entry is done, or stays open with the assembly as the new lists build it. |
+| `Close` | Whether Rhino is closed when the last entry is done, or a new Rhino opens the assembly as the new lists build it. |
 | `Record` | The file the record would be written to. |
 | `Asked` | The command line of the AI tool, which gets the prompt on standard input. |
 
@@ -759,7 +768,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.5.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.5.1", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended

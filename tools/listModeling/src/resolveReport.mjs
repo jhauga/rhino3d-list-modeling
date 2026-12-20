@@ -37,9 +37,9 @@ import { judgeBuild, judgeCompare, judgePlace, readResolveAnswer } from './resol
 import { frozenCopyPath, listFileName, outputFolder } from './resolveLists.mjs';
 import { assemblyMayChange, buildResolvePrompt, buildResolveRepairPrompt, loadResolveReference, shownPath } from './resolvePrompt.mjs';
 import { RECORD_FOLDER_NAME, RESOLUTION_FILE_NAME, addMarker, markerText, recordStamp, resolutionText } from './resolveRecord.mjs';
-import { SESSION_VARIABLE, findRhino, rhinoSourceText } from './rhino.mjs';
+import { SESSION_VARIABLE, findRhino, openInPlainRhino, rhinoSourceText } from './rhino.mjs';
 import { backupStamp, sessionCommand, startSession } from './rhinoSession.mjs';
-import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable } from './tools/index.mjs';
+import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable, refusedText, startWaitNotes } from './tools/index.mjs';
 
 // The line above and below the prompt in a dry run.
 const DRY_RUN_RULE = '-'.repeat(72);
@@ -323,19 +323,23 @@ async function carryOut(run, book) {
     } else if (session.hasEnded()) {
       session.end();
     } else {
-      // What the window shows when the run ends: the assembly as the new lists build it, a
-      // preview, or the assembly as it is. No part was changed either way.
-      const shown = run.preview ?? read.found.assembly.path;
-      if (!flags.close) {
-        await noteInRhino(
-          run.preview
-            ? 'The run has ended. This is a preview: the assembly as the new lists build it. No part was changed; the lists are in the output folder.'
-            : 'The run has ended. No part was changed; the lists are in the output folder.',
-          run,
+      // The Rhino the run worked in was started with its script, which a Rhino it starts in
+      // turn would get too (see plainRhinoCommand), so it is closed. Without --close a plain
+      // Rhino shows the assembly as the new lists build it, a preview, or the assembly as it
+      // is. No part was changed either way.
+      const ended = await session.stop({ close: true });
+      if (flags.close) {
+        say(ended.closed ? 'Rhino was closed.' : `Rhino did not close (process id ${session.pid}).`);
+      } else {
+        const shown = run.preview ?? read.found.assembly.path;
+        const words = run.preview ? 'a preview of the assembly as the new lists build it' : 'the assembly';
+        const plain = shown ? openInPlainRhino(rhino.program, shown, io) : { pid: undefined, problem: 'the report names no assembly' };
+        say(
+          plain.problem
+            ? `The Rhino the run worked in was closed, and a Rhino to show ${words} could not be started: ${plain.problem}.`
+            : `The Rhino the run worked in was closed. A new Rhino opens ${words} (process id ${plain.pid}); no part was changed.`,
         );
       }
-      const ended = await session.stop({ close: flags.close, open: shown });
-      say(ended.closed ? 'Rhino was closed.' : `Rhino stays open with ${run.preview ? 'a preview of the assembly as the new lists build it' : 'the assembly'} (process id ${session.pid}).`);
     }
     book.keep();
   }
@@ -474,7 +478,7 @@ async function resolveEntry(entry, record, done, run) {
   const assembly = read.found.assembly.path;
   const builtFolder = paths.join(run.recordFolder, 'built', `entry-${entry.number}`);
   Object.assign(record, {
-    said: [], handSteps: [], starting: [], lists: [], listNames: [], checks: [], fits: [], frozen: [], prompts: [], answers: [], failures: [],
+    said: [], handSteps: [], starting: [], lists: [], listNames: [], checks: [], fits: [], frozen: [], prompts: [], answers: [], failures: [], notes: [],
     ai: { calls: 0, ms: 0 }, built: `built/entry-${entry.number}/`,
   });
 
@@ -542,7 +546,6 @@ async function resolveEntry(entry, record, done, run) {
     const parts = {
       reference: run.reference,
       reportFolder: read.folder,
-      importFolder: run.output,
       report: { fileName: paths.basename(read.file), text: read.text },
       goal: read.report.settings.goal?.value ?? '',
       printed: read.report.settings.printedParts,
@@ -621,6 +624,11 @@ async function resolveEntry(entry, record, done, run) {
       record.ai.ms += answer.durationMs;
       if (typeof answer.details?.costUsd === 'number') record.ai.costUsd = (record.ai.costUsd ?? 0) + answer.details.costUsd;
       say(answeredText(adapter.name, answer));
+      const refused = refusedText(adapter.name, answer.details, show);
+      if (refused) {
+        say(refused);
+        record.notes.push(`try ${attempt}: ${refused}`);
+      }
 
       lastAnswer = answer.text;
       const answerName = `entry-${entry.number}.try-${attempt}.answer.md`;
@@ -700,10 +708,11 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
   lines.push('form: passed');
 
   // ---- frozen copies the lists import ---------------------------------------------------------
+  // A frozen copy lies beside the part it comes from, where the part's list finds it.
   for (const list of taken.lists) {
     for (const wanted of keptImports(list.text)) {
-      const suggestion = (run.frozenByPath ?? new Map()).get(wanted.toLowerCase());
-      const target = paths.join(run.output, ...wanted.split('/'));
+      const target = paths.join(importBase(list.part, run), ...wanted.split('/'));
+      const suggestion = (run.frozenByPath ?? new Map()).get(fileKey(target, run));
       if (!suggestion || exists(target, io.fs)) continue;
       const reply = await sendToRhino({ kind: 'freeze', part: suggestion.part, object: { name: suggestion.name, layer: suggestion.layer }, out: target }, 'write a frozen copy', run);
       run.frozenWritten.push(`${wanted}: ${suggestion.object} of ${show(suggestion.part)}, alone, where it is${reply.out ? '' : ''}`);
@@ -727,14 +736,16 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
   const problems = [];
   const notFound = /^Import: "(.+)" was not found\.$/;
   for (const list of taken.lists) {
-    const check = await checkList(list.text, run.checker, { startProgram: io.startProgram, env: io.env, platform: io.platform }, { baseFolder: run.output });
+    const base = importBase(list.part, run);
+    const check = await checkList(list.text, run.checker, { startProgram: io.startProgram, env: io.env, platform: io.platform }, { baseFolder: base });
     if (!check.ok) throw new Halt(`${check.note} A resolve run cannot go on without the checker.`);
     const errors = check.errors.filter((error) => {
       const missing = notFound.exec(error.message);
       return !(missing && drawn.has(fileKey(missing[1], run)));
     });
     if (errors.length > 0) {
-      problems.push(`The parser found ${errors.length === 1 ? 'an error' : `${errors.length} errors`} in the list of ${show(list.part)}:\n${errors.map((error) => `- line ${error.line}: ${error.message}`).join('\n')}`);
+      const described = errors.map((error) => `- line ${error.line}: ${error.message}${missingFileHint(notFound.exec(error.message)?.[1], list.part, { survey, plan }, run)}`);
+      problems.push(`The parser found ${errors.length === 1 ? 'an error' : `${errors.length} errors`} in the list of ${show(list.part)}:\n${described.join('\n')}`);
     }
   }
   lines.push(problems.length === 0 ? 'ListCheck: passed' : `ListCheck: ${problems.length === 1 ? '1 list' : `${problems.length} lists`} with errors`);
@@ -743,13 +754,13 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
   // ---- the build ----------------------------------------------------------------------------------
   // A list that imports a drawn part is built after the others, so the model it imports is there.
   const assemblyUnits = survey.assembly?.units ?? 'inches';
-  const staged = taken.lists.map((list) => ({ list, ...withDrawnModels(list.text, drawn, run) }));
+  const staged = taken.lists.map((list) => ({ list, ...withDrawnModels(list.text, drawn, run, importBase(list.part, run)) }));
   const order = [...staged.filter((item) => item.replaced.size === 0), ...staged.filter((item) => item.replaced.size > 0)];
   const items = order.map(({ list, text }) => {
     const out = outs.get(fileKey(list.part, run));
     built.set(fileKey(list.part, run), out);
     const like = exists(list.part, io.fs) ? list.part : null;
-    return { name: paths.basename(list.part), text, baseFolder: run.output, out, ...(like ? { like } : { units: assemblyUnits }) };
+    return { name: paths.basename(list.part), text, baseFolder: importBase(list.part, run), out, ...(like ? { like } : { units: assemblyUnits }) };
   });
   const buildReply = await sendToRhino({ kind: 'build', items }, 'build the lists', run);
   taken.lists.forEach((list) => {
@@ -792,7 +803,8 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
     const earlierSwaps = {};
     for (const [, written] of run.written) if (written.part && written.built && !written.assembly) earlierSwaps[written.part] = written.built;
     const answerAssembly = staged.find((item) => sameFile(item.list.part, assemblyPath, run)) ?? null;
-    const placing = answerAssembly ?? (earlierAssembly ? withDrawnModels(earlierAssembly.text, drawn, run) : null);
+    const assemblyBase = importBase(assemblyPath, run);
+    const placing = answerAssembly ?? (earlierAssembly ? withDrawnModels(earlierAssembly.text, drawn, run, assemblyBase) : null);
     const placedByList = placing ? placing.replaced : new Set();
 
     const swap = { ...earlierSwaps };
@@ -830,14 +842,14 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
     const baseKey = JSON.stringify([measureAll, ...[...baseMeasure].sort()]);
     if (!run.baselines.has(baseKey)) {
       const baseline = earlierAssembly
-        ? { assemblyList: { text: withDrawnModels(earlierAssembly.text, earlierStandIns, run).text, baseFolder: run.output, like: assemblyPath } }
+        ? { assemblyList: { text: withDrawnModels(earlierAssembly.text, earlierStandIns, run, assemblyBase).text, baseFolder: assemblyBase, like: assemblyPath } }
         : { assembly: assemblyPath, swap: earlierSwaps };
       const asked = { kind: 'place', ...baseline, measure: baseMeasure, ...(measureAll ? { measureAll } : {}), baseline: true };
       run.baselines.set(baseKey, await sendToRhino(asked, 'place the parts as they are', run));
     }
     const before = run.baselines.get(baseKey);
     const assemblyList = placing
-      ? { text: placing.text, baseFolder: run.output, like: assemblyPath, ...(answerAssembly ? { out: built.get(fileKey(assemblyPath, run)) } : {}) }
+      ? { text: placing.text, baseFolder: assemblyBase, like: assemblyPath, ...(answerAssembly ? { out: built.get(fileKey(assemblyPath, run)) } : {}) }
       : null;
     const after = await sendToRhino(
       { kind: 'place', ...(assemblyList ? { assemblyList } : { assembly: assemblyPath }), swap, add: add.filter(Boolean), measure, ...(measureAll ? { measureAll } : {}), fits: fitRequest },
@@ -878,9 +890,11 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
  *
  * @param {string} text the list
  * @param {Map<string, string>} drawn the file key of each part with no model yet, and its built model
+ * @param {object} run
+ * @param {string} base where the list's relative Import paths start: the folder of its model
  * @returns {{ text: string, replaced: Set<string> }} the list to build, and the parts its imports were turned to
  */
-function withDrawnModels(text, drawn, run) {
+function withDrawnModels(text, drawn, run, base) {
   const replaced = new Set();
   if (drawn.size === 0) return { text, replaced };
   const staged = text.split('\n').map((line) => {
@@ -888,7 +902,7 @@ function withDrawnModels(text, drawn, run) {
     if (!match) return line;
     const written = match[2].replace(/^"(.*)"$/, '$1').trim();
     if (!written) return line;
-    const key = fileKey(run.paths.resolve(run.output, written), run);
+    const key = fileKey(run.paths.resolve(base, written), run);
     if (!drawn.has(key)) return line;
     replaced.add(key);
     return `${match[1]}"${drawn.get(key)}"`;
@@ -911,7 +925,9 @@ function writeLists(taken, checked, { entry, plan, record }, run) {
     run.written.set(fileKey(list.part, run), { part: list.part, text: list.text, name, built: builtModel, assembly: isAssembly });
     record.listNames.push(name);
     record.lists.push(`${name} (written), ${list.text.replace(/\s+$/, '').split('\n').length} lines, for ${show(list.part)}${plan.isNew(list.part) ? ', a new part' : ''}; a copy is ${copy}`);
-    if (plan.isNew(list.part) && !isAssembly) record.handSteps.push(`Build ${name} into ${show(list.part)} (listModeling --run, or the Embedded List panel) before the assembly list places it.`);
+    if (plan.isNew(list.part) && !isAssembly) {
+      record.handSteps.push(`Save a new model as ${show(list.part)}, run ${name} in its Embedded List panel and save it, before the assembly list places it.`);
+    }
   }
   record.frozen = [...run.frozenWritten];
   run.frozenWritten = [];
@@ -940,10 +956,11 @@ function frozenSuggestions(changeable, survey, coverage, run) {
     const compared = coverage[file]?.compare ?? survey.parts?.[file]?.coverage?.compare;
     if (!compared) continue;
     const units = survey.parts?.[file]?.units;
+    const taken = new Set();
     for (const object of compared.objects ?? []) {
       if (object.status !== 'not built' || object.count > 1 || !object.part?.box) continue;
       const side = object.part;
-      const copy = frozenCopyPath(file, side, paths);
+      const copy = frozenCopyPath(file, side, paths, taken);
       const [min, max] = side.box;
       const center = min.map((value, axis) => (value + max[axis]) / 2);
       const entry = {
@@ -957,7 +974,8 @@ function frozenSuggestions(changeable, survey, coverage, run) {
         layer: side.layer ?? '',
       };
       (suggestions[file] ??= []).push(entry);
-      run.frozenByPath.set(copy.relative.toLowerCase(), entry);
+      // By where the copy lands: beside its part, as the part's list finds it.
+      run.frozenByPath.set(fileKey(paths.join(importBase(file, run), ...copy.relative.split('/')), run), entry);
     }
   }
   return suggestions;
@@ -980,6 +998,51 @@ function round6(value) {
 
 function fileKey(file, { io, paths }) {
   return io.platform === 'linux' ? paths.resolve(file) : paths.resolve(file).toLowerCase();
+}
+
+// Where the relative Import paths of a list start: the folder of the model the list is for.
+// A person pastes the list into that model's Embedded List panel, which starts a relative
+// path at the model's folder, so the checks build every list from there too. The output
+// folder, where the list file lies, plays no part.
+function importBase(model, { paths }) {
+  return paths.dirname(paths.resolve(model));
+}
+
+// A linked part as Rhino names it, in the terms of the run. An assembly keeps each link by
+// the path it was made with, which may run through the real folder of a report the run
+// reaches by a link (a symbolic link or a junction), while the run names the same files
+// through that link. A path inside the real folder of the report is turned to the same
+// path inside the report's folder, so that the two match and the prompt can name it.
+function inRunTerms(file, run) {
+  if (!file) return file;
+  const { paths, io, read } = run;
+  if (run.realReportFolder === undefined) {
+    try {
+      run.realReportFolder = io.fs.realpathSync(read.folder);
+    } catch {
+      run.realReportFolder = null;
+    }
+  }
+  const real = run.realReportFolder;
+  if (!real || fileKey(real, run) === fileKey(read.folder, run)) return file;
+  const relative = paths.relative(real, file);
+  if (relative === '' || relative.startsWith('..') || paths.isAbsolute(relative)) return file;
+  return paths.join(read.folder, relative);
+}
+
+// For an Import that was not found: the one model of this entry with the same file name,
+// written as the list of `model` must write it. Empty when there is none, or more than one.
+function missingFileHint(missing, model, { survey, plan }, run) {
+  if (!missing) return '';
+  const { paths, io, show } = run;
+  const name = paths.basename(missing).toLowerCase();
+  const placed = (survey?.assembly?.placements ?? []).map((placement) => placement.file).filter(Boolean);
+  const known = unique([...placed, ...plan.changeable, ...Object.keys(survey?.parts ?? {})], run);
+  const same = known.filter((file) => paths.basename(file).toLowerCase() === name && exists(file, io.fs));
+  if (same.length !== 1) return '';
+  const relative = paths.relative(importBase(model, run), same[0]);
+  const written = paths.isAbsolute(relative) ? same[0] : relative.split(paths.sep).join('/');
+  return ` The list of ${show(model)} starts its Import paths at the folder of ${show(model)}: write this file as ${written}.`;
 }
 
 // The output folder as the record names it: the folder of the report, a path from it, or a
@@ -1010,11 +1073,20 @@ async function noteInRhino(text, run) {
 // come, a Rhino that ends and a failure of the script in Rhino itself each end the run.
 async function sendToRhino(request, what, run) {
   const { session, settings, flags } = run;
-  const answer = await session.send(request, run.limitMs, { isStopped: () => run.stop.requested });
+  // Placing every part of a large assembly together can take Rhino many minutes, so the
+  // terminal says it still works, as it does while the AI tool works.
+  const stopNotes = startWaitNotes({ say: run.say, name: 'Rhino', timeoutSeconds: settings.timeoutSeconds, schedule: run.io.waitNotes, progress: () => `asked to ${what}` });
+  let answer;
+  try {
+    answer = await session.send(request, run.limitMs, { isStopped: () => run.stop.requested });
+  } finally {
+    stopNotes();
+  }
   if (answer.reply) {
     if (answer.reply.ok === false) {
       throw new Halt(`The script in Rhino failed when it was asked to ${what}:\n${indented(answer.reply.problem || 'it gave no reason')}`);
     }
+    for (const placement of answer.reply.assembly?.placements ?? []) placement.file = inRunTerms(placement.file, run);
     return answer.reply;
   }
   if (answer.timedOut) {
@@ -1314,7 +1386,7 @@ function dryRunText(run) {
     );
   }
   lines.push(
-    `Close:    ${flags.close ? 'Rhino is closed when the last entry is done' : 'Rhino stays open when the last entry is done, with the assembly as the new lists build it when an assembly list was written'}`,
+    `Close:    ${flags.close ? 'Rhino is closed when the last entry is done' : 'when the last entry is done, the Rhino of the run closes and a new Rhino opens the assembly, as the new lists build it when an assembly list was written'}`,
     `Record:   ${paths.join(recordFolder, RESOLUTION_FILE_NAME)}`,
     `          A real run names the folder after the moment it starts; ${stamp} is now.`,
   );
@@ -1335,7 +1407,6 @@ function dryRunText(run) {
       retry: retry && { ...retry, pictureFiles: retry.pictures.map((picture) => ({ file: show(picture.source), words: picture.words })), changes: undefined },
       reference: loadResolveReference({ fs: io.fs, toolDir: io.toolDir }),
       reportFolder: read.folder,
-      importFolder: run.output,
       report: { fileName: paths.basename(read.file), text: read.text },
       entry: firstLeft,
       total: read.found.entries.length,

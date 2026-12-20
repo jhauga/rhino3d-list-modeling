@@ -3,7 +3,8 @@
 // The list is read with the checker first, which also says what model the list names.
 // Then the name of the model is settled, Rhino is started with a script that has the List
 // Modeling plugin build the list in a new model and save it, and the command waits for
-// what that script reports. Rhino stays open with the model unless --close is given.
+// what that script reports. A saved model then opens in a new Rhino, and the Rhino that
+// built it closes, unless --close is given.
 
 import path from 'node:path';
 
@@ -17,6 +18,7 @@ import {
   REQUEST_VARIABLE,
   driverPath,
   findRhino,
+  openInPlainRhino,
   rhinoCommand,
   rhinoSourceText,
   startRhino,
@@ -193,7 +195,7 @@ export async function runList(flags, io) {
   let outcome;
   try {
     const requestFile = path.join(folder, 'request.json');
-    const request = { list: listFile, model: modelFile, report: reportFile, close: flags.close };
+    const request = { list: listFile, model: modelFile, report: reportFile, close: flags.close, handOver: !flags.close };
     io.fs.writeFileSync(requestFile, `${JSON.stringify(request, null, 1)}\n`, 'utf8');
 
     say(`Starting Rhino (${rhino.program}). It builds the list in a new model, which can take a minute.`);
@@ -229,11 +231,22 @@ export async function runList(flags, io) {
     stopProcess(started.pid, io.platform);
   }
 
-  return report(outcome.report, { modelFile, close: flags.close, pid: started.pid, say, io });
+  // Without --close, a saved model is handed over: the script closes the Rhino it was started
+  // in, and a plain Rhino opens the model (see plainRhinoCommand). A Rhino that does not end
+  // by itself in time is stopped by its process id; the new one opens the model all the same.
+  const answer = outcome.report;
+  const saved = text(answer.model) || modelFile;
+  let plain = null;
+  if (!flags.close && answer.ran === true && answer.saved === true && kindOf(saved, io.fs) === 'file') {
+    if (!(await waitForEnd(started, io.closeWaitMs ?? CLOSE_WAIT_MS, io.pollMs))) stopProcess(started.pid, io.platform);
+    plain = openInPlainRhino(rhino.program, saved, io);
+  }
+
+  return report(answer, { modelFile, close: flags.close, pid: started.pid, plain, say, io });
 }
 
 // What Rhino reported, as the last lines of the call and its exit code.
-function report(answer, { modelFile, close, pid, say, io }) {
+function report(answer, { modelFile, close, pid, plain, say, io }) {
   const summary = indented(text(answer.summary));
   const version = text(answer.pluginVersion);
 
@@ -267,7 +280,10 @@ function report(answer, { modelFile, close, pid, say, io }) {
   say(`Rhino built the list${version ? ` (List Modeling ${version})` : ''}:`);
   if (summary !== '') say(summary);
   say(`The model was saved as ${saved}`);
-  say(close ? 'Rhino was closed.' : `Rhino stays open with the model (process id ${pid}).`);
+  if (close) say('Rhino was closed.');
+  else if (plain && !plain.problem) say(`The Rhino that built it was closed. A new Rhino opens the model (process id ${plain.pid}).`);
+  else if (plain) say(`The Rhino that built it was closed, and a Rhino to open the model could not be started: ${plain.problem}.`);
+  else say(`Rhino stays open with the model (process id ${pid}).`);
   io.stdout.write(`${saved}\n`);
   return EXIT.ok;
 }
@@ -355,7 +371,7 @@ function dryRunText({ listFile, listFolder, found, check, fallback, interactive,
     );
   }
   lines.push(
-    `Close:    ${close ? 'Rhino is closed when the model is saved' : 'Rhino stays open with the model'}`,
+    `Close:    ${close ? 'Rhino is closed when the model is saved' : 'a saved model opens in a new Rhino, and the Rhino that built it closes; with errors it stays open'}`,
     `Timeout:  ${timeLimitText(timeoutSeconds)}`,
   );
   return `${lines.join('\n')}\n`;

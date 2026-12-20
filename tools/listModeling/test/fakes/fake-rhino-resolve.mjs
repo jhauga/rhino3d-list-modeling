@@ -36,10 +36,15 @@
 //   _LIST_MODELING_FAKE_RHINO_RECORD   a JSON file that gets what this was started with,
 //                                      every request it read and, apart, the text of every
 //                                      note; written anew after each
+//   _LIST_MODELING_FAKE_RHINO_REAL_PATHS  set: a survey names each placed part by its real path,
+//                                      as an assembly linked through another folder does
 //   _LIST_MODELING_FAKE_RHINO_NOTES    "ignore": a note is read but never answered, as a
 //                                      Rhino that is busy would leave it
 //   _LIST_MODELING_FAKE_RHINO_LINGER   how many milliseconds to stay "open" after a request
 //                                      to stop that does not ask to close
+//   _LIST_MODELING_FAKE_RHINO_SLOW     "<kind>:<milliseconds>": a request of that kind is
+//                                      answered only after that long, as a Rhino that
+//                                      places a large assembly takes minutes
 //
 // A real Rhino stays open until a person closes it. This one always ends by itself, so a
 // test never leaves a process behind.
@@ -54,12 +59,18 @@ const POLL_MS = 15;
 
 const mailbox = process.env._LIST_MODELING_RESOLVE_SESSION;
 if (mailbox !== undefined) main(mailbox);
+else if (process.env._LIST_MODELING_FAKE_RHINO_RECORD && process.argv.length > 2) {
+  // A plain start, as the command opens a model for the person when a run ends: what it was
+  // started with goes beside the record, and it ends at once.
+  fs.writeFileSync(`${process.env._LIST_MODELING_FAKE_RHINO_RECORD}.plain.json`, JSON.stringify({ argv: process.argv.slice(2) }, null, 1));
+}
 
 function main(folder) {
   const words = (process.env._LIST_MODELING_FAKE_RHINO || '').split(',').map((word) => word.trim()).filter((word) => word !== '');
   const recordFile = process.env._LIST_MODELING_FAKE_RHINO_RECORD;
   const linger = Number(process.env._LIST_MODELING_FAKE_RHINO_LINGER || 0);
   const ignoreNotes = process.env._LIST_MODELING_FAKE_RHINO_NOTES === 'ignore';
+  const [slowKind, slowMs] = (process.env._LIST_MODELING_FAKE_RHINO_SLOW || ':0').split(':');
 
   const session = JSON.parse(fs.readFileSync(path.join(folder, 'session.json'), 'utf8'));
   const record = { pid: process.pid, argv: process.argv.slice(2), mailbox: folder, session, words: [...words], requests: [], notes: [] };
@@ -123,7 +134,16 @@ function main(folder) {
       writeWhole(replyFile, 'this is not JSON');
       return;
     }
-    writeWhole(replyFile, JSON.stringify(answer(request, word), null, 1));
+    const reply = JSON.stringify(answer(request, word), null, 1);
+    if (request.kind === slowKind && Number(slowMs) > 0) {
+      stopLooking();
+      setTimeout(() => {
+        writeWhole(replyFile, reply);
+        timer = setInterval(look, POLL_MS);
+      }, Number(slowMs));
+      return;
+    }
+    writeWhole(replyFile, reply);
   };
   timer = setInterval(look, POLL_MS);
 }
@@ -220,7 +240,8 @@ function survey(request, word) {
       tolerance: 0.001,
       placements: (request.parts ?? []).map((file, index) => ({
         block: path.basename(file),
-        file,
+        // Rhino names a linked part by the path it was linked by, which may be its real one.
+        file: process.env._LIST_MODELING_FAKE_RHINO_REAL_PATHS ? fs.realpathSync(file) : file,
         linked: true,
         layer: 'Assembly',
         name: '',

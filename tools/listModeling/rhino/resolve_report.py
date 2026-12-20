@@ -1005,6 +1005,21 @@ COARSE_PLACE_SAMPLES = 3000
 # the solids themselves.
 PLACE_TIMES = {"mesh": 0.0, "inside": 0.0, "asked": 0}
 
+# When Rhino last handled its window during a long measure.
+LAST_BREATH = [0.0]
+
+
+def breathe():
+    """
+    Lets Rhino handle its window about twice a second during a long measure. Placing every
+    part of a large assembly takes many minutes on Rhino's window thread, and a window that
+    handles nothing for that long is marked as not responding.
+    """
+    now = time.time()
+    if now - LAST_BREATH[0] >= 0.5:
+        LAST_BREATH[0] = now
+        Rhino.RhinoApp.Wait()
+
 
 def item_mesh(item, tolerance):
     """
@@ -1171,6 +1186,7 @@ def signed_gap(first, second, reach, tolerance, within=None, most=None):
     solids = [shape.box for shape in second["shapes"] if shape.closed]
     nearest, where = None, None
     for point in region_samples(first, region, max(reach, tolerance), tolerance, most):
+        breathe()
         found = target.ClosestMeshPoint(point, 0.0)
         if found is None:
             continue
@@ -1301,6 +1317,7 @@ def place(request, session):
                     continue
                 if not first["box"].IsValid or not second["box"].IsValid or not boxes_near(first["box"], second["box"], margin):
                     continue
+                breathe()
                 gap, where = overlap_between(first, second)
                 if gap is None or gap > margin:
                     continue

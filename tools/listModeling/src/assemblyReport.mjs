@@ -440,7 +440,17 @@ export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, li
     }
     if (read) {
       const folder = paths.dirname(assembly.path);
-      links = read.links.map((link) => ({ ...link, path: linkedFile(link.file, folder, { isFile, paths }) }));
+      // A link made through the real folder of a report the run reaches by a link (a
+      // symbolic link or a junction) is named through the report's folder, as every other
+      // path of the run is.
+      const realRoot = real(reportFolder);
+      const inReportFolder = (file) => {
+        if (file === null || fold(realRoot) === fold(paths.resolve(reportFolder))) return file;
+        const relative = paths.relative(realRoot, file);
+        if (relative === '' || relative.startsWith('..') || paths.isAbsolute(relative)) return file;
+        return paths.join(reportFolder, relative);
+      };
+      links = read.links.map((link) => ({ ...link, path: inReportFolder(linkedFile(link.file, folder, { isFile, paths })) }));
     }
   }
 

@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.5.1] - 2026-12-19
+
+### Fixed
+
+- A list a resolve run writes for a part finds its frozen copies when it is
+  pasted into the part. Every list starts its `Import` paths at the folder
+  of the model it is for, frozen copies are written beside the part (such
+  as `parts/housing-kept/`), and the run checks and builds each list that
+  way. Before, the lists imported from the output folder, so a pasted list
+  stopped with "was not found" and left out what the copy held.
+- An `Import` that is not found goes back to the AI with the path the list
+  must write for that file.
+- Opening a linked part from the assembly in the Rhino a run left open no
+  longer reports "File type not supported" for the run's script. A Rhino
+  started with a script passes its start line on, broken, to the Rhino it
+  starts for a linked block. The Rhino a resolve run worked in now closes,
+  and a new Rhino with no script opens the assembly or the preview.
+- A resolve run no longer stops when the AI tool asks to read a file it was
+  not given, such as a model: the refusal is noted in the terminal and the
+  record, and the answer is used. Each resolve prompt tells the AI that it
+  cannot open the models.
+- A report reached through a link to another folder names the parts as the
+  report does, so the AI is told which parts it may write and the path an
+  assembly list imports each one by. The placing guide's rule of a bare file
+  name no longer reaches resolve prompts.
+- Two objects of a part that come to the same name, such as two screws named
+  alike or two objects with no name on one layer, get a frozen copy each
+  (`default.3dm`, `default-2.3dm`); before, one copy took the place of the
+  other.
+- A fit line with a remark in parentheses, such as `0.008 in (0.2 mm) a side`,
+  is read without the remark; before, it failed a check and cost a repair
+  round. A fit that cannot be read is answered with the form to write.
+- The Rhino of a resolve run is no longer marked "Not Responding" while it
+  places the parts together: it handles its window about twice a second.
+- A build error that Rhino reports once for each place of a part, such as a
+  pad at 48 places, is said once with how many times it came, and counts as
+  one failed check.
+
+### Changed
+
+- While Rhino works on a long check of a resolve run, such as placing every
+  part of a large assembly together, the terminal says so after 1, 2 and 5
+  minutes and then every 5 minutes, with what Rhino was asked.
+- `listModeling --run` ends a run that saved its model by closing the Rhino
+  that built it and opening the model in a new Rhino. With errors, the Rhino
+  that built it stays open and shows them.
+
 ## [0.0.0-alpha.3.5.0] - 2026-12-19
 
 ### Added

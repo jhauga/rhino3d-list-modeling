@@ -7,7 +7,7 @@ import { LAST_ANSWER_FILE } from '../src/answer.mjs';
 import { CLOSING_LINE } from '../src/prompt.mjs';
 import { AI_TOOL_NAMES } from '../src/resolve.mjs';
 import { startProgram } from '../src/spawn.mjs';
-import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable, startWaitNotes } from '../src/tools/index.mjs';
+import { adapterFor, askAiTool, checkSignIn, commandLine, extraArguments, locateProgram, programVariable, refusedText, startWaitNotes } from '../src/tools/index.mjs';
 import { claudeVersion, effortWord, hyphenAfterVendor } from '../src/tools/names.mjs';
 import { FAILURE_EXIT_CODE, FAILURE_LINES, GOOD_LIST, IS_ERROR_TEXT, PROSE_ANSWER } from './fakes/answers.mjs';
 import { FAKE, SYSTEM, readJson, runTool, runWithFake, stagingFolders, tempDir, writeSample } from './helpers.mjs';
@@ -479,14 +479,38 @@ test('an error the AI tool reports itself is shown in its own words, with the mo
   assert.ok(sameName.err.endsWith('The model name sent to it: sonnet\n'));
 });
 
-test('a read that was not allowed fails the run', async (t) => {
+test('a read of a file the call was not given is refused, said, and the answer stands', async (t) => {
   const result = await runWithFake(t, ['plate.png', '-a', 'claude'], { answer: 'denied' });
-  assert.equal(result.code, 1);
-  assert.equal(result.out, '');
-  assert.ok(
-    result.err.endsWith('listModeling: claude failed: it was not allowed to use Read on /somewhere/else/notes.txt, so it has not seen every input\n'),
-    result.err,
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.err, /\nclaude asked to read \/somewhere\/else\/notes\.txt, which it was not given, and was refused; its answer was used\.\n/);
+});
+
+test('Claude Code: a refused read of an input fails the call; a refused read of anything else is passed on with the answer', () => {
+  const claude = adapterFor('claude');
+  const denied = (file_path) => event({ ...RESULT, permission_denials: [{ tool_name: 'Read', tool_use_id: 'x', tool_input: { file_path } }] });
+
+  // An input lies in the working folder of the call, the staging folder.
+  const input = claude.parse({ stdout: denied('/tmp/staging/plate.png'), cwd: '/tmp/staging', platform: 'linux' });
+  assert.deepEqual(input, {
+    ok: false,
+    message: 'it was not allowed to use Read on /tmp/staging/plate.png, so it has not seen every input',
+    details: { costUsd: 0.5, turns: 3, models: [] },
+  });
+  assert.equal(claude.parse({ stdout: denied('C:\\Temp\\Staging\\plate.png'), cwd: 'c:\\temp\\staging', platform: 'win32' }).ok, false);
+
+  // A model the call was never given: the answer stands, and the refusal goes with it.
+  const model = claude.parse({ stdout: denied('D:\\Work\\Acme\\parts\\housing.3dm'), cwd: 'C:\\Temp\\staging', platform: 'win32' });
+  assert.equal(model.ok, true);
+  assert.equal(model.text, GOOD_LIST);
+  assert.deepEqual(model.details.refused, [{ tool: 'Read', target: 'D:\\Work\\Acme\\parts\\housing.3dm' }]);
+  assert.equal(
+    refusedText('claude', model.details, (file) => path.win32.basename(file)),
+    'claude asked to read housing.3dm, which it was not given, and was refused; its answer was used.',
   );
+  assert.equal(refusedText('claude', { refused: [] }), '');
+
+  // Without the working folder nothing can be told apart, and a refusal fails the call as before.
+  assert.equal(claude.parse({ stdout: denied('/elsewhere/notes.txt') }).ok, false);
 });
 
 test('an empty answer fails the run', async (t) => {

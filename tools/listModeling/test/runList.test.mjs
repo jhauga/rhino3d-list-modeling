@@ -93,7 +93,13 @@ async function runList(t, options = {}) {
   const record = fs.existsSync(recordFile) ? readJson(recordFile) : null;
   // A stand-in that was left "open" must not outlive its test.
   if (record) t.after(() => stop(record.pid));
-  return { ...result, work, listFile, record, asked: asked.count, model: (name) => path.join(work, name) };
+  // What the plain Rhino that opens a saved model was started with, once it has started.
+  const plain = async (waitMs = 5000) => {
+    const file = `${recordFile}.plain.json`;
+    for (let waited = 0; !fs.existsSync(file) && waited < waitMs; waited += 20) await new Promise((done) => setTimeout(done, 20));
+    return fs.existsSync(file) ? readJson(file) : null;
+  };
+  return { ...result, work, listFile, record, plain, asked: asked.count, model: (name) => path.join(work, name) };
 }
 
 const runFolders = (tmpdir) => fs.readdirSync(tmpdir).filter((name) => name.startsWith('list-modeling-run-'));
@@ -114,7 +120,7 @@ test('--run builds a list that names its model: the path on standard output, the
       '  Source: bracket.md\n' +
       '  Objects added: 2\n' +
       `The model was saved as ${model}\n` +
-      `Rhino stays open with the model (process id ${result.record.pid}).\n`,
+      `The Rhino that built it was closed. A new Rhino opens the model (process id ${/\(process id (\d+)\)\.\n$/.exec(result.err)?.[1]}).\n`,
   );
   assert.ok(fs.statSync(model).size > 0, 'the model is on disk');
   assert.equal(result.asked, 0, 'nothing is asked when the list names its model');
@@ -124,10 +130,11 @@ test('--run tells Rhino what to do through a request file, and starts it with th
   const result = await runList(t);
   const { request, requestFile, argv } = result.record;
 
-  assert.deepEqual(Object.keys(request).sort(), ['close', 'list', 'model', 'report']);
+  assert.deepEqual(Object.keys(request).sort(), ['close', 'handOver', 'list', 'model', 'report']);
   assert.equal(request.list, result.listFile);
   assert.equal(request.model, result.model('bracket.3dm'));
   assert.equal(request.close, false);
+  assert.equal(request.handOver, true);
   assert.equal(path.dirname(request.report), path.dirname(requestFile), 'the report goes beside the request');
   assert.match(path.basename(path.dirname(requestFile)), /^list-modeling-run-/);
   assert.equal(path.dirname(path.dirname(requestFile)), result.tmpdir, 'the request is in a new folder of the temporary folder');
@@ -217,13 +224,24 @@ test('warnings of the checker are shown, and the list is built', withChecker, as
 
 // ---- --close ------------------------------------------------------------------------
 
-test('without --close Rhino is left open, and the command returns', withChecker, async (t) => {
+test('without --close a saved model is handed over: the Rhino that built it closes, and a plain Rhino opens the model', withChecker, async (t) => {
   const result = await runList(t, { env: { _LIST_MODELING_FAKE_RHINO_LINGER: '15000' } });
 
   assert.equal(result.code, 0, result.err);
   assert.equal(result.record.request.close, false);
-  assert.match(result.err, /Rhino stays open with the model \(process id \d+\)\.\n$/);
+  assert.equal(result.record.request.handOver, true);
+  assert.match(result.err, /\nThe Rhino that built it was closed\. A new Rhino opens the model \(process id \d+\)\.\n$/);
+  assert.equal(alive(result.record.pid), false, 'the Rhino that was started with the script has ended');
+  // The new Rhino gets the model and nothing else: no script, and not the request.
+  assert.deepEqual((await result.plain()).argv, [result.model('bracket.3dm')]);
+});
+
+test('without --close a list with errors leaves the Rhino that built it open, to be seen, and opens no other', withChecker, async (t) => {
+  const result = await runList(t, { mode: 'run-errors', env: { _LIST_MODELING_FAKE_RHINO_LINGER: '15000' } });
+
+  assert.equal(result.code, 1);
   assert.ok(alive(result.record.pid), 'the stand-in is still running after the command has returned');
+  assert.equal(await result.plain(500), null);
 });
 
 test('--close asks Rhino to close, waits for it, and says so', withChecker, async (t) => {
@@ -774,7 +792,7 @@ test('the dry run says which question a real run would ask, or what it would do 
   const person = await runList(t, { list: GOOD_LIST, argv: ['--dry-run'], answers: [] });
   assert.equal(person.code, 0);
   assert.match(person.out, /\nModel: {4}bracket\.3dm \(the list has no FileName, so it is named after the list file\)\n {10}A real run asks at the terminal whether to take this name\.\n/);
-  assert.match(person.out, /\nClose: {4}Rhino stays open with the model\nTimeout: {2}300 seconds\n$/);
+  assert.match(person.out, /\nClose: {4}a saved model opens in a new Rhino, and the Rhino that built it closes; with errors it stays open\nTimeout: {2}300 seconds\n$/);
 
   const unlimited = await runList(t, { argv: ['--dry-run', '--timeout', 'none'], answers: [] });
   assert.equal(unlimited.code, 0, unlimited.err);

@@ -102,13 +102,16 @@ export function readResolveAnswer(text, { listFor, partFor, show }) {
 
 /**
  * Reads one line of <fits>: "<part> in <part>: <kind>, <amount> <mm|in> a side, carried by <part>".
+ * A remark in parentheses is left out, as in "0.008 in (0.2 mm) a side" or "mount.3dm (its
+ * screws)": an AI tool often adds one, and the line reads the same without it.
  *
  * @returns {Fit | { problem: string }}
  */
 export function readFit(line, partFor) {
+  const bare = line.replace(/\s*\([^()]*\)/g, '').trim();
   const shape = /^(?<a>.+?)\s+(?:in|into|inside|over|on|around|with|and|against)\s+(?<b>.+?)\s*:\s*(?<kind>[A-Za-z]+)\s*,\s*(?<amount>\d*\.?\d+)\s*(?<unit>mm|in|")?\s*(?:(?:a|each|per)\s+side)?\s*(?:,\s*carried\s+by\s+(?<carrier>.+?))?\s*\.?$/i;
-  const match = shape.exec(line.trim());
-  const how = 'Write it as "housing.3dm in mount.3dm: slide, 0.2 mm a side, carried by mount.3dm".';
+  const match = shape.exec(bare);
+  const how = 'Write it in the form "<part> in <part>: <kind>, <amount> mm a side, carried by <part>", with no other words, such as "housing.3dm in mount.3dm: slide, 0.2 mm a side, carried by mount.3dm".';
   if (!match) return { problem: `The fit "${line}" cannot be read. ${how}` };
   const kind = match.groups.kind.toLowerCase();
   if (!FIT_KINDS.includes(kind)) return { problem: `The fit "${line}" names the kind "${match.groups.kind}"; write ${FIT_KINDS.join(', ')}.` };
@@ -123,13 +126,28 @@ export function readFit(line, partFor) {
 }
 
 /**
- * The problems of one built list: errors of the run, and a list that builds nothing.
+ * Lines with each repeat said once, in the order they first come, with how many times it
+ * came: a part built many times over (a pattern, a group used again) reports its error once
+ * for each build, word for word.
+ *
+ * @param {string[]} lines
+ * @returns {string[]}
+ */
+export function onceEach(lines) {
+  const counts = new Map();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return [...counts].map(([line, count]) => (count > 1 ? `${line} (${count} times)` : line));
+}
+
+/**
+ * The problems of one built list: errors of the run, each said once, and a list that builds
+ * nothing.
  *
  * @param {{ errors: string[], objects?: object[] }} built what Rhino said of the build
  * @param {string} name how the part is named
  */
 export function judgeBuild(built, name) {
-  const problems = (built.errors ?? []).map((error) => `The list of ${name} does not build cleanly in Rhino: ${error}`);
+  const problems = onceEach(built.errors ?? []).map((error) => `The list of ${name} does not build cleanly in Rhino: ${error}`);
   if (problems.length === 0 && (built.objects ?? []).length === 0) problems.push(`The list of ${name} builds nothing in Rhino.`);
   return problems;
 }

@@ -4,7 +4,8 @@
 // When that name is taken in the output folder, the next free housing-1.md, housing-2.md
 // and so on. A part keeps the name it got for the whole run, so an entry that changes it
 // again writes the same file. A frozen copy of an object a list imports goes into a folder
-// beside the list, named after the part: housing-kept/front-shell.3dm.
+// beside the part, named after it: housing-kept/front-shell.3dm. A list is pasted into its
+// part, whose folder its Import paths start at, so it finds the copy there.
 
 import path from 'node:path';
 
@@ -44,19 +45,28 @@ export function listFileName(part, { folder, names, fs, paths = path }) {
 }
 
 /**
- * Where the frozen copy of one object of a part goes, from the output folder, and how a
- * list next to it names it.
+ * Where the frozen copy of one object of a part goes, from the part's folder, and how the
+ * part's list names it.
+ *
+ * Two objects of a part can come to the same name, such as two screws named alike or two
+ * objects with no name on one layer: the second gets "-2", the third "-3", so that no copy
+ * takes the place of another.
  *
  * @param {string} part the part's model
  * @param {{ name?: string, layer?: string }} object
  * @param {object} [paths] `path.win32` or `path.posix`
- * @returns {{ relative: string, folder: string, file: string }} `relative` is the path a
- *   list in the output folder imports, with forward slashes
+ * @param {Set<string>} [taken] the `relative` paths already given to this part's objects;
+ *   the one returned is added
+ * @returns {{ relative: string, folder: string, file: string }} `relative` is the path the
+ *   part's list imports, from the part's folder, with forward slashes
  */
-export function frozenCopyPath(part, object, paths = path) {
+export function frozenCopyPath(part, object, paths = path, taken = new Set()) {
   const base = paths.basename(part, paths.extname(part)) || 'part';
   const word = object.name || (object.layer ?? '').split('::').pop() || 'object';
   const slug = word.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'object';
   const folder = `${base}-kept`;
-  return { relative: `${folder}/${slug}.3dm`, folder, file: `${slug}.3dm` };
+  let file = `${slug}.3dm`;
+  for (let number = 2; taken.has(`${folder}/${file}`.toLowerCase()); number += 1) file = `${slug}-${number}.3dm`;
+  taken.add(`${folder}/${file}`.toLowerCase());
+  return { relative: `${folder}/${file}`, folder, file };
 }

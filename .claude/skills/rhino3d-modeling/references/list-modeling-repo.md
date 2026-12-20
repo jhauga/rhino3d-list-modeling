@@ -658,7 +658,7 @@ that leads into it. Move the opening's cutter above the inner solid.
 
 ## 10. Resolve: lists for the changes of an assembly report
 
-Written for `0.0.0-alpha.3.5.0`. `listModeling --assembly-report <folder>`
+Written for `0.0.0-alpha.3.5.1`. `listModeling --assembly-report <folder>`
 writes `assembly-report.md` beside an assembly: a person lists, by section,
 each change (`master`, `issue`, `do`, `affected parts`), and for the whole
 report how the parts are made and what they must achieve.
@@ -841,7 +841,11 @@ whose last try still fails ends as failed, with nothing written.
   never written over. A part keeps one name for the whole run: a later
   entry that changes it again rewrites that list. The assembly's list is
   named after the assembly (`assembly.md`). Frozen copies go into
-  `<part>-kept/` beside the lists.
+  `<part>-kept/` beside the part.
+- Every list starts its `Import` paths at the folder of the model it is
+  for (a part's list at the part's folder, the assembly list at the
+  assembly's), as the Embedded List panel does when the list is pasted
+  into that model; the run checks and builds each list that way.
 - The record keeps a copy of each list written, as `entry-<n>.<name>`.
 - The report's marker:
   `- resolved: 2026-12-20 14:05, resolved/2026-12-20-133012/resolution.md, lists: housing.md, mount.md`,
@@ -852,13 +856,17 @@ whose last try still fails ends as failed, with nothing written.
 Using a list: open the part in Rhino, select everything and delete it,
 paste the list into the Embedded List panel and run it (or Import File to
 Embedded List); or build it into a new model with `listModeling --run
-<list>`. An assembly list places every part with `Import` lines, so the
+<list>`, which starts `Import` paths at the list's folder and so does not
+find a frozen copy. An assembly list places every part with `Import` lines, so the
 changed parts are built from their lists first; a new part is a step for a
 person, which the record lists.
 
-Rhino stays open at the end unless `--close`: with the assembly as the new
-lists build it (a preview from the record's `built/` folder) when an
-assembly list was written, else with the assembly.
+At the end the run's Rhino closes and, unless `--close`, a new Rhino opens
+the assembly as the new lists build it (a preview from the record's
+`built/` folder) when an assembly list was written, else the assembly. A
+Rhino started with a `/runscript` passes that start line on, broken, to the
+Rhino it starts for a linked block, which then reports "File type not
+supported" for the script; the new Rhino has no script.
 
 ### The record
 

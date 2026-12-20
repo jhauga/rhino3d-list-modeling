@@ -627,6 +627,31 @@ test('a bare name that is nowhere else is looked for among the parts the assembl
   ]);
 });
 
+test('a report reached through a link to another folder: a link the assembly keeps by the real path is named through the folder of the report', (t) => {
+  const { work, machine } = tree(t, ['real/assembly.3dm', 'real/parts/mount.3dm', 'real/library/switch.3dm', 'outside/board.3dm']);
+  const real = path.join(work, 'real');
+  const linked = path.join(work, 'linked');
+  fs.symlinkSync(real, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  // The assembly was linked in the real folder, so it names its parts there.
+  const linksOf = () => ({
+    links: [
+      { block: 'mount', file: path.join(real, 'parts', 'mount.3dm') },
+      { block: 'switch', file: path.join(real, 'library', 'switch.3dm') },
+      { block: 'board', file: path.join(work, 'outside', 'board.3dm') },
+    ],
+  });
+  const text = report(['- master: parts/mount.3dm', '  - affected parts:', '    - switch.3dm', '    - board.3dm']);
+  const found = findPaths(parseReport(text), { ...machine, reportFolder: linked, linksOf });
+
+  assert.deepEqual(found.problems, []);
+  assert.deepEqual(found.links.map((link) => link.path), [
+    path.join(linked, 'parts', 'mount.3dm'),
+    path.join(linked, 'library', 'switch.3dm'),
+    path.join(work, 'outside', 'board.3dm'),
+  ]);
+  assert.deepEqual(found.entries[0].parts.map((part) => part.path), [path.join(linked, 'library', 'switch.3dm'), path.join(work, 'outside', 'board.3dm')]);
+});
+
 test('files that are not there are problems with their lines and the places that were tried', (t) => {
   const { work, job, machine } = tree(t, ['job/parts/mount.3dm']);
   fs.mkdirSync(path.join(job, 'folder.3dm'));

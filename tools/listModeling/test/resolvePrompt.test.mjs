@@ -12,6 +12,7 @@ import { EXIT, ToolError } from '../src/errors.mjs';
 import { EXAMPLE_FILES, FIT_TEXT_FILE } from '../src/prompt.mjs';
 import {
   FILLED_IN_BY_RHINO,
+  IMPORT_PATH_RULE,
   PLACING_TEXT_FILE,
   RESOLVE_CLOSING_LINE,
   RESOLVE_GIVE_UP_CLOSING_LINE,
@@ -22,6 +23,7 @@ import {
   buildResolveRepairPrompt,
   loadResolveReference,
   numberedLines,
+  placingForResolve,
   shownPath,
 } from '../src/resolvePrompt.mjs';
 import { TOOL_DIR, tempDir, writeSample } from './helpers.mjs';
@@ -296,6 +298,7 @@ test('the entry: its number and section, its master, its affected parts, the lis
       'Affected parts: parts/housing.3dm.',
       'Lists you may write: parts/mount.3dm, parts/housing.3dm.',
       'A new part goes in parts/, beside the master.',
+      IMPORT_PATH_RULE,
       '',
       'The entry, word for word:',
       '',
@@ -397,7 +400,7 @@ test('the coverage: what each starting list builds of its part, object by object
       'Part parts/mount.3dm',
       '- "Mount::back-shell": built the same (extents 0.0004, volume 0.01%, surface 0.0006)',
       '- "Mount::screws" "Screw": not built, box x 0.1 to 0.2, y 0.1 to 0.2, z 0 to 0.3  (size 0.1 x 0.1 x 0.3)',
-      '- its frozen copy, if you cannot rebuild "Mount::screws" "Screw": an Import of mount-kept/screw.3dm, which lands where it is with "- position: 0.15, 0.15" and "- z-position: 0", in a list of inches',
+      `- its frozen copy, if you cannot rebuild "Mount::screws" "Screw": an Import of mount-kept/screw.3dm (written beside the part, so the path starts at the part's folder), which lands where it is with "- position: 0.15, 0.15" and "- z-position: 0", in a list of inches`,
       '',
       'Part parts/housing.3dm',
       'No starting list, so nothing was built.',
@@ -421,17 +424,17 @@ test('the assembly: its units, every placement with its file, box and transform,
       'It places 4 parts. A box is the box around a part where it sits, in the coordinates of the assembly. A placement is the first three rows of the transform that takes the coordinates of a part to those of the assembly.',
       '',
       '1. mount.3dm, layer "Assembly::Mount", name "Mount"',
-      '   file: parts/mount.3dm (you may write its list)',
+      '   file: parts/mount.3dm (you may write its list); an Import writes it as parts/mount.3dm',
       '   box: x -2.5977 to 2.5977, y -0.75 to 2.55043, z 0 to 4.64631  (size 5.1954 x 3.30043 x 4.64631)',
       '   placement: [1, 0, 0, 0] [0, 1, 0, 0] [0, 0, 1, 0]',
       '',
       '2. housing, layer "Default", no name',
-      '   file: parts/housing.3dm (you may write its list)',
+      '   file: parts/housing.3dm (you may write its list); an Import writes it as parts/housing.3dm',
       '   box: x -2.4295 to 2.4295, y -0.617 to 0.617, z 0.308 to 3.74625  (size 4.859 x 1.234 x 3.43825)',
       '   placement: [1, 0, 0, 0] [0, 0, -1, -0.529004] [0, 1, 0, 1.006558]',
       '',
       '3. display.3dm, layer "Assembly::Display", name "Display"',
-      '   file: bought/display.3dm (read only)',
+      '   file: bought/display.3dm (read only); an Import writes it as bought/display.3dm',
       '   placement: [1, 0, 0, 0] [0, 1, 0, 0] [0, 0, 1, 1.5]',
       '',
       '4. label, layer "Assembly", no name',
@@ -664,12 +667,36 @@ test('a retry is told the last try: its lists when the record has them, the scri
   assert.doesNotMatch(lists, /An earlier script/);
 });
 
-test('lists that go to another folder than the report: the AI is told where an Import line starts, and each file as it imports it', () => {
-  const same = buildResolvePrompt(partsFor(1, { importFolder: JOB }));
-  assert.doesNotMatch(same, /an Import line of a list starts there|an Import writes it as/);
+test('an Import path starts at the folder of the model its list is for: the entry says so, and the assembly section writes each part from the folder of the assembly', () => {
+  // A list is pasted into its model, so where the lists are written plays no part.
+  const prompt = buildResolvePrompt(partsFor(2));
+  assert.match(section(prompt, 'entry'), new RegExp(`\\n${IMPORT_PATH_RULE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`));
+  assert.match(
+    section(prompt, 'entry'),
+    /\nThe assembly lies in the folder of the report, so an Import of the assembly list writes a part, a new one too, by its path from the folder of the report\.\n/,
+  );
+  assert.match(section(prompt, 'assembly'), /\n {3}file: parts\/mount\.3dm \([a-z ]+\); an Import writes it as parts\/mount\.3dm\n/);
 
-  const prompt = buildResolvePrompt(partsFor(1, { importFolder: file('lists') }));
-  assert.match(section(prompt, 'entry'), /\nThe lists are written to lists\/, and an Import line of a list starts there: write each file by its path from that folder, as the assembly section gives it\.\n/);
-  assert.match(section(prompt, 'assembly'), /\n {3}file: parts\/mount\.3dm \(you may write its list\); an Import writes it as \.\.\/parts\/mount\.3dm\n/);
-  assert.match(section(prompt, 'assembly'), /\n {3}file: bought\/display\.3dm \(read only\); an Import writes it as \.\.\/bought\/display\.3dm\n/);
+  // An assembly in a folder of its own: its list writes each part from there.
+  const deeper = buildResolvePrompt(partsFor(2, { assemblyPath: file('assembly', 'assembly.3dm') }));
+  assert.match(section(deeper, 'entry'), /\nThe assembly lies in assembly\/, so an Import of the assembly list writes a part, a new one too, by its path from the folder of the assembly\.\n/);
+  assert.match(section(deeper, 'assembly'), /\n {3}file: parts\/mount\.3dm \([a-z ]+\); an Import writes it as \.\.\/parts\/mount\.3dm\n/);
+  assert.match(section(deeper, 'assembly'), /\n {3}file: bought\/display\.3dm \(read only\); an Import writes it as \.\.\/bought\/display\.3dm\n/);
+
+  // An entry that leaves the assembly alone is not told about the assembly list.
+  assert.doesNotMatch(section(buildResolvePrompt(partsFor(1)), 'entry'), /The assembly lies/);
+});
+
+test("the placing guide of a resolve prompt names a part by the path the assembly section gives, not by its file name alone", () => {
+  const assembleText = fs.readFileSync(path.join(TOOL_DIR, 'prompts', PLACING_TEXT_FILE), 'utf8');
+  assert.match(assembleText, /No folder, and no file that is not a part\./);
+  const resolveText = placingForResolve(assembleText);
+  assert.doesNotMatch(resolveText, /No folder/);
+  assert.match(resolveText, /\n- `Import: <path>`, the path the assembly section gives for the part\n {2}\("an Import writes it as"\), with its folders\. No file that is not a part\.\n/);
+  // Only that rule changes.
+  assert.equal(resolveText.split('\n').length, assembleText.split('\n').length);
+
+  // A placing text whose rule has changed gets the resolve rule above it.
+  assert.match(placingForResolve('# Placing\n\nImport each part.'), /^In this run, the rule for an Import line is:\n\n- `Import: <path>`/);
+  assert.match(section(buildResolvePrompt(partsFor(2)), 'placing_guide'), /^In this run, the rule for an Import line is:/);
 });

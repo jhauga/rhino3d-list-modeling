@@ -178,6 +178,46 @@ export function rhinoCommand(program, driver, { platform, nodePath = process.exe
 }
 
 /**
+ * The command that starts a plain Rhino on a model, as a double click on the file does: the
+ * model and nothing else.
+ *
+ * The Rhino a person goes on working in is started so. A Rhino started with a script hands
+ * its start line on to a Rhino it starts in turn (a block edit of a linked part opens the
+ * part in a new Rhino), without the doubled quotes around the script's path. That Rhino
+ * runs RunPythonScript with no file, and tries to open the script as a model.
+ *
+ * @param {string} program the full path of Rhino, or of a script that stands in for it
+ * @param {string} model the full path of the model
+ * @param {{ platform: string, nodePath?: string }} machine
+ * @returns {{ file: string, args: string[], verbatim: boolean, argv0?: string, line: string }}
+ */
+export function plainRhinoCommand(program, model, { platform, nodePath = process.execPath }) {
+  if (/\.(mjs|cjs|js)$/i.test(program)) {
+    return { file: nodePath, args: [program, model], verbatim: false, line: [`"${nodePath}"`, `"${program}"`, `"${model}"`].join(' ') };
+  }
+  const line = `"${program}" "${model}"`;
+  if (platform === 'win32') return { file: program, args: [`"${model}"`], verbatim: true, argv0: `"${program}"`, line };
+  return { file: program, args: [model], verbatim: false, line };
+}
+
+/**
+ * Opens a model in a plain Rhino for the person, once the Rhino a run worked in has ended.
+ * The run's own variables are left out of its environment.
+ *
+ * @param {string} program the full path of Rhino
+ * @param {string} model the full path of the model
+ * @param {{ env: Record<string, string | undefined>, platform: string, startRhino?: Function }} io
+ * @returns {{ pid: number | undefined, problem: string }} `problem` is empty when it started
+ */
+export function openInPlainRhino(program, model, io) {
+  const env = { ...io.env };
+  for (const name of [SESSION_VARIABLE, REQUEST_VARIABLE]) delete env[name];
+  const started = (io.startRhino ?? startRhino)(plainRhinoCommand(program, model, { platform: io.platform }), { env });
+  const error = started.startError?.() ?? null;
+  return { pid: started.pid, problem: error ? error.message : started.pid === undefined ? 'it gave no process id' : '' };
+}
+
+/**
  * Starts Rhino and lets go of it: the command does not keep it alive and does not end it.
  * Its window is shown as usual.
  *

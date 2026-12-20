@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.5.0
+## Current state: 0.0.0-alpha.3.5.1
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -150,9 +150,16 @@ their materials. The plugin gains a `thread` line for ISO and inch threads,
 as a screw or as the cutter of a threaded hole, and an `Import` with
 `actions: select` that reads a model's solids so a list can cut them. The
 3d-printing skill and the text on fits gain fits by material, TPU included.
-The lists have not been tried with a real AI tool yet: the answers the test
-suite checks were written by hand, for stand-in parts. See
-[resolve.md](resolve.md) and [syntax.md](syntax.md#threads).
+See [resolve.md](resolve.md) and [syntax.md](syntax.md#threads).
+
+Its first patch makes the lists work where a person uses them. Each list
+starts its `Import` paths at the folder of the model it is pasted into, and
+frozen copies are written beside their parts. The Rhino a run works in
+closes at the end, and a new Rhino opens the assembly, because a Rhino
+started with a script passes a broken start line to the Rhino it starts for
+a linked block. A run with a real AI tool on a seven-entry report then wrote
+lists for six entries, and each of them, pasted into its part, built what
+the checks had built.
 
 ## Expanding the syntax
 

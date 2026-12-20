@@ -96,7 +96,14 @@ test('a fit line is read in mm or in, per side, with or without its carrier, and
   assert.equal(fit.kind, 'snug');
   assert.ok(Math.abs(fit.amountMm - 0.127) < 1e-9);
   assert.equal(readFit('housing.3dm in mount.3dm: grip, 0.1', allowed.partFor).amountMm, 0.1);
-  assert.match(readFit('housing.3dm fits mount.3dm', allowed.partFor).problem, /^The fit "housing.3dm fits mount.3dm" cannot be read\. Write it as /);
+  assert.match(readFit('housing.3dm fits mount.3dm', allowed.partFor).problem, /^The fit "housing.3dm fits mount.3dm" cannot be read\. Write it in the form "<part> in <part>: <kind>, <amount> mm a side, carried by <part>", with no other words, such as /);
+  // A remark in parentheses is left out; the line keeps its words for the record.
+  const remarked = readFit('housing.3dm in mount.3dm: slide, 0.008 in (0.2 mm) a side, carried by mount.3dm', allowed.partFor);
+  assert.ok(Math.abs(remarked.amountMm - 0.2032) < 1e-9, JSON.stringify(remarked));
+  assert.equal(remarked.line, 'housing.3dm in mount.3dm: slide, 0.008 in (0.2 mm) a side, carried by mount.3dm');
+  const after = readFit('housing.3dm (its screws) in mount.3dm: grip, 0.1 mm a side (smaller inside than the mount), carried by mount.3dm', allowed.partFor);
+  assert.equal(after.kind, 'grip');
+  assert.equal(after.amountMm, 0.1);
   assert.equal(readFit('housing.3dm in mount.3dm: tight, 0.1 mm', allowed.partFor).problem, `The fit "housing.3dm in mount.3dm: tight, 0.1 mm" names the kind "tight"; write ${FIT_KINDS.join(', ')}.`);
   assert.equal(readFit('lid.3dm on mount.3dm: slide, 0.2 mm', allowed.partFor).problem, 'The fit "lid.3dm on mount.3dm: slide, 0.2 mm" names lid.3dm, which is no part of the assembly or of this entry, or the name of more than one: write the part by its path from the folder of the report, as the parts section does.');
 });
@@ -109,6 +116,14 @@ test('a build with errors, or one that builds nothing, is a problem', () => {
     "The list of mount.3dm does not build cleanly in Rhino: Part 'Plate' (line 9): could not build a closed solid.",
   ]);
   assert.deepEqual(judgeBuild({ errors: [], objects: [] }, 'mount.3dm'), ['The list of mount.3dm builds nothing in Rhino.']);
+
+  // A part built many times over reports its error once for each build: it is said once.
+  const pads = "Part 'Bottom Pads' (line 71): could not build a closed solid.";
+  const plate = "Part 'Plate' (line 9): could not build a closed solid.";
+  assert.deepEqual(judgeBuild({ errors: [pads, ...Array(47).fill(pads), plate], objects: [{}] }, 'board.3dm'), [
+    `The list of board.3dm does not build cleanly in Rhino: ${pads} (48 times)`,
+    `The list of board.3dm does not build cleanly in Rhino: ${plate}`,
+  ]);
 });
 
 test('a comparison: what <said> names may change; anything else different, missing or extra is a problem with its numbers', () => {
@@ -206,4 +221,13 @@ test('a list is named after its part, takes -1, -2 when the name is taken, and k
     file: 'front-shell.3dm',
   });
   assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: '', layer: 'Screw Maker - Housing::2-56 Panhead' }, path.posix).relative, 'housing-kept/2-56-panhead.3dm');
+
+  // Two screws named alike, and two objects with no name on one layer, each get a file of their own.
+  const taken = new Set();
+  const screw = { name: 'Panhead Screw', layer: 'Housing::Screws' };
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', screw, path.posix, taken).relative, 'housing-kept/panhead-screw.3dm');
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', screw, path.posix, taken).relative, 'housing-kept/panhead-screw-2.3dm');
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: 'PANHEAD screw', layer: '' }, path.posix, taken).relative, 'housing-kept/panhead-screw-3.3dm');
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: '', layer: 'Default' }, path.posix, taken).relative, 'housing-kept/default.3dm');
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: '', layer: 'Default' }, path.posix, taken).relative, 'housing-kept/default-2.3dm');
 });

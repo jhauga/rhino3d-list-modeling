@@ -373,10 +373,14 @@ Without a folder it uses the folder you are in.
    then what the AI says it changed. An entry can take several minutes.
    While the AI tool works, a line such as
    `claude is still working (5 minutes so far; no time limit is set). Ctrl+C stops the run.`
-   comes after 1, 2 and 5 minutes, and then every 5 minutes.
+   comes after 1, 2 and 5 minutes, and then every 5 minutes. A check in
+   Rhino can take long too, such as placing every part of a large assembly
+   together; it gets the same lines, such as
+   `Rhino is still working (5 minutes so far, asked to place the built parts; no time limit is set). Ctrl+C stops the run.`
 5. The run ends with a line such as
    `Done: 2 of 2 entries; 1 with steps left for a person; 0 not done. Lists written to C:\Projects\sample\desk-display\lists: mount.md, housing.md, cover.md, assembly.md.`
-   and the path of the record. Rhino stays open (see
+   and the path of the record. The Rhino the run worked in closes, and a new
+   Rhino opens the assembly (see
    [What Rhino shows at the end](#what-rhino-shows-at-the-end)).
 6. Build the lists into the parts. See [Using a list](#using-a-list).
 
@@ -393,7 +397,7 @@ in the record beside the report, and in the report itself.
 | --- | --- | --- |
 | A list of a part | `mount.md` in the output folder, or `mount-1.md`, `mount-2.md` when the name is taken | When the lists of its entry pass every check. |
 | A list of the assembly | `assembly.md` in the output folder, numbered the same way | When an answer moves, adds or swaps parts, and its lists pass. |
-| A frozen copy | `housing-kept/front-shell.3dm` in the output folder | When an answer imports it. See [Frozen copies](#frozen-copies). |
+| A frozen copy | `housing-kept/front-shell.3dm` beside the part, such as `parts/housing-kept/` | When an answer imports it. See [Frozen copies](#frozen-copies). |
 | The record | `resolved/2026-01-15-143000/` beside the report: the day and time the run started | During the run. |
 | A copy of each list | `entry-1.mount.md` in the record | With the list. |
 | What the AI was asked, and its answer | `entry-1.try-1.prompt.md` and `entry-1.try-1.answer.md` in the record | Each try. The prompt is written before the AI is asked. |
@@ -527,7 +531,8 @@ the part again, with the change. To build one into its part:
 4. Look at the part, and save it. It now carries the list, so the next run
    starts from it.
 
-Or build it into a new model from a terminal:
+Or build it into a new model from a terminal, when the list imports no
+frozen copy:
 
 ```text
 node tools/listModeling --run C:\Projects\sample\desk-display\lists\mount.md
@@ -537,21 +542,29 @@ node tools/listModeling --run C:\Projects\sample\desk-display\lists\mount.md
 gives with `FileName` (see
 [A model from a list](command-line.md#a-model-from-a-list)). Copy it over
 the part. A model built this way carries no list, so name the list on a
-`list:` line of the report when the part changes again.
+`list:` line of the report when the part changes again. `--run` starts the
+Import paths of a list at the folder of the list, so a list that imports a
+frozen copy does not find it that way: build it inside its part.
 
 - **Build the changed parts before the assembly list.** An assembly list
   places every part with `Import` lines, and an `Import` places a part by
   the center of its box: a part that grew on one side lands where its new
   box puts it. Build the parts from their lists first, then the assembly
   list.
+- **Old blocks stay in the assembly.** Deleting everything in the assembly
+  leaves its linked block definitions, so the blocks the assembly list makes
+  are named `lcd.3dm (2)` and so on. Type `Purge` to remove the old ones.
 - **A new part has no model yet.** Build its list into the `.3dm` the answer
   named before the assembly list places it. The record lists that as a step
   for a person.
-- **Paths in a list.** Run from its file (`--run`, or **Load List** in the
-  panel), a list finds the files it imports from its own folder. Pasted into
-  the Embedded List panel, a path starts at the folder of the open model
-  instead, so a list that imports files finds them only when that model is
-  saved in the output folder. [Usage](usage.md#the-panel) shows the panel.
+- **Paths in a list.** Every list starts its `Import` paths at the folder of
+  the model it is for: a part's list at the folder of the part, where its
+  frozen copies lie, and the assembly list at the folder of the assembly.
+  Pasted into that model's Embedded List panel, which starts a path at the
+  folder of the open model, it finds every file. Run from its file (`--run`,
+  or **Load List** in the panel), a list starts its paths at its own folder
+  instead. The run checks and builds each list the way it is pasted.
+  [Usage](usage.md#the-panel) shows the panel.
 
 ## Where a part's list starts
 
@@ -600,10 +613,13 @@ written as a list. The AI is offered a ready `Import` line for each such
 object, such as `- Import: housing-kept/front-shell.3dm`, with the place
 that puts it where it is.
 
-- A frozen copy is written into the output folder, in a folder named after
-  the part (`housing-kept/`), only when an answer imports it. It is written
-  before the lists are built, since the build needs it, so it stays also
-  when that answer fails a later check.
+- A frozen copy is written beside its part, in a folder named after the
+  part (`parts/housing-kept/`), only when an answer imports it. The copy is
+  named after the object; when two objects of the part come to the same
+  name, the second is `-2`, such as `default-2.3dm`. The part's list is
+  pasted into the part, whose folder its `Import` paths start at, so it
+  finds the copy there. It is written before the lists are built, since the
+  build needs it, so it stays also when that answer fails a later check.
 - With `- actions: select` on its import, the other parts of the element can
   cut and join it (see
   [A model read as solids](syntax.md#a-model-read-as-solids)).
@@ -964,21 +980,27 @@ notes to edit: when the entry fails again, add a new `- retry: true` there.
 
 ## What Rhino shows at the end
 
-The Rhino the run started stays open when the run ends, unless you gave
-`--close`. Its window shows one of these:
+When the run ends, the Rhino it worked in closes. Unless you gave `--close`,
+a new Rhino opens, started the way a double click on a model starts it, and
+shows one of these:
 
 - **A preview**, when the run wrote a list of the assembly: the assembly as
   the new lists build it. It is the model the checks built, from the
-  record's `built` folder. Rhino's command line says
-  `The run has ended. This is a preview: the assembly as the new lists build it. No part was changed; the lists are in the output folder.`
-- **The assembly as it is**, otherwise, with
-  `The run has ended. No part was changed; the lists are in the output folder.`
+  record's `built` folder.
+- **The assembly as it is**, otherwise.
 
 The terminal says which, such as
-`Rhino stays open with a preview of the assembly as the new lists build it (process id 12345).`
+`The Rhino the run worked in was closed. A new Rhino opens a preview of the assembly as the new lists build it (process id 12345); no part was changed.`
 The preview lies in the record: saving it changes none of your models. To
 see one part as its list builds it, open it from the record, such as
 `built/entry-1/try-2/mount.3dm`.
+
+The Rhino a run works in is started with the run's script. When you edit a
+linked block in such a Rhino, it opens the linked part in another Rhino,
+and passes on its own start line in a form that no longer reads: that
+Rhino shows `File type not supported by Rhinoceros` for the script. The new
+Rhino at the end has no script, so a block edit there opens the part as it
+should.
 
 ## What it does not do
 

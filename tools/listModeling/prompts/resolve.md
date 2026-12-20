@@ -33,6 +33,12 @@ or `<cannot>why</cannot>` when no list can do what the entry asks.
   section gives. A part you do not change gets no list.
 - A list for the assembly, with the assembly's path, only when a part moves,
   is added or is swapped: it places every part with `Import` lines.
+- The person pastes each list into the model it is for, so an `Import` path
+  starts at the folder of that model, not at the folder of the report: in the
+  assembly list, a part as the assembly section writes it ("an Import writes
+  it as"); in a part's list, a frozen copy as the coverage writes it.
+- You cannot open the models (`.3dm`): the sections give their numbers, and
+  the pictures show them. Read only the files the prompt names.
 - `<said>` names, by its layer path or its name, every object you changed
   on purpose. Any other object that comes out different fails the check.
 - `<fits>` holds every fit you sized: the two parts, `slide`, `snug`,

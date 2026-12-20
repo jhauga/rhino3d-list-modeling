@@ -107,8 +107,8 @@ assembly among its affected parts.
 | Name taken | `mount-1.md`, `mount-2.md`, ...; no file is ever written over |
 | One name per part per run | A later entry that changes the part writes the same file again |
 | When | Only when every list of the answer passed every check |
-| Import paths | From the output folder, where the list is |
-| Frozen copies | `<part>-kept/<object>.3dm` in the output folder, when an answer imports one |
+| Import paths | From the folder of the model the list is for: the part's folder, or the assembly's |
+| Frozen copies | `<part>-kept/<object>.3dm` beside the part, when an answer imports one |
 
 ## Using a list
 
@@ -120,12 +120,14 @@ assembly among its affected parts.
 4. Save. The part now carries the list.
 
 - Or `listModeling --run <list>`: a new model in the list's folder, named by
-  `FileName`, with no embedded list. Copy it over the part.
+  `FileName`, with no embedded list. Copy it over the part. Not for a list
+  that imports a frozen copy: `--run` starts paths at the list's folder.
 - Build the changed parts first, then the assembly list: an `Import` places
   a part by the center of its box.
 - A new part: build its list into its `.3dm` before the assembly list.
 - Pasted into Embedded List, an `Import` path starts at the folder of the
-  open model; run from the file, at the list's folder.
+  open model, which is how the run writes and checks every list; run from
+  the file, at the list's folder.
 
 ## Where a part's list starts
 
@@ -184,7 +186,7 @@ parts change only when you build the lists into them.
 | What | Where |
 | --- | --- |
 | Lists | the output folder, as above |
-| Frozen copies | `<part>-kept/` in the output folder |
+| Frozen copies | `<part>-kept/` beside the part |
 | The record | `resolved/<YYYY-MM-DD-HHMMSS>/resolution.md`, a copy of the report, `entry-<n>.<list name>`, `entry-<n>.try-<k>.prompt.md`, `entry-<n>.try-<k>.answer.md`, `entry-<n>.try-<k>.survey.json` |
 | Built models | `built/entry-<n>/coverage/` and `built/entry-<n>/try-<k>/` in the record |
 | Notes carried forward | under the entry in the new record's `resolution.md`, as `- notes used: from resolved/<stamp>/resolution.md` |
@@ -203,7 +205,7 @@ No model is written: no part, no assembly, no backup.
 | Repair rounds | `--repair-rounds <n>` | none | 3, so four tries |
 | Process | `--process <how>` | `process` | `none`; a new report says `fdm`; threads are chosen as for `fdm` without the line |
 | Output, goal, printed parts | none | `output`, `goal`, `printed parts` | the folder the command is run in; no goal; the AI decides |
-| Close Rhino at the end | `--close` | none | Rhino stays open |
+| Close Rhino at the end | `--close` | none | the run's Rhino closes, and a new Rhino opens the assembly or the preview |
 
 A `prompt.md` in the folder is not read. The syntax reference, three example
 lists and the text on fits and fasteners are always sent; the text on
@@ -227,12 +229,15 @@ repair rounds.
 
 ## At the end
 
-| Rhino shows | When |
+The Rhino the run worked in closes. A new Rhino opens, as a double click on a
+model starts it, so a linked block opens there as it should:
+
+| The new Rhino shows | When |
 | --- | --- |
 | A preview: the assembly as the new lists build it, from the record's `built` folder | the run wrote an assembly list |
 | The assembly as it is | otherwise |
 
-`--close` closes Rhino instead. Saving the preview changes none of your
+`--close` opens no new Rhino. Saving the preview changes none of your
 models.
 
 ## Trying an entry again

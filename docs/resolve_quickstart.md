@@ -124,7 +124,8 @@ These lines make an entry of the report:
 
 1. Open the folder `lists` beside your report. `mount.md` is the new list of
    the mount. It builds the whole part again, with the change.
-2. Rhino is still open and shows the assembly. Nothing in it has changed.
+2. The Rhino the run worked in has closed, and a new Rhino shows the
+   assembly. Nothing in it has changed.
 3. Open `resolved`, then the folder named after the day and time, then
    `resolution.md`. It says what the AI changed and what each check found.
 4. To see the new mount before you use the list, open

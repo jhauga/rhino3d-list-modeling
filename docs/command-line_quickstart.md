@@ -62,7 +62,7 @@ box, and the terminal ends with the path of the saved model:
 
 ```text
 The model was saved as C:\Projects\sample\lists\circuit-board.3dm
-Rhino stays open with the model (process id 12345).
+The Rhino that built it was closed. A new Rhino opens the model (process id 12345).
 C:\Projects\sample\lists\circuit-board.3dm
 ```
 

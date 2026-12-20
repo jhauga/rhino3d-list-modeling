@@ -24,7 +24,7 @@ import { resolveReport } from './resolveReport.mjs';
 import { runList } from './runList.mjs';
 import { describeSettings, oldSettingsPath, readSavedSettings, saveSettings, settingsPath } from './settings.mjs';
 import { findProgram, runProgramSync, startProgram } from './spawn.mjs';
-import { adapterFor, askAiTool, commandLine, extraArguments, locateProgram, programVariable } from './tools/index.mjs';
+import { adapterFor, askAiTool, commandLine, extraArguments, locateProgram, programVariable, refusedText } from './tools/index.mjs';
 
 // The line above and below the prompt in a dry run.
 const DRY_RUN_RULE = '-'.repeat(72);
@@ -263,6 +263,8 @@ async function main(argv, io) {
         { env: io.env, platform: io.platform, startProgram: io.startProgram, fs: io.fs, say, waitNotes: io.waitNotes, stallMs: io.stallMs },
       );
       io.stderr.write(answeredText(adapter.name, answer));
+      const refused = refusedText(adapter.name, answer.details);
+      if (refused) say(refused);
       return answer.text;
     };
 

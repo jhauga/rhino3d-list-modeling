@@ -35,6 +35,11 @@ const LONGEST_MS = 20000;
 
 const requestFile = process.env._LIST_MODELING_RUN_REQUEST;
 if (requestFile !== undefined) main(requestFile, process.env._LIST_MODELING_FAKE_RHINO || 'saved');
+else if (process.env._LIST_MODELING_FAKE_RHINO_RECORD && process.argv.length > 2) {
+  // A plain start, as the command opens a saved model for the person: what it was started
+  // with goes beside the record, and it ends at once.
+  fs.writeFileSync(`${process.env._LIST_MODELING_FAKE_RHINO_RECORD}.plain.json`, JSON.stringify({ argv: process.argv.slice(2) }, null, 1));
+}
 
 function main(file, mode) {
   const recordFile = process.env._LIST_MODELING_FAKE_RHINO_RECORD;
@@ -79,6 +84,8 @@ function main(file, mode) {
   if (mode === 'bad-report') write('this is not JSON');
   else write(JSON.stringify(report, null, 1));
 
-  // A request to close ends this at once. Otherwise it stays "open" for as long as asked.
-  if (!request.close && linger > 0) stay(linger);
+  // A request to close ends this at once, and so does a hand-over of a saved model, as the
+  // script in Rhino closes it then. Otherwise it stays "open" for as long as asked.
+  const handsOver = request.handOver && report.saved;
+  if (!request.close && !handsOver && linger > 0) stay(linger);
 }

@@ -1,5 +1,7 @@
 // Claude Code, started as `claude -p` with the prompt on standard input.
 
+import path from 'node:path';
+
 import { claudeVersion, effortWord } from './names.mjs';
 
 export default {
@@ -103,7 +105,13 @@ export default {
     };
   },
 
-  parse({ stdout }) {
+  /**
+   * The answer, or why there is none. The files a call is given lie in its working folder,
+   * which Claude may read: a refusal there means it has not seen an input, and the call
+   * fails. A refusal of any other file is of one it was never given, such as a model it
+   * could not read anyway: the answer stands, and `details.refused` names what was refused.
+   */
+  parse({ stdout, cwd, platform = process.platform }) {
     const read = resultOf(stdout);
     if (!read.ok) return read;
     const data = read.data;
@@ -118,17 +126,26 @@ export default {
     if (data.is_error === true || (typeof data.subtype === 'string' && data.subtype !== 'success')) {
       return { ok: false, message: text.trim() || `it reported "${data.subtype ?? 'an error'}"`, details };
     }
-    const denials = Array.isArray(data.permission_denials) ? data.permission_denials : [];
-    if (denials.length > 0) {
-      const what = denials.slice(0, 3).map((denial) => {
-        const target = denial?.tool_input?.file_path ?? denial?.tool_input?.path ?? denial?.tool_input?.command;
-        return `${denial?.tool_name ?? 'a tool'}${target ? ` on ${target}` : ''}`;
-      });
+    const denials = (Array.isArray(data.permission_denials) ? data.permission_denials : []).map((denial) => ({
+      tool: denial?.tool_name ?? 'a tool',
+      target: denial?.tool_input?.file_path ?? denial?.tool_input?.path ?? denial?.tool_input?.command ?? '',
+    }));
+    const ofInputs = denials.filter((denial) => !denial.target || !cwd || isInside(denial.target, cwd, platform));
+    if (ofInputs.length > 0) {
+      const what = ofInputs.slice(0, 3).map((denial) => `${denial.tool}${denial.target ? ` on ${denial.target}` : ''}`);
       return { ok: false, message: `it was not allowed to use ${what.join(', ')}, so it has not seen every input`, details };
     }
+    if (denials.length > 0) details.refused = denials;
     return { ok: true, text, details };
   },
 };
+
+// Whether a file lies in a folder, or is that folder: a relative path is taken from the folder.
+function isInside(file, folder, platform) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const relative = paths.relative(paths.resolve(folder), paths.resolve(folder, file));
+  return relative === '' || (!relative.startsWith('..') && !paths.isAbsolute(relative));
+}
 
 // The result in what Claude wrote: one JSON value (the json format, or a list of events),
 // or one JSON event a line (stream-json), of which the last result event is the answer.

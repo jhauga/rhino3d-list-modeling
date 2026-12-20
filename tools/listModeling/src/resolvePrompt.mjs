@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import { plainLines } from './answer.mjs';
 import { runError } from './errors.mjs';
+import { onceEach } from './resolveAnswer.mjs';
 import { ASSEMBLE_TEXTS, EXAMPLE_FILES, FIT_TEXT_FILE, HOW_FILES_ARRIVE, MADE_BY_LINES, TOOL_DIR, quoted, tidy, wrap } from './prompt.mjs';
 
 /** The text that tells the AI how to write the lists of an entry. */
@@ -18,6 +19,26 @@ export const RESOLVE_TEXT_FILE = 'resolve.md';
 
 /** The text on placing parts with Import lines, sent when the assembly may change. */
 export const PLACING_TEXT_FILE = ASSEMBLE_TEXTS.assembly.find((name) => name.endsWith('placing.md'));
+
+// The placing text is written for Assemble, which stages every part beside its list. In a
+// resolve run the parts stay where they are, so its rule of a file name without a folder
+// gives way to the path the assembly section gives for each part.
+const PLACING_FILE_RULE = /^- `Import: <file name>`,[^\n]*\n[^\n]*No folder, and no file that is not a part\.$/m;
+const RESOLVE_PLACING_RULE =
+  '- `Import: <path>`, the path the assembly section gives for the part\n' +
+  '  ("an Import writes it as"), with its folders. No file that is not a part.';
+
+/**
+ * The placing text as a resolve prompt sends it: the rule on how an Import names a part is
+ * the resolve run's own. A text whose rule is no longer found gets the resolve rule above it.
+ *
+ * @param {string} text the placing text, as `loadResolveReference` read it
+ * @returns {string}
+ */
+export function placingForResolve(text) {
+  if (PLACING_FILE_RULE.test(text)) return text.replace(PLACING_FILE_RULE, () => RESOLVE_PLACING_RULE);
+  return `In this run, the rule for an Import line is:\n\n${RESOLVE_PLACING_RULE}\n\n${text}`;
+}
 
 /** What stands in a prompt that is only shown, where Rhino would have measured the models. */
 export const FILLED_IN_BY_RHINO = '(Rhino fills this in during a real run)';
@@ -176,7 +197,7 @@ function sections(parts) {
     wrap('syntax_reference', reference.syntax),
     ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
     wrap('fit_guide', reference.fit),
-    ...(assemblyMayChange(parts) ? [wrap('placing_guide', reference.placing)] : []),
+    ...(assemblyMayChange(parts) ? [wrap('placing_guide', placingForResolve(reference.placing))] : []),
     reportSection(parts),
     goalSection(parts),
     entrySection(parts),
@@ -260,15 +281,28 @@ function entrySection(parts) {
   const lists = parts.changeable.map(show);
   lines.push(`Lists you may write: ${lists.join(', ')}${assemblyMayChange(parts) ? `, and the assembly, ${show(parts.assemblyPath)}` : ''}.`);
   if (parts.newPartFolder) lines.push(`A new part goes ${newPartPlace(parts)}.`);
-  if (importsElsewhere(parts)) {
-    lines.push(
-      `The lists are written to ${importFolderWords(parts)}, and an Import line of a list starts there: ` +
-        'write each file by its path from that folder, as the assembly section gives it.',
-    );
-  }
+  lines.push(IMPORT_PATH_RULE);
+  if (assemblyMayChange(parts)) lines.push(assemblyImportWords(parts));
 
   lines.push('', 'The entry, word for word:', '', tidy(entry.text).replace(/\s+$/, ''));
   return wrap('entry', lines.join('\n'));
+}
+
+/** The line of the entry section on where the Import paths of a list start. */
+export const IMPORT_PATH_RULE =
+  'A person pastes each list into the model it is for, so the Import paths of a list start at the folder of that model, ' +
+  'not at the folder of the report: in the list of a part, write a frozen copy as the coverage gives it; ' +
+  'in the assembly list, write a part as the assembly section gives it.';
+
+// Where the Import paths of the assembly list start, in words, and how a new part is written there.
+function assemblyImportWords(parts) {
+  const paths = pathsOf(parts);
+  const relative = paths.relative(parts.reportFolder, paths.dirname(parts.assemblyPath));
+  if (relative === '') {
+    return 'The assembly lies in the folder of the report, so an Import of the assembly list writes a part, a new one too, by its path from the folder of the report.';
+  }
+  const where = relative.startsWith('..') || paths.isAbsolute(relative) ? 'outside the folder of the report' : `in ${relative.split(paths.sep).join('/')}/`;
+  return `The assembly lies ${where}, so an Import of the assembly list writes a part, a new one too, by its path from the folder of the assembly.`;
 }
 
 // Where a new part goes, in words: a folder under the folder of the report, that folder
@@ -341,13 +375,14 @@ function coverageSection(parts) {
       continue;
     }
     const build = coverage.build ?? {};
-    for (const error of build.errors ?? []) lines.push(`- the list did not build cleanly: ${error}`);
+    for (const error of onceEach(build.errors ?? [])) lines.push(`- the list did not build cleanly: ${error}`);
     const compare = coverage.compare;
     if (!compare) continue;
     for (const object of compare.objects) lines.push(coverageLine(object));
     for (const frozen of (parts.frozen ?? {})[file] ?? []) {
       lines.push(
-        `- its frozen copy, if you cannot rebuild ${frozen.object}: an Import of ${frozen.path}, which lands where it is with ` +
+        `- its frozen copy, if you cannot rebuild ${frozen.object}: an Import of ${frozen.path} (written beside the part, ` +
+          `so the path starts at the part's folder), which lands where it is with ` +
           `"- position: ${frozen.position}" and "- z-position: ${frozen.z}"${frozen.units ? `, in a list of ${frozen.units}` : ''}`,
       );
     }
@@ -393,7 +428,7 @@ function assemblySection(parts) {
     lines.push('', `${index + 1}. ${placement.block}, layer ${quoted(placement.layer)}, ${named}`);
     if (placement.linked === false || !placement.file) lines.push('   a block kept inside the assembly, not a file');
     else {
-      const imported = importsElsewhere(parts) ? `; an Import writes it as ${importPath(placement.file, parts)}` : '';
+      const imported = `; an Import writes it as ${importPath(placement.file, pathsOf(parts).dirname(assemblyPath), parts)}`;
       lines.push(`   file: ${show(placement.file)} (${changeable(placement.file, parts) ? 'you may write its list' : 'read only'})${imported}`);
     }
     if (placement.box) lines.push(`   box: ${boxText(placement.box)}`);
@@ -597,24 +632,11 @@ function number(value, decimals = 5) {
   return String(Object.is(rounded, -0) ? 0 : rounded);
 }
 
-// The lists of a run are written to its output folder, and an Import line starts there. Only
-// when that is another folder than the report's are the AI's paths to be written otherwise.
-function importsElsewhere(parts) {
-  if (!parts.importFolder) return false;
+// A file as an Import line of a list writes it: its path from the folder of the list's model,
+// where a pasted list starts its paths. A file on another drive keeps its full path.
+function importPath(file, folder, parts) {
   const paths = pathsOf(parts);
-  return paths.relative(parts.reportFolder, parts.importFolder) !== '';
-}
-
-function importFolderWords(parts) {
-  const paths = pathsOf(parts);
-  const relative = paths.relative(parts.reportFolder, parts.importFolder);
-  return relative.startsWith('..') || paths.isAbsolute(relative) ? 'a folder outside the folder of the report' : `${relative.split(paths.sep).join('/')}/`;
-}
-
-// A file as an Import line of a list writes it: its path from the folder the lists go to.
-function importPath(file, parts) {
-  const paths = pathsOf(parts);
-  const relative = paths.relative(parts.importFolder, file);
+  const relative = paths.relative(folder, file);
   return paths.isAbsolute(relative) ? file : relative.split(paths.sep).join('/');
 }
 
@@ -637,7 +659,6 @@ function samePath(first, second, parts) {
  * @typedef {object} ResolveParts
  * @property {ReturnType<typeof loadResolveReference>} reference
  * @property {string} reportFolder the folder of the report, which models are named from
- * @property {string} [importFolder] the folder the lists go to, where an Import line of a list starts
  * @property {{ fileName: string, text: string }} report the report as it is written
  * @property {string} [goal] the report's goal
  * @property {{ parts: Array<{ written: string, material: string }>, none: boolean } | undefined} [printed] its printed parts

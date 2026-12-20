@@ -140,7 +140,10 @@ def main():
         # The command has stopped waiting and taken its folder away.
         Rhino.RhinoApp.WriteLine("List Modeling: the report of this run could not be written.")
 
-    if request.get("close"):
+    # With handOver a saved model is shown in a plain Rhino the command starts, so this one,
+    # which was started with this script, closes. A model that was not saved stays here,
+    # to be seen.
+    if request.get("close") or (request.get("handOver") and report["saved"]):
         # A Rhino with unsaved changes does not close. This Rhino and its document were
         # made for this call, so what was not saved is not kept.
         if not report["saved"]:

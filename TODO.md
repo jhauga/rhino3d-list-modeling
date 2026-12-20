@@ -65,7 +65,10 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
-- [ ] Try the build of 0.0.0-alpha.3.5.0 on the branch `main`, then commit, push and release it
+- [ ] Try the build of 0.0.0-alpha.3.5.1 on the branch `main`, then commit, push and release it
+- [ ] At the end of a resolve run, double-click a linked part of the assembly in the new Rhino and check that it opens with no "File type not supported" window
+- [ ] Paste the housing list of the electronics example into housing.3dm (select all, delete, Submit List) and check that the front shell comes in from `housing-kept/`
+- [ ] Retry entry 5 of the electronics example (the slide switch) with notes in its resolution.md, such as `retry: true` and a `do:` that keeps every copper pad at least 0.002 in thick, and check its lists by pasting them
 - [ ] Rebuild one part from the list a resolve run wrote (open it, select all, delete, run the list) and check it against the record's built model
 - [ ] Run the reset report of the electronics example with the real AI (in a copy of the ported example, `listModeling --resolve <copy> --repair-rounds 2`) and print the housing, the mount and the TPU cover; check the fits by hand
 - [ ] Watch a run where the AI carries an object by a frozen copy, and judge whether the copy is good enough
@@ -112,6 +115,11 @@ Next version: patch.
 - [ ] The stand-in assembly that `listModeling --run` builds from `tests/resolve/electronics/assembly.md` (tolerance 0.001) reads an absolute tolerance of 0.01 in a resolve run, so its overlaps are judged at 0.01; find out which step sets it
 - [ ] A resolve prompt never holds the lists of the parts an entry does not change (`other_lists`): the survey measures only the parts the entry may change, so there is nothing to stage
 - [ ] A resolve dry run names every list an entry may write in order, so a new part beside a master of the same file name is shown as `cover-1.md`, while a real run that writes only the new part's list names it `cover.md`
+- [ ] A rounded rectangle (`cornerRadius`) extruded as thick as the model's absolute tolerance does not build near z 0 ("could not build a closed solid"), in either orientation: a pad 0.0575 x 0.1365 in with corners of 0.01464, 0.001 thick at tolerance 0.001, fails at z 0 and 0.001 and builds at z 0.062 and 0.5, at z 0 when 0.01 thick, and at z 0 with square corners. A resolve run of the electronics example failed its slide switch entry on it four times
+- [ ] Placing every part of the electronics example together takes Rhino about 17 minutes (seven parts, with component models of up to 69 MB), and a try of an entry that may move parts does it once, with the baseline once more for the entry; measure fewer points, or skip pairs whose boxes lie apart
+- [ ] A resolve prompt gives each placed part the box of everything in its file, while an `Import` centers a part on the box of its solids and surfaces, so the AI cannot work out the exact center: in a run of the electronics example the assembly list put the LCD 0.05 in to the right of where it was, and an earlier try put the buck converter into the ESP32. Give the center an `Import` uses in the assembly section
+- [ ] Pasting an assembly list into the assembly after deleting everything leaves the old linked block definitions, so the new ones are named `lcd.3dm (2)` and so on (the docs say to run `Purge`); have the list replace a definition of the same file
+- [ ] A resolve run offers no frozen copy for an object that the starting list does not build when the part has many of it under one layer and name, such as the 96 connectors of a prototype board, so the AI has to draw every one again
 
 ## Improvements
 
