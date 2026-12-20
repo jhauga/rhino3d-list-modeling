@@ -10,7 +10,9 @@ import { test } from 'node:test';
 import {
   MATERIALS,
   REPORT_FILE_NAME,
+  checkOutputs,
   checkWrites,
+  findBase,
   findPaths,
   isInside,
   linesThatReadBackDifferently,
@@ -18,6 +20,7 @@ import {
   parseReport,
   problemLines,
   reportFileText,
+  scriptPath,
 } from '../src/assemblyReport.mjs';
 import { ToolError } from '../src/errors.mjs';
 import { loadRhino3dm, readAssemblyLinks } from '../src/prepare/model3dm.mjs';
@@ -540,6 +543,346 @@ test('a list line belongs to the affected part or the new part it is nested unde
   ]);
 });
 
+// ---- the lines of a size loop: path, status, do, script, script-name and the parts to size ------------------
+
+test('path, status, do, script and script-name are settings, read in any case and in each spelling', () => {
+  const read = parseReport(
+    [
+      '# Assembly Report',
+      '',
+      '- Path: "C:\\Projects\\Acme Enclosure\\"',
+      '- STATUS: Reset',
+      '- do: 3D Printing',
+      '- Script: yes',
+      '- script_name: Rebuild.CMD',
+      '- assembly: enclosure.3dm',
+      '- goal: Fit 3d printed assembly',
+    ].join('\n'),
+  );
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.notes, []);
+  assert.deepEqual(read.settings.path, { value: 'C:\\Projects\\Acme Enclosure\\', line: 3 });
+  assert.deepEqual(read.settings.status, { value: 'reset', line: 4 });
+  assert.deepEqual(read.settings.do, { value: '3d-printing', line: 5 });
+  assert.deepEqual(read.settings.script, { value: 'true', line: 6, on: true });
+  assert.deepEqual(read.settings.scriptName, { value: 'Rebuild.CMD', line: 7, kind: 'cmd' });
+
+  const value = (line, name) => parseReport(`- assembly: a.3dm\n${line}\n- script: true\n`).settings[name];
+  for (const word of ['3d-printing', '3d-print', '3dprinting', '3d printing', 'printing', '3D_Printing']) assert.equal(value(`- do: ${word}`, 'do').value, '3d-printing', word);
+  for (const word of ['reset', 'Open', 'RESOLVED']) assert.equal(value(`- status: ${word}`, 'status').value, word.toLowerCase(), word);
+  const script = (line) => parseReport(`- assembly: a.3dm\n${line}\n`).settings.script;
+  assert.deepEqual(script('- script: false'), { value: 'false', line: 2, on: false });
+  assert.deepEqual(script('- script: No'), { value: 'false', line: 2, on: false });
+  assert.deepEqual(script('- script: TRUE'), { value: 'true', line: 2, on: true });
+  assert.deepEqual(value('- script-name: rebuild', 'scriptName'), { value: 'rebuild', line: 2, kind: 'sh' });
+  assert.deepEqual(value('- script-name: tools/rebuild.sh', 'scriptName'), { value: 'tools/rebuild.sh', line: 2, kind: 'sh' });
+  assert.deepEqual(value('- script-name: "rebuild parts.bat"', 'scriptName'), { value: 'rebuild parts.bat', line: 2, kind: 'cmd' });
+
+  // A report with none of these lines has none of them, and nothing to size.
+  const plain = parseReport(report(['- master: parts/mount.3dm']));
+  assert.deepEqual(Object.keys(plain.settings), ['assembly']);
+  assert.equal(plain.sizing, null);
+});
+
+test('an unknown status, do, script or script-name is a problem, and script-name without script: true is a note', () => {
+  const read = parseReport(
+    ['- assembly: a.3dm', '- status: done', '- do: painting', '- script: maybe', '- script-name: rebuild.ps1', '- do:'].join('\n'),
+  );
+  assert.deepEqual(problemLines(read.problems), [
+    'line 2: "status" takes reset, open or resolved, not "done".',
+    'line 4: "script" takes true or false (also yes or no), not "maybe".',
+    'line 5: "script-name" takes a name that ends in .bat, .cmd or .sh, or no ending, not "rebuild.ps1".',
+    'line 6: "do" at the outer level of a report takes 3d-printing, not "". A "do" of an entry is nested under its master.',
+  ]);
+  assert.deepEqual(read.notes, ['line 6: "do" is written again; this later one is used.', 'line 5: "script-name" is used with "script: true" only.']);
+  assert.equal(read.sizing, null);
+
+  // The "do" of an entry is nested under its master and stays the entry's.
+  const entry = parseReport(report(['- master: parts/mount.3dm', '  - do: take the tab off']));
+  assert.deepEqual(entry.problems, []);
+  assert.equal(entry.settings.do, undefined);
+  assert.equal(entry.entries[0].dos[0].text, 'take the tab off');
+});
+
+test('the simplest form: do: 3d-printing and a goal, and no part named, sizes every part of the assembly', () => {
+  const text = ['# Assembly Report', '', '- do: 3d-printing', '- script: true', '- ai-tool: claude', '- assembly: enclosure.3dm', '- process: fdm', '- goal: Fit 3d printed assembly'];
+  const read = parseReport(text.join('\n'));
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.notes, []);
+  assert.equal(read.settings.goal.value, 'Fit 3d printed assembly');
+  assert.equal(read.settings.printedParts, undefined);
+  assert.deepEqual(read.sizing, { form: 'all', defaultMaterial: 'pla', parts: [], notes: [], postProcess: [], lines: [] });
+
+  // On resin, a part with no material is resin.
+  assert.equal(parseReport([...text, '- process: resin'].join('\n')).sizing.defaultMaterial, 'resin');
+});
+
+test('with do: 3d-printing, parts under the goal are parts to size, with a material or not and remarks in round brackets', () => {
+  const read = parseReport(
+    [
+      '# Assembly Report',
+      '',
+      '- do: 3d-printing',
+      '- assembly: enclosure.3dm',
+      '- goal: Fit 3d printed assembly',
+      '  - parts/base.3dm: petg',
+      '  - parts/lid.3dm',
+      '  - parts/knob.3dm: tpu (soft grip)',
+      '  - "parts/side panel.3dm": PLA+ (the wide one)',
+      '  - parts/foot.3dm (the left one): [filament]',
+      '  - every part keeps its screws',
+      '  - NOTE: keep `parts/lid.3dm` flush',
+    ].join('\n'),
+  );
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.notes, []);
+  assert.equal(read.settings.goal.value, 'Fit 3d printed assembly\n- every part keeps its screws\n- NOTE: keep `parts/lid.3dm` flush');
+  const bare = { parent: null, notes: [], postProcess: [], lines: [], list: null };
+  assert.deepEqual(read.sizing.parts, [
+    { written: 'parts/base.3dm', material: 'petg', materialGiven: true, line: 6, ...bare },
+    { written: 'parts/lid.3dm', material: 'pla', materialGiven: false, line: 7, ...bare },
+    { written: 'parts/knob.3dm', material: 'tpu', materialGiven: true, line: 8, ...bare },
+    { written: 'parts/side panel.3dm', material: 'pla', materialGiven: true, line: 9, ...bare },
+    { written: 'parts/foot.3dm', material: 'pla', materialGiven: false, line: 10, ...bare },
+  ]);
+  assert.equal(read.sizing.form, 'named');
+  // The parts to size are the printed parts the entries are told of; the rest are bought.
+  assert.deepEqual(read.settings.printedParts, {
+    value: '',
+    line: 5,
+    none: false,
+    parts: read.sizing.parts.map(({ written, material, line }) => ({ written, material, line })),
+  });
+
+  // Without do: 3d-printing they stay words of the goal, with a note.
+  const words = parseReport(['- assembly: enclosure.3dm', '- goal: Fit 3d printed assembly', '  - parts/base.3dm: petg', '  - parts/lid.3dm'].join('\n'));
+  assert.equal(words.settings.goal.value, 'Fit 3d printed assembly\n- parts/base.3dm: petg\n- parts/lid.3dm');
+  assert.deepEqual(words.notes, ['line 3: the goal names parts; add "- do: 3d-printing" to size these parts. Without it they are words of the goal.']);
+  assert.equal(words.sizing, null);
+  assert.equal(words.settings.printedParts, undefined);
+});
+
+// The owner's kind of report, in placeholder words: a chain of parts nested by Fits, with notes and a post process line.
+const NESTED = [
+  '# Assembly Report',
+  '',
+  '- path: "C:\\Projects\\acme-enclosure"',
+  '- status: reset',
+  '- do: 3d-printing',
+  '- output: "lists\\"',
+  '- script: true',
+  '- script-name: rebuild.bat',
+  '- ai-tool: claude',
+  '- model: opus5.5',
+  '- effort: high',
+  '- timeout: none',
+  '- assembly: enclosure.3dm',
+  '- process: fdm',
+  '- goal: Every printed part fits the parts it touches once printed; bought parts keep their size.',
+  '- printed parts:',
+  '  - parts/sleeve.3dm: tpu',
+  '    - NOTE: Ignore the cable of `parts/board.3dm`',
+  '    - NOTE: Ignore screws, fasteners, or `thread` parts',
+  '    - Fits:',
+  '      - parts/shell.3dm: pla',
+  '        - Fits:',
+  '          - parts/tray.3dm: pla',
+  '            - Post Process: holes for M3 heat-set inserts',
+].join('\n');
+
+test('nested printed parts: Fits gives each part the part it fits inside, and its NOTE and Post Process lines stay with it', () => {
+  const read = parseReport(NESTED);
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.notes, []);
+  assert.deepEqual(read.sizing, {
+    form: 'named',
+    defaultMaterial: 'pla',
+    parts: [
+      {
+        written: 'parts/sleeve.3dm',
+        material: 'tpu',
+        materialGiven: true,
+        line: 17,
+        parent: null,
+        notes: [
+          { text: 'Ignore the cable of `parts/board.3dm`', line: 18 },
+          { text: 'Ignore screws, fasteners, or `thread` parts', line: 19 },
+        ],
+        postProcess: [],
+        lines: [],
+        list: null,
+      },
+      { written: 'parts/shell.3dm', material: 'pla', materialGiven: true, line: 21, parent: 'parts/sleeve.3dm', notes: [], postProcess: [], lines: [], list: null },
+      {
+        written: 'parts/tray.3dm',
+        material: 'pla',
+        materialGiven: true,
+        line: 23,
+        parent: 'parts/shell.3dm',
+        notes: [],
+        postProcess: [{ text: 'holes for M3 heat-set inserts', line: 24 }],
+        lines: [],
+        list: null,
+      },
+    ],
+    notes: [],
+    postProcess: [],
+    lines: [],
+  });
+  assert.deepEqual(read.settings.printedParts.parts, [
+    { written: 'parts/sleeve.3dm', material: 'tpu', line: 17 },
+    { written: 'parts/shell.3dm', material: 'pla', line: 21 },
+    { written: 'parts/tray.3dm', material: 'pla', line: 23 },
+  ]);
+  assert.equal(read.settings.path.value, 'C:\\Projects\\acme-enclosure');
+  assert.equal(read.settings.output.value, 'lists\\');
+  assert.deepEqual(read.entries, []);
+  assert.deepEqual(read.context, []);
+});
+
+test('under a printed part: a list, other lines, words, a NOTE that goes on in bullets, and lines right under printed parts for every part', () => {
+  const read = parseReport(
+    [
+      '- assembly: enclosure.3dm',
+      '- do: 3d-printing',
+      '- printed parts:',
+      '  - NOTE: every printed part is black',
+      '  - Post Process: sand the faces that show',
+      '  - layer height: 0.2 mm',
+      '  - parts/shell.3dm',
+      '    - list: lists/shell-start.md',
+      '    - wall: at least 1.6 mm',
+      '    - keep the lip as it is',
+      '    - note: ignore',
+      '      - the cable',
+      '      - the screws',
+      '    - parts/tray.3dm: petg',
+      '  - Fits:',
+      '    - parts/clip.3dm: nylon',
+    ].join('\n'),
+  );
+  assert.deepEqual(problemLines(read.problems), []);
+  assert.deepEqual(read.notes, [
+    'line 14: parts/tray.3dm is nested right under parts/shell.3dm; it is read as a part that fits inside it, as under "Fits:".',
+    'line 15: "Fits:" right under "printed parts" belongs to no part; the parts under it are read as parts of their own.',
+  ]);
+  const [shell, tray, clip] = read.sizing.parts;
+  assert.deepEqual(shell, {
+    written: 'parts/shell.3dm',
+    material: 'pla',
+    materialGiven: false,
+    line: 7,
+    parent: null,
+    notes: [{ text: 'ignore\n- the cable\n- the screws', line: 11 }],
+    postProcess: [],
+    lines: [
+      { key: 'wall', text: 'at least 1.6 mm', line: 9 },
+      { key: '', text: 'keep the lip as it is', line: 10 },
+    ],
+    list: { written: 'lists/shell-start.md', line: 8 },
+  });
+  assert.equal(tray.parent, 'parts/shell.3dm');
+  assert.equal(tray.material, 'petg');
+  assert.equal(clip.parent, null);
+  assert.deepEqual(read.sizing.notes, [{ text: 'every printed part is black', line: 4 }]);
+  assert.deepEqual(read.sizing.postProcess, [{ text: 'sand the faces that show', line: 5 }]);
+  assert.deepEqual(read.sizing.lines, [{ key: 'layer height', text: '0.2 mm', line: 6 }]);
+});
+
+test('with do: 3d-printing a part needs no material, a part named twice with two materials is a problem, and else it is read once', () => {
+  const read = parseReport(
+    [
+      '- assembly: enclosure.3dm',
+      '- do: 3d-printing',
+      '- process: resin',
+      '- goal: fit them',
+      '  - parts/lid.3dm',
+      '  - parts/base.3dm: asa',
+      '- printed parts:',
+      '  - parts/base.3dm: abs',
+      '    - Fits:',
+      '      - parts/knob.3dm',
+      '  - parts/lid.3dm: petg',
+      '    - NOTE: the lid is thin',
+      '  - parts/stand.3dm:',
+      '  - parts/foot.3dm: wood',
+      '  - lid: pla',
+      '  - parts/knob.3dm: resin',
+    ].join('\n'),
+  );
+  assert.deepEqual(problemLines(read.problems), [
+    'line 6: parts/base.3dm is named twice with two materials: abs on line 8 and asa on line 6. Name it once.',
+    'line 14: the material "wood" of parts/foot.3dm is not known. Write pla, petg, abs, asa, tpu, nylon or resin.',
+    'line 15: "lid: pla" under "printed parts" is not a part with its material. Write each one as "<part>.3dm: <material>", with pla, petg, abs, asa, tpu, nylon or resin.',
+  ]);
+  assert.deepEqual(read.notes, [
+    'line 16: parts/knob.3dm is also named on line 10; it is read once.',
+    'line 5: parts/lid.3dm is also named on line 11; it is read once, as written under "printed parts".',
+  ]);
+  assert.deepEqual(
+    read.sizing.parts.map((part) => [part.written, part.material, part.materialGiven, part.line, part.parent, part.notes.length]),
+    [
+      ['parts/base.3dm', 'abs', true, 8, null, 0],
+      ['parts/knob.3dm', 'resin', true, 10, 'parts/base.3dm', 0],
+      ['parts/lid.3dm', 'petg', true, 11, null, 1],
+      ['parts/stand.3dm', 'resin', false, 13, null, 0],
+    ],
+  );
+});
+
+test('without do: 3d-printing the printed parts read as before, and the lines under them are noted once', () => {
+  const read = parseReport(
+    ['- assembly: a.3dm', '- printed parts:', '  - parts/sleeve.3dm: tpu', '    - NOTE: ignore the cable', '    - Fits:', '      - parts/shell.3dm: pla', '  - parts/stand.3dm'].join('\n'),
+  );
+  assert.equal(read.sizing, null);
+  assert.deepEqual(read.settings.printedParts.parts, [
+    { written: 'parts/sleeve.3dm', material: 'tpu', line: 3 },
+    { written: 'parts/shell.3dm', material: 'pla', line: 6 },
+  ]);
+  assert.deepEqual(problemLines(read.problems), [
+    'line 7: parts/stand.3dm under "printed parts" has no material. Write it as "parts/stand.3dm: pla", with pla, petg, abs, asa, tpu, nylon or resin.',
+  ]);
+  assert.deepEqual(read.notes, [
+    'line 4: the NOTE, Fits, Post Process and other lines under "printed parts" are read by "- do: 3d-printing" only; without it the parts are printed parts and the lines are not used.',
+  ]);
+});
+
+test('printed parts: none with do: 3d-printing sizes nothing, with a note', () => {
+  const read = parseReport('- assembly: a.3dm\n- do: 3d-printing\n- printed parts: none\n');
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.notes, ['line 3: "printed parts" says none, so "do: 3d-printing" sizes no part.']);
+  assert.deepEqual([read.sizing.form, read.sizing.parts], ['named', []]);
+});
+
+test('output may name the list file of a part in the bullets nested under it', () => {
+  const read = parseReport(
+    [
+      '- assembly: a.3dm',
+      '- output: lists',
+      '  - parts/panel.3dm: panel-start.md',
+      '  - "parts/side panel.3dm": "side panel.md"',
+      '  - parts/panel.3dm: panel-list.md',
+      '  - parts/knob.3dm: knob.txt',
+      '  - parts/lid.3dm:',
+      '  - every other part',
+    ].join('\n'),
+  );
+  assert.deepEqual(read.settings.output, {
+    value: 'lists',
+    line: 2,
+    parts: [
+      { written: 'parts/side panel.3dm', list: 'side panel.md', line: 4 },
+      { written: 'parts/panel.3dm', list: 'panel-list.md', line: 5 },
+    ],
+  });
+  assert.deepEqual(read.notes, ['line 5: parts/panel.3dm is named again under "output"; this later one is used.']);
+  assert.deepEqual(problemLines(read.problems), [
+    'line 6: the list file "knob.txt" of parts/knob.3dm under "output" does not end in .md.',
+    'line 7: parts/lid.3dm under "output" has no list file. Write its name after the colon, ending in .md.',
+    'line 8: "every other part" under "output" is not a part with its list file. Write each one as "<part>.3dm: <list file>.md".',
+  ]);
+});
+
 // ---- where the files are looked for -------------------------------------------------------------------------
 
 // A folder "work" with a report folder "job" in it, and the models a case names.
@@ -650,6 +993,267 @@ test('a report reached through a link to another folder: a link the assembly kee
     path.join(work, 'outside', 'board.3dm'),
   ]);
   assert.deepEqual(found.entries[0].parts.map((part) => part.path), [path.join(linked, 'library', 'switch.3dm'), path.join(work, 'outside', 'board.3dm')]);
+});
+
+test('a part to size is looked for as a master is, and must be a part the assembly places', (t) => {
+  const { work, job, machine } = tree(t, ['job/enclosure.3dm', 'job/parts/sleeve.3dm', 'job/parts/shell.3dm', 'job/parts/spare.3dm', 'job/parts/old.3dm', 'shared/tray.3dm']);
+  const placed = [{ layer: 'Parts', name: '', xform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }];
+  const linksOf = () => ({
+    links: [
+      { block: 'sleeve', file: path.join(job, 'parts', 'sleeve.3dm'), placements: placed },
+      // Linked from a folder that was copied since: found by its name.
+      { block: 'shell', file: path.join(work, 'elsewhere', 'parts', 'shell.3dm'), placements: placed },
+      { block: 'tray', file: path.join(work, 'shared', 'tray.3dm'), placements: placed },
+      { block: 'old', file: path.join(job, 'parts', 'old.3dm'), placements: [] },
+    ],
+  });
+  const text = [
+    '- assembly: enclosure.3dm',
+    '- do: 3d-printing',
+    '- printed parts:',
+    '  - parts/sleeve.3dm: tpu',
+    '    - list: lists/sleeve-start.md',
+    '  - parts/shell.3dm: pla',
+    '  - shared/tray.3dm: pla',
+    '  - parts/spare.3dm: pla',
+    '  - parts/old.3dm: pla',
+    '  - parts/gone.3dm: pla',
+  ].join('\n');
+  const found = findPaths(parseReport(text), { ...machine, linksOf });
+
+  assert.deepEqual(
+    found.sizing.parts.map((part) => [part.written, part.path]),
+    [
+      ['parts/sleeve.3dm', path.join(job, 'parts', 'sleeve.3dm')],
+      ['parts/shell.3dm', path.join(job, 'parts', 'shell.3dm')],
+      ['shared/tray.3dm', path.join(work, 'shared', 'tray.3dm')],
+      ['parts/spare.3dm', path.join(job, 'parts', 'spare.3dm')],
+      ['parts/old.3dm', path.join(job, 'parts', 'old.3dm')],
+      ['parts/gone.3dm', null],
+    ],
+  );
+  assert.deepEqual(problemLines(found.problems), [
+    'line 8: parts/spare.3dm is not one of the parts enclosure.3dm places, and only those are sized. Place it in the assembly, or take it out of the report.',
+    'line 9: parts/old.3dm is not one of the parts enclosure.3dm places, and only those are sized. Place it in the assembly, or take it out of the report.',
+    `line 10: parts/gone.3dm was not found. It was looked for in ${job}, ${work}.`,
+  ]);
+  assert.deepEqual(found.sizing.parts[0].list, { written: 'lists/sleeve-start.md', line: 5, path: null });
+  assert.deepEqual(problemLines(found.listProblems), [`line 5: the list lists/sleeve-start.md was not found (${path.join(job, 'lists', 'sleeve-start.md')}).`]);
+
+  // Without do: 3d-printing nothing is sized, and nothing more is looked for.
+  assert.equal(findPaths(parseReport(text.replace('- do: 3d-printing\n', '')), { ...machine, linksOf }).sizing, null);
+});
+
+// ---- path: the folder every relative path starts from, by the rules of each system -----------------------
+
+// A file system of another machine: the files given (and the folders that hold them), and links
+// from one folder to another. Every path given is complete, in the words of `platform`.
+function machineOf(platform, { files = [], folders = [], links = {}, homedir }) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const key = (file) => (platform === 'linux' ? paths.resolve(file) : paths.resolve(file).toLowerCase());
+  const real = (file) => {
+    let full = paths.resolve(file);
+    for (const [link, target] of Object.entries(links)) {
+      const relative = paths.relative(link, full);
+      if (relative === '' || (!relative.startsWith('..') && !paths.isAbsolute(relative))) full = paths.join(target, relative);
+    }
+    return full;
+  };
+  const fileSet = new Set(files.map((file) => key(real(file))));
+  const folderSet = new Set();
+  for (const start of [...files.map((file) => paths.dirname(real(file))), ...folders.map(real)]) {
+    for (let folder = start; ; folder = paths.dirname(folder)) {
+      folderSet.add(key(folder));
+      if (paths.dirname(folder) === folder) break;
+    }
+  }
+  const fake = {
+    statSync(file) {
+      const found = key(real(file));
+      if (fileSet.has(found)) return { isFile: () => true, isDirectory: () => false };
+      if (folderSet.has(found)) return { isFile: () => false, isDirectory: () => true };
+      throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
+    },
+    realpathSync(file) {
+      fake.statSync(file);
+      return real(file);
+    },
+    existsSync(file) {
+      try {
+        fake.statSync(file);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+  return { fs: fake, homedir, platform, paths };
+}
+
+test('path: complete, from the folder of the report, from the home folder, quoted, with a separator at the end, on Windows and elsewhere', () => {
+  const windows = machineOf('win32', { folders: ['C:\\Projects\\acme-enclosure', 'C:\\Projects\\model', 'C:\\Users\\jane\\acme', '\\\\server\\share\\acme'], homedir: 'C:\\Users\\jane' });
+  const linux = machineOf('linux', { folders: ['/home/jane/acme-enclosure', '/home/jane/model'], homedir: '/home/jane' });
+  const base = (machine, reportFolder, written) => findBase(parseReport(`- assembly: a.3dm\n- path: ${written}\n`), { ...machine, reportFolder });
+
+  for (const [written, folder] of [
+    ['"C:\\Projects\\acme-enclosure"', 'C:\\Projects\\acme-enclosure'],
+    ['"C:\\Projects\\acme-enclosure\\"', 'C:\\Projects\\acme-enclosure'],
+    ['C:/Projects/acme-enclosure/', 'C:\\Projects\\acme-enclosure'],
+    ['..\\model', 'C:\\Projects\\model'],
+    ['~\\acme', 'C:\\Users\\jane\\acme'],
+    ['~/acme', 'C:\\Users\\jane\\acme'],
+    ['\\\\server\\share\\acme', '\\\\server\\share\\acme'],
+  ]) {
+    assert.deepEqual(base(windows, 'C:\\Projects\\notes', written), { folder, line: 2, wanted: null, problems: [] }, written);
+  }
+  for (const [written, folder] of [
+    ['/home/jane/acme-enclosure', '/home/jane/acme-enclosure'],
+    ["'/home/jane/acme-enclosure/'", '/home/jane/acme-enclosure'],
+    ['~/acme-enclosure', '/home/jane/acme-enclosure'],
+    ['../model', '/home/jane/model'],
+    // A report written on Windows may part its folders with backslashes.
+    ['..\\model', '/home/jane/model'],
+  ]) {
+    assert.deepEqual(base(linux, '/home/jane/notes', written), { folder, line: 2, wanted: null, problems: [] }, written);
+  }
+
+  // Without a path line, the folder of the report.
+  assert.deepEqual(findBase(parseReport('- assembly: a.3dm\n'), { ...linux, reportFolder: '/home/jane/notes' }), { folder: '/home/jane/notes', line: 0, wanted: null, problems: [] });
+});
+
+test('a path written for the other system, a folder that is not there, a file and an empty path are problems, and the folder of the report stands in', () => {
+  const linux = machineOf('linux', { files: ['/home/jane/acme/notes.txt'], folders: ['/home/jane/acme'], homedir: '/home/jane' });
+  const mac = machineOf('darwin', { folders: ['/Users/jane/acme'], homedir: '/Users/jane' });
+  const windows = machineOf('win32', { folders: ['C:\\Projects\\acme'], homedir: 'C:\\Users\\jane' });
+  const problemOf = (machine, written, reportFolder) => {
+    const found = findBase(parseReport(`- assembly: a.3dm\n- path: ${written}\n`), { ...machine, reportFolder });
+    assert.equal(found.folder, reportFolder, written);
+    assert.equal(found.line, 0, written);
+    return problemLines(found.problems);
+  };
+
+  assert.deepEqual(problemOf(linux, '"C:\\Projects\\acme-enclosure"', '/home/jane/acme'), [
+    'line 2: "path" (C:\\Projects\\acme-enclosure) is a Windows path (it starts with a drive letter or \\\\server), and this machine (Linux) reads paths by its own rules. Write a path of this machine.',
+  ]);
+  assert.deepEqual(problemOf(mac, '\\\\server\\share\\acme', '/Users/jane/acme'), [
+    'line 2: "path" (\\\\server\\share\\acme) is a Windows path (it starts with a drive letter or \\\\server), and this machine (macOS) reads paths by its own rules. Write a path of this machine.',
+  ]);
+  assert.deepEqual(problemOf(linux, '../gone', '/home/jane/acme'), ['line 2: the folder of "path" is not there: /home/jane/gone.']);
+  assert.deepEqual(problemOf(linux, 'notes.txt', '/home/jane/acme'), [
+    'line 2: "path" names a file (/home/jane/acme/notes.txt); it takes the folder every relative path of the report starts from.',
+  ]);
+  assert.deepEqual(problemOf(linux, '""', '/home/jane/acme'), [
+    'line 2: "path" has no folder. Write the folder every relative path of the report starts from, or take the line out.',
+  ]);
+  // On Windows a path of Linux or macOS is a path from the root of the drive: told as such when it is not there.
+  assert.deepEqual(problemOf(windows, '/home/jane/acme-enclosure', 'C:\\Projects\\acme'), [
+    'line 2: the folder of "path" is not there: C:\\home\\jane\\acme-enclosure. It reads like a path of Linux or macOS, and this machine (Windows) reads paths by its own rules.',
+  ]);
+  assert.equal(findBase(parseReport('- assembly: a.3dm\n- path: ../gone\n'), { ...linux, reportFolder: '/home/jane/acme' }).wanted, '/home/jane/gone');
+});
+
+test('with a path line every relative path is looked for in the folder of path only, on Windows and elsewhere', () => {
+  const text = (pathLine) =>
+    [
+      '- assembly: enclosure.3dm',
+      pathLine,
+      '- output: lists',
+      '- master: parts/shell.3dm',
+      '  - list: lists/shell-start.md',
+      '  - affected parts:',
+      '    - tray.3dm',
+      '- master: notes-only.3dm',
+    ].join('\n');
+
+  const linux = machineOf('linux', {
+    files: ['/home/jane/acme/enclosure.3dm', '/home/jane/acme/parts/shell.3dm', '/home/jane/acme/parts/tray.3dm', '/home/jane/acme/lists/shell-start.md', '/home/jane/notes/notes-only.3dm', '/home/jane/notes/enclosure.3dm'],
+    homedir: '/home/jane',
+  });
+  const report = parseReport(text('- path: ~/acme'));
+  const base = findBase(report, { ...linux, reportFolder: '/home/jane/notes' });
+  const found = findPaths(report, { ...linux, reportFolder: '/home/jane/notes', cwd: '/home/jane/notes', base });
+  assert.equal(found.assembly.path, '/home/jane/acme/enclosure.3dm');
+  assert.equal(found.output.path, '/home/jane/acme/lists');
+  assert.deepEqual(found.entries.map((entry) => entry.masterPath), ['/home/jane/acme/parts/shell.3dm', null]);
+  assert.equal(found.entries[0].masterList.path, '/home/jane/acme/lists/shell-start.md');
+  assert.deepEqual(found.entries[0].parts.map((part) => [part.path, part.place]), [['/home/jane/acme/parts/tray.3dm', "the master's folder"]]);
+  // The report's own folder and the current folder are no places any more.
+  assert.deepEqual(problemLines(found.problems), ['line 8: notes-only.3dm was not found. It was looked for in /home/jane/acme.']);
+
+  const windows = machineOf('win32', {
+    files: ['C:\\Projects\\Acme\\enclosure.3dm', 'C:\\Projects\\Acme\\parts\\shell.3dm', 'C:\\Projects\\Acme\\parts\\tray.3dm', 'C:\\Projects\\Acme\\lists\\shell-start.md'],
+    homedir: 'C:\\Users\\jane',
+  });
+  const winReport = parseReport(text('- path: "C:\\Projects\\Acme\\"'));
+  const winBase = findBase(winReport, { ...windows, reportFolder: 'D:\\Notes' });
+  const winFound = findPaths(winReport, { ...windows, reportFolder: 'D:\\Notes', cwd: 'D:\\Work', base: winBase });
+  assert.equal(winFound.assembly.path, 'C:\\Projects\\Acme\\enclosure.3dm');
+  assert.equal(winFound.entries[0].masterPath, 'C:\\Projects\\Acme\\parts\\shell.3dm');
+  assert.deepEqual(problemLines(winFound.problems), ['line 8: notes-only.3dm was not found. It was looked for in C:\\Projects\\Acme.']);
+});
+
+test('a path of another system in a report is told as such, wherever it is written', () => {
+  const linux = machineOf('linux', { files: ['/home/jane/acme/enclosure.3dm'], homedir: '/home/jane' });
+  const report = parseReport(
+    [
+      '- assembly: enclosure.3dm',
+      '- output: D:\\Lists',
+      '- master: C:\\Projects\\acme\\parts\\shell.3dm',
+      '  - list: C:\\Projects\\acme\\shell.md',
+      '  - affected parts:',
+      '    - \\\\server\\share\\tray.3dm',
+    ].join('\n'),
+  );
+  const found = findPaths(report, { ...linux, reportFolder: '/home/jane/acme', cwd: '/home/jane/acme' });
+  const foreign = 'is a Windows path (it starts with a drive letter or \\\\server), and this machine (Linux) reads paths by its own rules. Write a path of this machine.';
+  assert.deepEqual(problemLines(found.problems), [
+    `line 2: "output" (D:\\Lists) ${foreign}`,
+    `line 3: C:\\Projects\\acme\\parts\\shell.3dm ${foreign}`,
+    `line 6: \\\\server\\share\\tray.3dm ${foreign}`,
+  ]);
+  assert.deepEqual(problemLines(found.listProblems), [`line 4: the list C:\\Projects\\acme\\shell.md ${foreign}`]);
+
+  // On Windows the same report reads, and a path of Linux that is not there is told as one.
+  const windows = machineOf('win32', { files: ['C:\\Projects\\acme\\enclosure.3dm'], homedir: 'C:\\Users\\jane' });
+  const posix = findPaths(parseReport('- assembly: enclosure.3dm\n- master: /home/jane/acme/parts/shell.3dm\n'), { ...windows, reportFolder: 'C:\\Projects\\acme', cwd: 'C:\\Projects\\acme' });
+  assert.deepEqual(problemLines(posix.problems), [
+    'line 2: /home/jane/acme/parts/shell.3dm was not found. It was looked for in C:\\home\\jane\\acme\\parts\\shell.3dm. It reads like a path of Linux or macOS, and this machine (Windows) reads paths by its own rules.',
+  ]);
+});
+
+test('with a path line a run writes only inside the folder of path: the output folder, the named list files and the script', () => {
+  const linux = machineOf('linux', {
+    files: ['/home/jane/acme/enclosure.3dm', '/home/jane/acme/parts/panel.3dm', '/home/jane/real/acme/parts/lid.3dm'],
+    folders: ['/home/jane/other'],
+    // The folder of path is reached through a link, and its output folder is not there yet.
+    links: { '/home/jane/acme': '/home/jane/real/acme' },
+    homedir: '/home/jane',
+  });
+  const check = (lines, script = null) => {
+    const report = parseReport(['- assembly: enclosure.3dm', '- path: ~/acme', ...lines].join('\n'));
+    const base = findBase(report, { ...linux, reportFolder: '/home/jane/notes' });
+    const found = findPaths(report, { ...linux, reportFolder: '/home/jane/notes', cwd: '/home/jane', base });
+    return problemLines(checkOutputs(found, { fs: linux.fs, base, platform: 'linux', script: script ?? scriptPath(report, { base, homedir: '/home/jane', platform: 'linux' }) }));
+  };
+
+  assert.deepEqual(check(['- output: lists/round 2', '  - parts/panel.3dm: panel-list.md', '- script: true', '- script-name: tools/rebuild.sh']), []);
+  assert.deepEqual(check(['- output: .']), []);
+  assert.deepEqual(check(['- output: ../other', '  - parts/panel.3dm: ../other/panel.md', '- script: true', '- script-name: ../rebuild.sh']), [
+    'line 3: the output folder /home/jane/other is outside the folder of path (/home/jane/acme), and a run writes only inside it.',
+    'line 4: the list file /home/jane/other/panel.md is outside the folder of path (/home/jane/acme), and a run writes only inside it.',
+    'line 6: the script /home/jane/rebuild.sh is outside the folder of path (/home/jane/acme), and a run writes only inside it.',
+  ]);
+  // The default name of the script lies in the folder of path.
+  const report = parseReport('- assembly: enclosure.3dm\n- path: ~/acme\n- script: yes\n');
+  const base = findBase(report, { ...linux, reportFolder: '/home/jane/notes' });
+  assert.deepEqual(scriptPath(report, { base, homedir: '/home/jane', platform: 'linux' }), { file: '/home/jane/acme/assemblyReport.sh', name: 'assemblyReport.sh', kind: 'sh', line: 0, problem: null });
+  assert.equal(scriptPath(report, { base, homedir: 'C:\\Users\\jane', platform: 'win32' }).name, 'assemblyReport.bat');
+  assert.equal(scriptPath(parseReport('- assembly: a.3dm\n- script: no\n'), { base, homedir: '/home/jane', platform: 'linux' }), null);
+
+  // Without a path line nothing is checked: the lists go where they went before.
+  const plain = parseReport('- assembly: enclosure.3dm\n- output: ../other\n');
+  const own = findBase(plain, { ...linux, reportFolder: '/home/jane/acme' });
+  assert.deepEqual(checkOutputs(findPaths(plain, { ...linux, reportFolder: '/home/jane/acme', cwd: '/home/jane', base: own }), { fs: linux.fs, base: own, platform: 'linux' }), []);
 });
 
 test('files that are not there are problems with their lines and the places that were tried', (t) => {
@@ -912,7 +1516,8 @@ const PROCESS_NOTE =
   '()-> process: fdm, resin or none, for how the parts are made. It sets the clearances and the joint that holds a screw: ' +
   'on fdm a thread under M5 becomes a pilot hole for a thread-forming screw.';
 
-// The notes on goal, printed parts, output and list that follow it, each with a blank line after it.
+// The notes on goal, printed parts, output, list, path, status, do, the parts to size and the
+// script that follow it, each with a blank line after it.
 const HINTS = [
   '()-> goal: what every change must keep true, given to the AI first with each entry, ' +
     'for example "- goal: every printed part fits the parts it touches once printed".',
@@ -925,6 +1530,20 @@ const HINTS = [
   '',
   '()-> list: nested under a master or an affected part, the list that builds that part, used in place of the list ' +
     'its model carries.',
+  '',
+  "()-> path: the folder every relative path of this file starts from, and the only folder a run writes in. Without it, that is this file's folder.",
+  '',
+  '()-> status: open, resolved or reset. reset moves what earlier runs wrote into .archive and starts over; a run writes open or resolved here.',
+  '',
+  '()-> do: 3d-printing sizes the printed parts so they fit together once printed, from the outside in, one step for each part, ' +
+    'with the 3d-printing skill.',
+  '',
+  '()-> With do: 3d-printing, name no part to size every part of the assembly; nest "- <part>.3dm: <material>" bullets under goal ' +
+    'to size only those; or nest them under printed parts, with "Fits:" over the parts that fit inside a part, and "NOTE:" and ' +
+    '"Post Process:" lines under a part. A part with no material is PLA, or resin with process: resin.',
+  '',
+  '()-> script: true writes a script at path that rebuilds each part from its list, after a copy of each part is kept. ' +
+    'script-name names it; without it, it is assemblyReport.bat on Windows and assemblyReport.sh elsewhere.',
   '',
 ];
 

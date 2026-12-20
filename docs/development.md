@@ -25,9 +25,13 @@ tools/listModeling/           Command line tool (Node.js): a list from a picture
   src/resolveAnswer.mjs       A resolve run: takes an answer apart and judges what Rhino measured of its lists
   src/resolveLists.mjs        A resolve run: the output folder, the names of the lists, the frozen copies
   src/resolveNotes.mjs        A resolve run: reads earlier records, the last try of an entry and the notes a person wrote under it
+  src/resolveSize.mjs         A resolve run with do: 3d-printing: the size order and the text of each size step
+  src/resolveArchive.mjs      A resolve run with status: reset: what moves into .archive, and the report's status line
+  src/resolveScript.mjs       A resolve run with script: true: the .bat or .sh that rebuilds each part with --run --into
   prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and for a resolve run how to write the lists of an entry (resolve.md)
   rhino/run_list.py           The script that builds a list inside Rhino for --run
   rhino/resolve_report.py     The script inside Rhino for --resolve: measures the parts, builds lists out of sight, compares and places them; changes no model
+  rhino/into_list.py          The script inside Rhino for --run --into: builds a list as a model's own list and saves over the model
 tools/listCheck/              Console program that checks a list with the plugin's parser
 tests/                        Unit, tool, smoke, regression, UI and run suites, and three that run on request
   fixtures/imports/           The files the fixture imports.md brings in: a list and a STEP file
@@ -35,6 +39,11 @@ tests/                        Unit, tool, smoke, regression, UI and run suites, 
   resolve/check.mjs           Reads what a resolve run left and says what holds; --retry for the second run, --hash for the models before it
   resolve/add-notes.mjs       Writes the notes into the record of the first run, as a person would
   resolve/add-solid.py        Gives the built housing a solid its list does not build, and that list, in Rhino, as a person would
+  resolve/sizing/             Three size kits for do: 3d-printing (nested, side-by-side, named): lists, an assembly, a report, the stand-in AI's answers and a kit.json of what to expect
+  resolve/run-sizing.mjs      Runs one size kit: builds it, a dry run, the resolve run, its written script, and opens the assembly again
+  resolve/check-sizing.mjs    Reads what a size kit's run left: the order, the steps, the lists, the times, the reset, and the hash of every model
+  resolve/open-assembly.py    Opens an assembly in Rhino with _-Open and reports its block definitions and placements
+  run/check-into.mjs          The run suite's check of --run --into: the backup, the units and the rebuilt part
   resolve/built/, ported/     The models the suite builds and the lists its runs write, and a place for a copy of a real assembly; git ignores both
 docs/                         The documentation site: install, usage, syntax, command line, List From Image, Assemble, Resolve, development, roadmap and sibling compatibility
   _config.yml                 The site's title, description and theme
@@ -87,7 +96,14 @@ be done. `tests/resolve/check.mjs` reads the report, the record and the lists
 written, and finds every model as it was before the run.
 `tests/resolve/add-notes.mjs` then writes a person's notes into that record,
 and the second run tries that entry again with the notes; `check.mjs
---retry` reads what it left. It calls no AI and starts Rhino fourteen times.
+--retry` reads what it left. Then `tests/resolve/run-sizing.mjs` runs the
+three size kits of `tests/resolve/sizing` (`nested`, `side-by-side`,
+`named`), each built into `tests/resolve/built/sizing/<kit>`: a dry run, a
+run with `do: 3d-printing` that sizes the printed parts one step at a time,
+checked by `tests/resolve/check-sizing.mjs`, and for two kits the script the
+run wrote, after which `tests/resolve/open-assembly.py` opens the assembly in
+Rhino to see the rebuilt parts where they were, with no `(2)` definitions.
+It calls no AI and starts Rhino about forty times.
 See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
 for the layout, the golden file workflow and the two checks that have to be
@@ -156,6 +172,8 @@ has two:
   and nothing else; what it needs from them reaches it as `fit.md`.
 
 ## A resolve run in Rhino
+
+The feature is a work in progress (WIP); see [Resolve](resolve.md).
 
 `listModeling --resolve` builds the lists an AI wrote inside one Rhino, out
 of sight, with nobody at the screen, and changes no model.

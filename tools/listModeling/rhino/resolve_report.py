@@ -32,25 +32,39 @@ Requests, by their "kind":
     build    builds lists into models of their own, written where the request says
     compare  compares built models with the parts they replace, object by object
     place    places the parts as the assembly or an assembly list does, built models in
-             place of the parts they replace, and measures overlaps and declared fits
+             place of the parts they replace, and measures overlaps and declared fits:
+             of the parts it measures, or only the pairs it names, with the objects it
+             leaves out taken out
+    order    which placed part surrounds which, by rays, and the pairs that touch or
+             overlap, measured once for a run that sizes printed parts
     views    pictures of a built model beside the part it replaces
     freeze   writes one object of a part alone into a model of its own
+    kept     the DataCRC of objects of a part and of the frozen copies beside it, to tell
+             whether a copy is still the same as its object
     show     opens a model in the window, with notes, when the run ends
     note     writes a line in Rhino's command line, for the person who looks at the window
     stop     ends the loop, and closes Rhino or opens a model in it
 
 Every reply has "kind", "ok", "problem" and "seconds". "ok" is false only when this script
 itself failed; "problem" then holds the traceback. Every request is handled inside try,
-because an error outside one ends in a window that waits for a person.
+because an error outside one ends in a window that waits for a person. A place and an
+order reply also have "timings": where the time went (opening, meshing, crossing, sampling,
+inside, rays) and how many parts were opened or taken from what the run keeps.
+
+What a run reads of the assembly and its parts, and the meshes made of them, are kept for the
+whole run by file, size and time of change (KEPT), so a part is opened and meshed once.
 
 Models are opened with no window (headless), so the document a person sees is never one
 of them. A view can only be captured of the document in the window, so for a capture a
 model is opened there, and a new empty document takes its place afterwards.
 """
 
+import copy
+import hashlib
 import json
 import math
 import os
+import shutil
 import sys
 import time
 import traceback
@@ -870,6 +884,25 @@ def survey(request, session):
     coverage_folder = request.get("coverageFolder")
     for path in request.get("parts", []):
         started = time.time()
+        # A part and the list it starts from that an earlier request of the run surveyed: the
+        # inventory and the coverage are the same, and the model its list built is copied.
+        listed = given.get(os.path.normcase(os.path.realpath(path)))
+        out = os.path.join(coverage_folder, os.path.splitext(os.path.basename(path))[0] + ".3dm") if coverage_folder else None
+        key = (file_key(path), "report" if listed else "embedded",
+               hashlib.sha1((listed["text"] if listed else "").encode("utf-8")).hexdigest(), (listed or {}).get("folder") or "",
+               bool(request.get("coverage", True)), json.dumps(request.get("limits"), sort_keys=True))
+        kept_survey = KEPT["surveys"].get(key)
+        if kept_survey is not None:
+            described = copy.deepcopy(kept_survey["described"])
+            if out and kept_survey["out"] and os.path.exists(kept_survey["out"]):
+                folder = os.path.dirname(out)
+                if folder and not os.path.isdir(folder):
+                    os.makedirs(folder)
+                shutil.copyfile(kept_survey["out"], out)
+            described["times"] = {"kept": True}
+            reply["parts"][path] = described
+            times[os.path.basename(path)] = round(time.time() - started, 1)
+            continue
         part = Rhino.RhinoDoc.OpenHeadless(path)
         if part is None:
             reply["parts"][path] = {"problem": "Rhino did not open it"}
@@ -880,7 +913,6 @@ def survey(request, session):
             described = inventory(part)
             stages["inventory"] = round(time.time() - mark, 1)
             source, text, folder = "none", "", os.path.dirname(path)
-            listed = given.get(os.path.normcase(os.path.realpath(path)))
             if listed:
                 source, text, folder = "report", listed["text"], listed.get("folder") or folder
             else:
@@ -888,12 +920,11 @@ def survey(request, session):
                 if text.strip():
                     source = "embedded"
             described["list"] = {"source": source, "lines": len(text.splitlines()), "text": text}
+            built_out = None
             if text.strip() and request.get("coverage", True) and PLUGIN["ListRunner"] is not None:
-                out = None
-                if coverage_folder:
-                    out = os.path.join(coverage_folder, os.path.splitext(os.path.basename(path))[0] + ".3dm")
+                built_out = out
                 mark = time.time()
-                built, said = build_list(text, os.path.basename(path), folder, part.ModelUnitSystem, part.ModelAbsoluteTolerance, out)
+                built, said = build_list(text, os.path.basename(path), folder, part.ModelUnitSystem, part.ModelAbsoluteTolerance, built_out)
                 stages["build"] = round(time.time() - mark, 1)
                 try:
                     mark = time.time()
@@ -903,6 +934,7 @@ def survey(request, session):
                     built.Dispose()
             described["times"] = stages
             reply["parts"][path] = described
+            KEPT["surveys"][key] = {"described": copy.deepcopy(described), "out": built_out}
         finally:
             part.Dispose()
         times[os.path.basename(path)] = round(time.time() - started, 1)
@@ -1001,9 +1033,179 @@ def placements_of(doc):
 MOST_PLACE_SAMPLES = 20000
 COARSE_PLACE_SAMPLES = 3000
 
-# Where the time of a place request goes, for its reply: meshing, and the points asked of
-# the solids themselves.
-PLACE_TIMES = {"mesh": 0.0, "inside": 0.0, "asked": 0}
+# Where the time of one request goes, in seconds, for the "timings" of its reply: opening
+# models, meshing, the fast test of where two meshes cross, the points measured against a
+# mesh, the points asked of the solids themselves (and how many), and the rays of an order
+# request; and how many parts were opened, and taken from what the run keeps.
+TIMES = {}
+
+
+def reset_times():
+    TIMES.clear()
+    TIMES.update({"opening": 0.0, "meshing": 0.0, "crossing": 0.0, "sampling": 0.0, "inside": 0.0, "pointsAsked": 0,
+                  "rays": 0.0, "partsOpened": 0, "partsKept": 0})
+
+
+def timings():
+    return dict((key, round(value, 2) if isinstance(value, float) else value) for key, value in TIMES.items())
+
+
+reset_times()
+
+
+# ---- what the run keeps ------------------------------------------------------------------------
+# One Rhino serves one run. What it reads of an assembly and of each placed part, and the
+# meshes it makes of them, are kept for the whole run, by the file, its size and its time of
+# change: a part is opened and meshed once, not for every request, and a mesh keeps the search
+# tree Rhino builds on it for closest points and rays. A built model of a try is a file of its
+# own and is kept the same way; a file that changes is read again.
+KEPT = {"layouts": {}, "shapes": {}, "items": {}, "surveys": {}, "lists": 0}
+
+
+def file_key(path):
+    """A file as the run keeps what it read of it: its real path, its size and its time of change."""
+    real = os.path.normcase(os.path.realpath(path))
+    try:
+        info = os.stat(real)
+        return "%s|%d|%.6f" % (real, info.st_size, info.st_mtime)
+    except OSError:
+        return real + "|not there"
+
+
+def real_path(path):
+    return os.path.normcase(os.path.realpath(path)) if path else ""
+
+
+def xform_key(xform):
+    return "none" if xform is None else "|".join("%.9g" % value for row in xform_rows(xform) for value in row)
+
+
+def layout_of(doc, key):
+    """
+    What a model of an assembly places, read so that the model need not stay open: each
+    placement with its file, block, name and transform, the shapes of a placement whose file
+    is not there (the block's own geometry), and the model's own closed solids, with its units
+    and tolerance.
+    """
+    layout = {"key": key, "units": doc.ModelUnitSystem, "unitsName": units_of(doc),
+              "tolerance": float(doc.ModelAbsoluteTolerance), "placements": []}
+    for placed in placements_of(doc):
+        file = placed["file"]
+        label = os.path.basename(file) or placed["block"]
+        entry = {"file": file, "block": placed["block"], "name": placed["name"], "label": label, "xform": placed["xform"],
+                 "members": None}
+        if not (file and os.path.exists(file)):
+            members = [Shape(None, geometry, "", label, inner) for geometry, inner in block_members(placed["item"])]
+            entry["members"] = [shape for shape in members if shape.usable]
+        layout["placements"].append(entry)
+    own, _ = shapes_of(doc, blocks=False)
+    layout["own"] = [shape for shape in own if shape.closed]
+    return layout
+
+
+def assembly_layout(path):
+    """The layout of an assembly's model, read once for the run."""
+    key = file_key(path)
+    if key not in KEPT["layouts"]:
+        opened = time.time()
+        doc = open_model(path)
+        try:
+            KEPT["layouts"][key] = layout_of(doc, key)
+        finally:
+            doc.Dispose()
+        TIMES["opening"] += time.time() - opened
+        TIMES["partsOpened"] += 1
+    else:
+        TIMES["partsKept"] += 1
+    return KEPT["layouts"][key]
+
+
+def part_shapes(source, xform, units):
+    """The shapes of a part's model where a placement puts it, in the assembly's units, read once for the run."""
+    key = (file_key(source), xform_key(xform), str(units))
+    if key in KEPT["shapes"]:
+        TIMES["partsKept"] += 1
+        return KEPT["shapes"][key], key
+    opened = time.time()
+    part = open_model(source)
+    try:
+        scale = Rhino.RhinoMath.UnitScale(part.ModelUnitSystem, units)
+        shapes, _ = shapes_of(part, xform, scale)
+    finally:
+        part.Dispose()
+    TIMES["opening"] += time.time() - opened
+    TIMES["partsOpened"] += 1
+    KEPT["shapes"][key] = [shape for shape in shapes if shape.usable]
+    return KEPT["shapes"][key], key
+
+
+def left_out(shape, words):
+    """Whether an object is one a leave-out names: by its name, its layer path, or the last name of its layer."""
+    name = (shape.name or "").lower()
+    layer = (shape.layer or "").lower()
+    last = layer.split("::")[-1]
+    return any(word in (name, layer, last) or layer.endswith("::" + word) for word in words)
+
+
+def kept_item(key, shapes, words):
+    """What the run keeps of one placed part: its shapes less those left out, their box, and the meshes made of them."""
+    full = (key, "|".join(sorted(words)))
+    if full not in KEPT["items"]:
+        chosen = [shape for shape in shapes if not (words and left_out(shape, words))]
+        box = Rhino.Geometry.BoundingBox.Unset
+        for shape in chosen:
+            box.Union(shape.box)
+        KEPT["items"][full] = {"shapes": chosen, "box": box, "meshes": {}, "faces": {}}
+    return KEPT["items"][full]
+
+
+def placed_items(layout, swaps, measured, measure_all, leave, adds, own=True):
+    """
+    The parts a request places, each with what the run keeps of it: the assembly's
+    placements, with each part the request swaps for its built model; the parts it adds where
+    they were drawn; and, with own, the assembly's own closed solids. leave maps a part's real
+    path to the words of the objects left out of it; an item tells how many objects each word
+    took out ("leftOut").
+    """
+    items = []
+    for index, placed in enumerate(layout["placements"]):
+        file = placed["file"]
+        real = real_path(file)
+        source = swaps.get(real, file)
+        if source and os.path.exists(source):
+            shapes, key = part_shapes(source, placed["xform"], layout["units"])
+        else:
+            shapes, key = placed["members"] or [], (layout["key"], "placement", index)
+        words = leave.get(real, set())
+        kept = kept_item(key, shapes, words)
+        items.append({"label": placed["label"], "file": real, "swapped": real in swaps, "measure": measure_all or real in measured,
+                      "kept": kept, "shapes": kept["shapes"], "box": kept["box"],
+                      "leftOut": dict((word, sum(1 for shape in shapes if left_out(shape, [word]))) for word in words)})
+    # A part the assembly does not place yet (a new part) goes where it was drawn.
+    for path in adds:
+        real = real_path(path)
+        shapes, key = part_shapes(path, None, layout["units"])
+        kept = kept_item(key, shapes, leave.get(real, set()))
+        items.append({"label": os.path.basename(path), "file": real, "swapped": False, "added": True,
+                      "measure": measure_all or real in measured, "kept": kept, "shapes": kept["shapes"], "box": kept["box"],
+                      "leftOut": {}})
+    if own:
+        for index, shape in enumerate(layout["own"]):
+            kept = kept_item((layout["key"], "own", index), [shape], set())
+            items.append({"label": shape.name or shape.layer, "file": "", "swapped": False, "measure": measure_all,
+                          "kept": kept, "shapes": kept["shapes"], "box": kept["box"], "leftOut": {}})
+    return items
+
+
+def leave_words(leave_out):
+    """The leave-outs of a request as a map from a part's real path to the words of its objects, in lower case."""
+    found = {}
+    for entry in leave_out or []:
+        words = found.setdefault(real_path(entry.get("part", "")), set())
+        for word in entry.get("objects", []):
+            if str(word).strip():
+                words.add(str(word).strip().lower())
+    return found
 
 # When Rhino last handled its window during a long measure.
 LAST_BREATH = [0.0]
@@ -1021,14 +1223,22 @@ def breathe():
         Rhino.RhinoApp.Wait()
 
 
+def mesh_kind(item):
+    """The mesh a placed part is measured with: fine when it is measured or named in a fit, or when the run has
+    made the fine one already; else coarse."""
+    return "fine" if item["fine"] or "fine" in item["kept"]["meshes"] else "coarse"
+
+
 def item_mesh(item, tolerance):
     """
     One mesh of every shape of a placed part, for its distances: fine for a part that is
     measured or named in a fit, and for any other part the file's own render meshes, or a
-    coarse mesh where a face has none.
+    coarse mesh where a face has none. It is kept for the run with the part.
     """
-    if "mesh" in item:
-        return item["mesh"]
+    kind = mesh_kind(item)
+    store = item["kept"]["meshes"]
+    if kind in store:
+        return store[kind]
     meshing = time.time()
     mesh = Rhino.Geometry.Mesh()
     for shape in item["shapes"]:
@@ -1039,7 +1249,7 @@ def item_mesh(item, tolerance):
         # of the solid: a solid that is oriented inward has its mesh turned.
         inward = shape.brep.IsSolid and shape.brep.SolidOrientation == Rhino.Geometry.BrepSolidOrientation.Inward
         pieces = None
-        if not item["fine"]:
+        if kind == "coarse":
             cached = []
             for face in shape.brep.Faces:
                 piece = face.GetMesh(Rhino.Geometry.MeshType.Render)
@@ -1066,17 +1276,19 @@ def item_mesh(item, tolerance):
                 piece = piece.DuplicateMesh()
                 piece.Flip(True, True, True)
             mesh.Append(piece)
-    item["mesh"] = mesh
-    PLACE_TIMES["mesh"] += time.time() - meshing
+    store[kind] = mesh
+    TIMES["meshing"] += time.time() - meshing
     return mesh
 
 
 def item_faces(item, tolerance):
     """
-    The faces of a placed part's mesh as plain numbers, made once: for each face its corners
-    as tuples, its box (low and high corner) and its area.
+    The faces of a placed part's mesh as plain numbers, made once for the run: for each face
+    its corners as tuples, its box (low and high corner) and its area.
     """
-    if "faces" not in item:
+    kind = mesh_kind(item)
+    store = item["kept"]["faces"]
+    if kind not in store:
         mesh = item_mesh(item, tolerance)
         corners = [(float(vertex.X), float(vertex.Y), float(vertex.Z)) for vertex in mesh.Vertices]
         faces = []
@@ -1090,8 +1302,8 @@ def item_faces(item, tolerance):
             if len(points) == 4:
                 area += triangle_area(points[0], points[2], points[3])
             faces.append((points, low, high, area))
-        item["faces"] = faces
-    return item["faces"]
+        store[kind] = faces
+    return store[kind]
 
 
 def triangle_area(a, b, c):
@@ -1134,11 +1346,13 @@ def face_points(points, spacing):
     return found
 
 
-def region_samples(item, region, spacing, tolerance, most=None):
+def region_samples(item, region, spacing, tolerance, most=None, capped=False):
     """
     Points on a placed part's surface inside a region (a box): the corners of the faces that
     reach into it and points spread over those faces, no farther apart than spacing, or
-    farther when the region would take more than most (MOST_PLACE_SAMPLES).
+    farther when the region would take more than most (MOST_PLACE_SAMPLES). The corners are
+    all kept, however many; with capped, the points are thinned to most by an even stride,
+    for the order request, which only needs which parts touch or overlap.
     """
     most = most or MOST_PLACE_SAMPLES
     low = (region.Min.X, region.Min.Y, region.Min.Z)
@@ -1156,10 +1370,14 @@ def region_samples(item, region, spacing, tolerance, most=None):
         for point in face_points(face[0], spacing):
             if inside(point):
                 points.add(point)
+    points = sorted(points)
+    if capped and len(points) > most:
+        stride = len(points) / float(most)
+        points = [points[int(index * stride)] for index in range(most)]
     return [Rhino.Geometry.Point3d(*point) for point in points]
 
 
-def signed_gap(first, second, reach, tolerance, within=None, most=None):
+def signed_gap(first, second, reach, tolerance, within=None, most=None, touch=0.0, capped=False):
     """
     The smallest signed distance from the points of one placed part to another, within
     reach of the other's box: less than 0 at a point inside one of its closed solids. The
@@ -1185,7 +1403,10 @@ def signed_gap(first, second, reach, tolerance, within=None, most=None):
         target.FaceNormals.ComputeFaceNormals()
     solids = [shape.box for shape in second["shapes"] if shape.closed]
     nearest, where = None, None
-    for point in region_samples(first, region, max(reach, tolerance), tolerance, most):
+    points = region_samples(first, region, max(reach, tolerance), tolerance, most, capped)
+    sampling = time.time()
+    asked_before = TIMES["inside"]
+    for point in points:
         breathe()
         found = target.ClosestMeshPoint(point, 0.0)
         if found is None:
@@ -1193,7 +1414,11 @@ def signed_gap(first, second, reach, tolerance, within=None, most=None):
         at = found.Point
         distance_to = point.DistanceTo(at)
         inside = False
-        if any(box.Contains(point) for box in solids):
+        # A point within touch (a micron) of the other's surface touches it: inside or not,
+        # its gap is no overlap that counts, so the solids are not asked; parts that touch face
+        # to face would have every point asked. The model's tolerance is not used for it: an
+        # assembly list may carry a coarse one, and a grip of 0.1 mm must still be measured.
+        if distance_to > touch and any(box.Contains(point) for box in solids):
             # Clearly in front of the nearest face is outside. Behind it, or beside it (in its
             # plane, past its edge), the solids are asked.
             normal = target.FaceNormals[found.FaceIndex]
@@ -1201,124 +1426,122 @@ def signed_gap(first, second, reach, tolerance, within=None, most=None):
             if facing <= 0.2 * distance_to:
                 asked = time.time()
                 inside = any(shape.closed and shape.box.Contains(point) and shape.inside(point, tolerance) for shape in second["shapes"])
-                PLACE_TIMES["inside"] += time.time() - asked
-                PLACE_TIMES["asked"] += 1
+                TIMES["inside"] += time.time() - asked
+                TIMES["pointsAsked"] += 1
         value = -distance_to if inside else distance_to
         if nearest is None or value < nearest:
             nearest, where = value, point
+    # The time of the points less that of the solids asked, which is told on its own.
+    TIMES["sampling"] += time.time() - sampling - (TIMES["inside"] - asked_before)
     return nearest, where
+
+
+def touch_distance(units):
+    """How near a point is to a surface to touch it, for signed_gap: a micron, in the model's units."""
+    return Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, units) * 0.001
+
+
+def gap_between(first, second, reach, tolerance, within=None, most=None, touch=0.0, capped=False):
+    """The smallest signed distance between two placed parts, within reach; None when they are farther apart."""
+    nearest, where = None, None
+    for one, other in ((first, second), (second, first)):
+        signed, at = signed_gap(one, other, reach, tolerance, within, most, touch, capped)
+        if signed is not None and (nearest is None or signed < nearest):
+            nearest, where = signed, at
+    return nearest, where
+
+
+def overlap_between(first, second, margin, tolerance, touch=0.0, most=None, capped=False):
+    """
+    The signed gap of two placed parts for the overlaps. A fast test finds where their meshes
+    cross first. Where they cross, points are measured densely around the crossing lines,
+    where the deepest point is (at most "most" points of each part, MOST_PLACE_SAMPLES when
+    None); where they do not, coarsely, for the gap. With capped, no more points than that,
+    corners included (region_samples). Returns the gap, where it is, and whether the meshes
+    cross.
+    """
+    one = item_mesh(first, tolerance)
+    two = item_mesh(second, tolerance)
+    crossing_started = time.time()
+    lines = Rhino.Geometry.Intersect.Intersection.MeshMeshFast(one, two)
+    TIMES["crossing"] += time.time() - crossing_started
+    if lines:
+        crossing = Rhino.Geometry.BoundingBox.Empty
+        for line in lines:
+            crossing.Union(line.From)
+            crossing.Union(line.To)
+        crossing.Inflate(3 * margin)
+        gap, where = gap_between(first, second, margin, tolerance, crossing, most, touch, capped)
+        return gap, where, True
+    gap, where = gap_between(first, second, margin, tolerance, None, COARSE_PLACE_SAMPLES, touch, capped)
+    return gap, where, False
 
 
 def place(request, session):
     """
     Places the parts as the assembly (or an assembly list built for the request) places them,
     with each part the request swaps for its built model, and measures: every overlap between
-    a part it measures (every part, with "measureAll") and any part near it, and each fit the
-    request declares (the narrowest gap, or the deepest overlap when it is less than 0).
+    a part it measures (every part, with "measureAll") and any part near it, or only the pairs
+    it names ("pairs", each two parts' files), and each fit the request declares (the narrowest
+    gap, or the deepest overlap when it is less than 0). The objects a request leaves out
+    ("leaveOut": each a part and the names or layers of its objects) are taken out of that
+    part for these measures only, and the reply says how many objects each word took out.
+    What the run keeps of the parts and their meshes is used again.
     """
     started = time.time()
-    margin = float(request.get("margin", 0))
+    reset_times()
+    built = None
     if request.get("assemblyList"):
         given = request["assemblyList"]
         units, tolerance = units_and_tolerance(given)
-        doc, said = build_list(given["text"], "assembly", given.get("baseFolder"), units, tolerance, given.get("out"))
+        built, said = build_list(given["text"], "assembly", given.get("baseFolder"), units, tolerance, given.get("out"))
+        KEPT["lists"] += 1
+        layout = layout_of(built, "assembly list %d" % KEPT["lists"])
     else:
-        doc = open_model(request["assembly"])
+        layout = assembly_layout(request["assembly"])
         said = None
     try:
-        tolerance = float(doc.ModelAbsoluteTolerance)
+        tolerance = layout["tolerance"]
+        margin = float(request.get("margin", 0))
         if margin <= 0:
-            margin = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, doc.ModelUnitSystem) * 1.0
-        swaps = dict((os.path.normcase(os.path.realpath(key)), value) for key, value in request.get("swap", {}).items())
-        measured = set(os.path.normcase(os.path.realpath(path)) for path in request.get("measure", []))
+            margin = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, layout["units"]) * 1.0
+        touch = touch_distance(layout["units"])
+        swaps = dict((real_path(key), value) for key, value in request.get("swap", {}).items())
+        measured = set(real_path(path) for path in request.get("measure", []))
         # An assembly list that moves or adds parts has every part measured, each against all near it.
         measure_all = bool(request.get("measureAll"))
-        cache = {}
-        items = []
-        for placed in placements_of(doc):
-            file = placed["file"]
-            real = os.path.normcase(os.path.realpath(file)) if file else ""
-            source = swaps.get(real, file)
-            label = os.path.basename(file) or placed["block"]
-            if source and os.path.exists(source):
-                if source not in cache:
-                    part = open_model(source)
-                    try:
-                        scale = Rhino.RhinoMath.UnitScale(part.ModelUnitSystem, doc.ModelUnitSystem)
-                        cache[source] = (part, scale)
-                    except Exception:
-                        part.Dispose()
-                        raise
-                part, scale = cache[source]
-                shapes, _ = shapes_of(part, placed["xform"], scale)
-            else:
-                shapes = [Shape(None, geometry, "", label, inner) for geometry, inner in block_members(placed["item"])]
-            items.append({"label": label, "file": real, "swapped": real in swaps, "shapes": [s for s in shapes if s.usable],
-                          "measure": measure_all or real in measured})
-        # A part the assembly does not place yet (a new part) goes where it was drawn.
-        for path in request.get("add", []):
-            part = open_model(path)
-            try:
-                scale = Rhino.RhinoMath.UnitScale(part.ModelUnitSystem, doc.ModelUnitSystem)
-                shapes, _ = shapes_of(part, None, scale)
-            finally:
-                part.Dispose()
-            real = os.path.normcase(os.path.realpath(path))
-            items.append({"label": os.path.basename(path), "file": real, "swapped": False, "added": True,
-                          "shapes": [s for s in shapes if s.usable], "measure": measure_all or real in measured})
-        own, _ = shapes_of(doc, blocks=False)
-        own = [shape for shape in own if shape.closed]
-        for shape in own:
-            items.append({"label": shape.name or shape.layer, "file": "", "swapped": False, "shapes": [shape], "measure": measure_all})
+        leave = leave_words(request.get("leaveOut"))
+        items = placed_items(layout, swaps, measured, measure_all, leave, request.get("add", []))
 
         # A part that is measured, or named in a fit, is meshed finely; any other coarsely.
         fit_files = set()
         for fit in request.get("fits", []):
-            fit_files.add(os.path.normcase(os.path.realpath(fit["a"])))
-            fit_files.add(os.path.normcase(os.path.realpath(fit["b"])))
+            fit_files.add(real_path(fit["a"]))
+            fit_files.add(real_path(fit["b"]))
         for item in items:
             item["fine"] = item["measure"] or item["file"] in fit_files
             item["spacing"] = margin
-            item["box"] = Rhino.Geometry.BoundingBox.Unset
-            for shape in item["shapes"]:
-                item["box"].Union(shape.box)
 
-        def gap_between(first, second, reach, within=None, most=None):
-            """The smallest signed distance between two placed parts, within reach; None when they are farther apart."""
-            nearest, where = None, None
-            for one, other in ((first, second), (second, first)):
-                signed, at = signed_gap(one, other, reach, tolerance, within, most)
-                if signed is not None and (nearest is None or signed < nearest):
-                    nearest, where = signed, at
-            return nearest, where
+        # Only the pairs a request names, when it names them: each changed part with each of its neighbors.
+        wanted = None
+        if request.get("pairs") is not None:
+            wanted = set(frozenset((real_path(pair[0]), real_path(pair[1]))) for pair in request["pairs"] if len(pair) == 2)
 
-        def overlap_between(first, second):
-            """
-            The signed gap of two placed parts for the overlaps: where their surfaces cross,
-            measured densely around the crossing lines, where the deepest point is; where they
-            do not, coarsely, for the gap.
-            """
-            lines = Rhino.Geometry.Intersect.Intersection.MeshMeshFast(item_mesh(first, tolerance), item_mesh(second, tolerance))
-            if lines:
-                crossing = Rhino.Geometry.BoundingBox.Empty
-                for line in lines:
-                    crossing.Union(line.From)
-                    crossing.Union(line.To)
-                crossing.Inflate(3 * margin)
-                return gap_between(first, second, margin, crossing)
-            return gap_between(first, second, margin, None, COARSE_PLACE_SAMPLES)
-
-        PLACE_TIMES.update({"mesh": 0.0, "inside": 0.0, "asked": 0})
         times = {"placed": round(time.time() - started, 1)}
         overlaps = []
+        pairs_measured = 0
         for index, first in enumerate(items):
             for second in items[index + 1:]:
-                if not (first["measure"] or second["measure"]):
+                if wanted is not None:
+                    if not first["file"] or not second["file"] or frozenset((first["file"], second["file"])) not in wanted:
+                        continue
+                elif not (first["measure"] or second["measure"]):
                     continue
                 if not first["box"].IsValid or not second["box"].IsValid or not boxes_near(first["box"], second["box"], margin):
                     continue
                 breathe()
-                gap, where = overlap_between(first, second)
+                pairs_measured += 1
+                gap, where, _ = overlap_between(first, second, margin, tolerance, touch)
                 if gap is None or gap > margin:
                     continue
                 overlaps.append({"a": first["label"], "b": second["label"], "gap": number(gap, 6), "at": point_values(where),
@@ -1331,12 +1554,12 @@ def place(request, session):
         for item in items:
             by_file.setdefault(item["file"], []).append(item)
         for fit in request.get("fits", []):
-            first = by_file.get(os.path.normcase(os.path.realpath(fit["a"])), [])
-            second = by_file.get(os.path.normcase(os.path.realpath(fit["b"])), [])
+            first = by_file.get(real_path(fit["a"]), [])
+            second = by_file.get(real_path(fit["b"]), [])
             nearest, where = None, None
             for a in first:
                 for b in second:
-                    gap, at = gap_between(a, b, fit_reach)
+                    gap, at = gap_between(a, b, fit_reach, tolerance, None, None, touch)
                     if gap is not None and (nearest is None or gap < nearest):
                         nearest, where = gap, at
             entry = dict(fit)
@@ -1344,19 +1567,207 @@ def place(request, session):
                           "found": bool(first) and bool(second)})
             fits.append(entry)
 
-        reply = {"units": units_of(doc), "tolerance": number(tolerance, 9), "margin": number(margin, 6),
+        # How many objects each leave-out took out of its part: 0 when it names none the part has.
+        left = []
+        for entry in request.get("leaveOut") or []:
+            real = real_path(entry.get("part", ""))
+            for word in entry.get("objects", []):
+                counts = [item["leftOut"].get(str(word).strip().lower(), 0) for item in by_file.get(real, [])]
+                left.append({"part": entry.get("part", ""), "object": word, "found": bool(counts), "objects": max(counts) if counts else 0})
+
+        reply = {"units": layout["unitsName"], "tolerance": number(tolerance, 9), "margin": number(margin, 6),
                  "placed": [{"label": item["label"], "file": item["file"], "swapped": item["swapped"], "added": item.get("added", False),
                              "shapes": len(item["shapes"])} for item in items],
-                 "overlaps": overlaps, "fits": fits, "assemblyList": said}
+                 "overlaps": overlaps, "fits": fits, "assemblyList": said, "pairsMeasured": pairs_measured, "leftOut": left}
         times["fits"] = round(time.time() - started - times["placed"] - times["overlaps"], 1)
-        times.update({"meshing": round(PLACE_TIMES["mesh"], 1), "insideTests": round(PLACE_TIMES["inside"], 1), "pointsAsked": PLACE_TIMES["asked"]})
+        times.update({"meshing": round(TIMES["meshing"], 1), "insideTests": round(TIMES["inside"], 1), "pointsAsked": TIMES["pointsAsked"]})
         reply["times"] = times
-        for part, _ in cache.values():
-            part.Dispose()
+        reply["timings"] = timings()
     finally:
-        doc.Dispose()
+        if built is not None:
+            built.Dispose()
     reply["seconds"] = round(time.time() - started, 2)
     return reply
+
+
+# ---- which part surrounds which --------------------------------------------------------------------
+
+# About how many points of a part's surface cast the rays that tell what surrounds it.
+ORDER_SAMPLES = 400
+
+# The six directions a ray is cast along from each point.
+SIX_DIRECTIONS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+
+
+def face_normal(corners):
+    """The unit normal of a mesh face, by its first three corners; None for a face with no area."""
+    a, b, c = corners[0], corners[1], corners[2]
+    u = [b[k] - a[k] for k in range(3)]
+    v = [c[k] - a[k] for k in range(3)]
+    n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    length = math.sqrt(sum(value * value for value in n))
+    return None if length <= 0 else tuple(value / length for value in n)
+
+
+def spread_points(item, region, count, tolerance):
+    """
+    About count points spread over a placed part's surface by area, in a region (a box), each
+    with the normal of its face. A face larger than one share of the area has points spread
+    over it; smaller faces give one point, at the center of the face, each time their summed
+    area reaches one share.
+    """
+    low = (region.Min.X, region.Min.Y, region.Min.Z)
+    high = (region.Max.X, region.Max.Y, region.Max.Z)
+    faces = [face for face in item_faces(item, tolerance) if all(face[1][k] <= high[k] and face[2][k] >= low[k] for k in range(3))]
+    total = sum(face[3] for face in faces)
+    if total <= 0:
+        return []
+    spacing = math.sqrt(total / float(count))
+    share = spacing * spacing
+    inside = lambda point: all(low[k] <= point[k] <= high[k] for k in range(3))
+    points = []
+    carried = 0.0
+    for corners, _, _, area in faces:
+        if area >= share:
+            candidates = face_points(corners, spacing)
+        else:
+            carried += area
+            if carried < share:
+                continue
+            carried -= share
+            candidates = [tuple(sum(corner[k] for corner in corners) / float(len(corners)) for k in range(3))]
+        normal = face_normal(corners)
+        if normal is None:
+            continue
+        points.extend((Rhino.Geometry.Point3d(*point), normal) for point in candidates if inside(point))
+    return points
+
+
+# A direction that runs along no axis, for the inside test: a line along an axis would run
+# along the faces and edges of a box and count them twice or not at all.
+SKEW = (0.1234, 0.2345, 1.0)
+
+
+def inside_mesh(mesh, point, length, tolerance):
+    """Whether a point lies inside the solid a mesh closes, by the number of times a line from it crosses the mesh:
+    odd is inside. Crossings within the tolerance of the point, and the same crossing found twice, count once or not."""
+    norm = math.sqrt(sum(value * value for value in SKEW))
+    far = Rhino.Geometry.Point3d(point.X + SKEW[0] / norm * length, point.Y + SKEW[1] / norm * length, point.Z + SKEW[2] / norm * length)
+    found = Rhino.Geometry.Intersect.Intersection.MeshLine(mesh, Rhino.Geometry.Line(point, far)) or []
+    kept = []
+    for at in found:
+        if at.DistanceTo(point) <= tolerance:
+            continue
+        if any(at.DistanceTo(other) <= tolerance for other in kept):
+            continue
+        kept.append(at)
+    return len(kept) % 2 == 1
+
+
+def surround_share(outer, inner, margin, tolerance, count):
+    """
+    How much outer surrounds inner: of the rays cast along the six axis directions from
+    points spread over inner's surface where it lies within outer's box (grown by margin), the
+    share that hits outer. Near 1 when outer is all around inner, near 0 when it is beside it;
+    a part of inner that sticks out past outer's box does not count against it.
+
+    Each ray starts a little off inner's surface, along the normal of its face. A point that
+    then lies inside outer is where the two touch or overlap, such as a peg the exact size of
+    its hole: every ray from inside outer would hit it, which says nothing of what is around.
+    Such a point casts its rays from a little inside inner instead, and the directions that
+    run toward the contact (within 60 degrees of the face's normal) are left out. A point
+    deep in an overlap, inside outer on both sides of the face, casts no ray. Returns the
+    share, the number of points that cast rays, and the number of touching or overlapping
+    points; a share of 0 when no point casts.
+    """
+    region = Rhino.Geometry.BoundingBox(outer["box"].Min, outer["box"].Max)
+    region.Inflate(margin)
+    points = spread_points(inner, region, count, tolerance)
+    if not points:
+        return 0.0, 0, 0
+    target = item_mesh(outer, tolerance)
+    lift = max(2 * tolerance, margin / 10.0)
+    length = outer["box"].Diagonal.Length * 2 + margin
+    cast = time.time()
+    hits = 0.0
+    used = 0
+    left = 0
+    for point, normal in points:
+        breathe()
+        start = Rhino.Geometry.Point3d(point.X + normal[0] * lift, point.Y + normal[1] * lift, point.Z + normal[2] * lift)
+        directions = SIX_DIRECTIONS
+        if inside_mesh(target, start, length, tolerance):
+            left += 1
+            start = Rhino.Geometry.Point3d(point.X - normal[0] * lift, point.Y - normal[1] * lift, point.Z - normal[2] * lift)
+            directions = [one for one in SIX_DIRECTIONS if sum(one[k] * normal[k] for k in range(3)) <= 0.5]
+            # A point deep in an overlap is inside outer on both sides: it says nothing.
+            if not directions or inside_mesh(target, start, length, tolerance):
+                continue
+        used += 1
+        found = 0
+        for direction in directions:
+            ray = Rhino.Geometry.Ray3d(start, Rhino.Geometry.Vector3d(*direction))
+            if Rhino.Geometry.Intersect.Intersection.MeshRay(target, ray) >= 0:
+                found += 1
+        hits += found / float(len(directions))
+    TIMES["rays"] += time.time() - cast
+    return (hits / used if used else 0.0), used, left
+
+
+def order(request, session):
+    """
+    What a run that sizes printed parts measures once, before its first step: each part the
+    assembly places, with its box and its number of objects; for each pair of parts whose
+    boxes meet (grown by the margin), how much each surrounds the other (surround_share); and
+    the pairs that touch or overlap, with the smallest gap or the deepest overlap and where it
+    is. The parts measured ("measure", or every part when it names none) are meshed finely, and
+    a pair of two parts not measured is passed by. The assembly's own objects are no parts. What
+    the run keeps of the parts and their meshes is used again by the steps that follow.
+    """
+    started = time.time()
+    reset_times()
+    layout = assembly_layout(request["assembly"])
+    tolerance = layout["tolerance"]
+    margin = float(request.get("margin", 0))
+    if margin <= 0:
+        margin = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Millimeters, layout["units"]) * 1.0
+    touch = touch_distance(layout["units"])
+    measured = set(real_path(path) for path in request.get("measure", []))
+    items = placed_items(layout, {}, measured, not measured, {}, [], own=False)
+    for item in items:
+        item["fine"] = item["measure"]
+        item["spacing"] = margin
+    count = int(request.get("samples", 0)) or ORDER_SAMPLES
+
+    parts = [{"label": item["label"], "file": item["file"], "measured": item["measure"], "objects": len(item["shapes"]),
+              "box": box_values(item["box"])} for item in items]
+    surround = []
+    pairs = []
+    for index, first in enumerate(items):
+        for second in items[index + 1:]:
+            if not (first["measure"] or second["measure"]):
+                continue
+            # A part placed twice is one part.
+            if first["file"] and first["file"] == second["file"]:
+                continue
+            if not first["box"].IsValid or not second["box"].IsValid or not boxes_near(first["box"], second["box"], margin):
+                continue
+            breathe()
+            for outer, inner in ((first, second), (second, first)):
+                share, points, left = surround_share(outer, inner, margin, tolerance, count)
+                surround.append({"outer": outer["file"], "outerLabel": outer["label"], "inner": inner["file"],
+                                 "innerLabel": inner["label"], "share": number(share, 4), "points": points, "leftOut": left})
+            # The order only needs which pairs touch or overlap, and about where: the steps
+            # measure the depth of their own pairs again, densely.
+            gap, where, crossing = overlap_between(first, second, margin, tolerance, touch, COARSE_PLACE_SAMPLES, True)
+            if gap is not None and gap <= margin:
+                pairs.append({"a": first["file"], "aLabel": first["label"], "b": second["file"], "bLabel": second["label"],
+                              "gap": number(gap, 6), "at": point_values(where), "overlap": bool(gap < -tolerance),
+                              "crossing": bool(crossing)})
+
+    return {"units": layout["unitsName"], "tolerance": number(tolerance, 9), "margin": number(margin, 6),
+            "parts": parts, "surround": surround, "pairs": pairs, "timings": timings(),
+            "seconds": round(time.time() - started, 2)}
 
 
 def views(request, session):
@@ -1400,20 +1811,57 @@ def views(request, session):
     return {"views": written}
 
 
+def find_object(doc, wanted):
+    """The object of a model a request names: by its id, or by its name and layer path. None when it is not there."""
+    for item in all_objects(doc):
+        if wanted.get("id") and str(item.Id) == wanted["id"]:
+            return item
+        if not wanted.get("id") and str(item.Name or "") == wanted.get("name", "") and \
+                layer_path(doc, item.Attributes.LayerIndex).lower() == wanted.get("layer", "").lower():
+            return item
+    return None
+
+
+def kept(request, session):
+    """The DataCRC of objects of a part, and of the frozen copies beside it, so that a copy that is still the
+    same as its object is used again, and one that is not keeps its name beside a new one.
+
+    A copy holds one object. Its number is None when the file cannot be read or holds another count of
+    objects; an object's is None when the part does not have it. DataCRC is the same for an object, its
+    duplicate, and the object read back from a copy written alone; it changes when the shape changes or moves.
+    """
+    doc = open_model(request["part"])
+    try:
+        objects = []
+        for wanted in request.get("objects", []):
+            found = find_object(doc, wanted)
+            objects.append(None if found is None else int(found.Geometry.DataCRC(0)))
+    finally:
+        doc.Dispose()
+    files = []
+    for file in request.get("files", []):
+        value = None
+        model = None
+        try:
+            model = Rhino.FileIO.File3dm.Read(file)
+            if model is not None:
+                items = [item for item in model.Objects]
+                if len(items) == 1 and items[0].Geometry is not None:
+                    value = int(items[0].Geometry.DataCRC(0))
+        except Exception:
+            value = None
+        finally:
+            if model is not None:
+                model.Dispose()
+        files.append(value)
+    return {"objects": objects, "files": files}
+
+
 def freeze(request, session):
     """Writes one object of a part alone into a model of its own, where it is, in the part's units."""
     doc = open_model(request["part"])
     try:
-        wanted = request.get("object", {})
-        found = None
-        for item in all_objects(doc):
-            if wanted.get("id") and str(item.Id) == wanted["id"]:
-                found = item
-                break
-            if not wanted.get("id") and str(item.Name or "") == wanted.get("name", "") and \
-                    layer_path(doc, item.Attributes.LayerIndex).lower() == wanted.get("layer", "").lower():
-                found = item
-                break
+        found = find_object(doc, request.get("object", {}))
         if found is None:
             raise RuntimeError("the object to freeze was not found in " + request["part"])
         alone = Rhino.RhinoDoc.CreateHeadless(None)
@@ -1477,8 +1925,10 @@ REQUESTS = {
     "build": build,
     "compare": compare,
     "place": place,
+    "order": order,
     "views": views,
     "freeze": freeze,
+    "kept": kept,
     "show": show,
 }
 

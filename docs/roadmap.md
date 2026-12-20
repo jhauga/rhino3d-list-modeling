@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.5.1
+## Current state: 0.0.0-alpha.3.6.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -160,6 +160,28 @@ started with a script passes a broken start line to the Rhino it starts for
 a linked block. A run with a real AI tool on a seven-entry report then wrote
 lists for six entries, and each of them, pasted into its part, built what
 the checks had built.
+
+The thirteenth alpha gets printed parts ready to print. A report with
+`do: 3d-printing` names its printed parts in one of three ways: none, so every
+part of the assembly is sized; bullets under its goal; or a nested list of
+printed parts with their fits, notes and post process lines. Rhino measures
+once which part surrounds which, and the run sizes the printed parts from the
+outside in, one step for each, by the fits of the 3d-printing skill for each
+pair of materials. A step may change an outer part again, and may leave named
+objects out of its checks when a note of the report allows it. A report can
+name the folder its paths start at, start over by moving what earlier runs
+wrote into `.archive`, and ask for a script that rebuilds each part from its
+list with `listModeling --run <list> --into <part>`, after a copy into a
+dated `.backup` folder. Three test kits in the resolve suite run the loop in
+Rhino, run the script and open the assembly again; on a real assembly of seven
+parts the loop took Rhino about eight minutes. See
+[resolve.md](resolve.md#getting-printed-parts-ready).
+
+The Assembly Report feature (`--assembly-report` and `--resolve`) is a work in
+progress (WIP). It does not yet work well enough to rely on: a run on a real
+assembly can take hours, some entries cannot be done, and some lists give parts
+that do not fit as asked. Every list is a draft to check before it is built,
+and every part to check before it is printed.
 
 ## Expanding the syntax
 

@@ -20,6 +20,7 @@ modeling knowledge; `rhino3d-scripts` and `rhino3d-plugins` cover code.
 | A list that builds a fit or fastener feature | `references/list-modeling-repo.md`, section 6 (recipes checked by the parser) |
 | Change a part that is already modeled, in Rhino | Section 9, then `references/changing-solids.md` |
 | A resolve entry (`listModeling --resolve`): lists that build the changed parts | `references/list-modeling-repo.md` section 10, and section 6 for the recipes |
+| A resolve size step (`do: 3d-printing`): a printed part sized to fit once printed | `references/list-modeling-repo.md` section 10 ("The size loop"), with the `3d-printing` skill |
 
 Read only what the task needs. The references have tables of contents.
 

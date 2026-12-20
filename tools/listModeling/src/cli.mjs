@@ -26,6 +26,7 @@ const OPTIONS = {
   'repair-rounds': { type: 'string' },
   'dry-run': { type: 'boolean' },
   run: { type: 'string', short: 'r' },
+  into: { type: 'string' },
   close: { type: 'boolean' },
   // Written once. It may be read more than once only so that a second one can be told.
   new: { type: 'string', short: 'n', multiple: true },
@@ -127,6 +128,8 @@ export function parseCommandLine(argv) {
     timeoutSeconds: timeout.value,
     repairRounds: repairRounds.value,
     run: trimmed(values.run),
+    // Only there when the option is: a call without it reads as it always did.
+    ...(values.into === undefined ? {} : { into: values.into.trim() }),
     close: values.close === true,
     newFolders: (values.new ?? []).map((written) => written.trim()),
     // Only there when the option is: a call without it reads as it always did.
@@ -208,6 +211,8 @@ Usage: listModeling [options] [image ...]
   -e, --effort <level>     low, medium, high, extra or max
   -n, --new <folder-name>  make a config folder: an empty img folder and a prefilled prompt.md
   -r, --run <list-file>    build the list in Rhino and save the model beside the list
+      --into <model.3dm>   with --run: build the list as that model's own list and replace
+                           the model, after a copy into a dated .backup folder beside it
       --assembly-report [folder]
                            write a prefilled assembly-report.md into the folder, or into
                            the current folder

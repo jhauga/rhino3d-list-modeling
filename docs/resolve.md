@@ -1,6 +1,13 @@
 <!-- explain-like-i-am-5 -->
 # Resolve
 
+> **Work in progress (WIP).** Resolve does not yet work well enough to rely
+> on. On a real assembly of seven parts, one run took over three hours, some
+> entries could not be done, and some lists gave parts that did not fit as
+> asked. Treat every list as a draft: read it, build it into a copy of the
+> part, and check how the parts meet before you print anything. Expect to add
+> notes to an entry and run it again.
+
 ![Seven changes from a report on an assembly of stand-in parts, six of them written as lists: for each change its words, the part before, and the part as its list builds it, with what changed in orange](assets/resolve.gif)
 
 Resolve carries out changes to an assembly (several parts that are put
@@ -125,6 +132,9 @@ never saves a model of yours.
 - **A run writes only a few kinds of files:** the lists that pass, a frozen
   copy of an object when a list imports one, the record of the run, and the
   `resolved` lines of your report. See [What is written](#what-is-written).
+  A report can also ask for a script that rebuilds the parts, which you run
+  yourself, and `status: reset` moves earlier runs' files into `.archive`
+  (see [Getting printed parts ready](#getting-printed-parts-ready)).
 - **You decide when a list becomes the part.** Read it, open what the run
   built from it, and build it when you are ready. See
   [Using a list](#using-a-list).
@@ -296,6 +306,15 @@ this order, and takes the first file it finds:
 So `parts/mount.3dm` and, under it, plain `housing.3dm` both work. A path
 that starts at a drive is taken as it is. The paths of `output` and `list`
 lines start at the folder of the report.
+
+**With a `path` line,** such as `- path: "C:\Projects\acme-enclosure"`,
+every relative path of the report starts at that folder instead: the
+assembly, the parts, `list`, `output` and `script-name`. A part is then
+looked for only there, not in the folder you run the command from, and a
+run writes only inside that folder (the report itself may lie elsewhere).
+Places 3 and 4 above still apply to affected parts. A path written for
+another system, such as a drive letter on Linux, stops the run with its
+line.
 
 ### Settings in the report
 
@@ -493,12 +512,18 @@ entry you did yourself gets `by hand`, and the record where you said so:
 ## Where the lists go
 
 - **With an `output` line**, such as `- output: lists`, the lists go into
-  that folder. Its path starts at the folder of the report, and a full path
-  works too. A run makes the folder when it is not there. `output` takes a
-  folder: a line that names a `.3dm` or a file stops the run.
-- **Without an `output` line**, the lists go into the folder the command is
-  run in. Run from the folder of this repository, that is where they land.
-  Write an `output` line, or run the command from the folder of the report.
+  that folder. Its path starts at the folder of the report (at `path` when
+  the report has a `path` line), and a full path works too. A run makes the
+  folder when it is not there. `output` takes a folder: a line that names a
+  `.3dm` or a file stops the run.
+- **Part bullets under `output`** name the list file of a part:
+  `  - parts/lid.3dm: lid-list.md`. That file is written over only when a
+  record says this tool wrote it; else the list takes `lid-list-1.md`.
+- **Without an `output` line**, the lists go into the folder of `path` when
+  the report has a `path` line. Otherwise they go into the folder the
+  command is run in. Run from the folder of this repository, that is where
+  they land. Write an `output` or `path` line, or run the command from the
+  folder of the report.
 - **A list is named after its part:** `mount.3dm` gives `mount.md`, and the
   assembly's list is named after the assembly, `assembly.md`.
 - **A file that is there is never written over**, yours included. When the
@@ -720,6 +745,8 @@ process and by material, the fits of TPU (a flexible plastic), and the holes
 and inserts for common screws. It holds the same figures as the
 `3d-printing` skill of this repository (a set of instructions an AI tool
 reads). The report says which parts are printed, and what must stay true.
+To have every printed part sized for printing in one run, without writing
+entries, see [Getting printed parts ready](#getting-printed-parts-ready).
 
 - **`goal`** is what every change must keep true, such as
   `every printed part fits the parts it touches once printed`. The AI gets
@@ -760,6 +787,234 @@ for the head. A list draws a bought screw, thread and all, with the
 model shows where the hole goes and how big it is. The AI says which joint
 it chose and why. No insert goes into TPU: a screw passes through a TPU part
 and holds in a rigid one.
+
+## Getting printed parts ready
+
+A part that fits in the model does not always fit once it is printed: holes
+print small, the first layers spread, and a soft part has to grip a hard
+one. With one line, `- do: 3d-printing`, a report asks the run to size every
+printed part so the parts fit together once printed. You do not write an
+entry for each part. The run works out the order, asks the AI for one part
+at a time, and writes a list for each part, as it does for an entry.
+
+### The new lines
+
+| Line | What it says | Without it |
+| --- | --- | --- |
+| `- do: 3d-printing` | Size the printed parts for printing. Also read: `3d-print`, `3d printing`, `printing`. | No sizing; the entries run as before. |
+| `- path: <folder>` | The folder every path of the report starts at, and the only folder a run writes in (besides the report). A full path, or one from the report's folder; `~` is your home folder. | The folder of the report. |
+| `- status: reset`, `open` or `resolved` | `reset` starts over (see below); `open` runs what is left; `resolved` starts nothing. | `open`. |
+| `- script: true` | Write a script that rebuilds each part from its list (see below). | No script. |
+| `- script-name: <name>` | The script's file name, from `path`. `.bat` or `.cmd` makes a batch file for Windows, `.sh` or no ending a shell script. | `assemblyReport.bat` on Windows, `assemblyReport.sh` elsewhere. |
+| `- output:` with part bullets | Name the list file of a part: `  - parts/lid.3dm: lid-list.md`, from `path`. The folder on the `output` line takes every other part. | Lists named after their parts. |
+
+`process` sets the material of a part that names none: `pla` for `fdm` (the
+default), `resin` for `resin`. `do: 3d-printing` with `process: none` stops
+the run.
+
+### Three ways to name the parts
+
+**None: every part is sized.** Every part the assembly places is sized, in
+the material of the process. Use this when every part is printed.
+
+```md
+# Assembly Report
+
+- do: 3d-printing
+- script: true
+- ai-tool: claude
+- assembly: enclosure.3dm
+- process: fdm
+- goal: Fit 3d printed assembly
+```
+
+**Parts under the goal: only these are sized.** Every other part is bought:
+it keeps its true size, and the printed parts are sized around it. A
+material is optional; a remark in round brackets is left out.
+
+```md
+# Assembly Report
+
+- path: "C:\Projects\acme-enclosure"
+- do: 3d-printing
+- output: lists
+- script: true
+- assembly: enclosure.3dm
+- goal: Fit 3d printed assembly
+  - parts/base.3dm: petg
+  - parts/lid.3dm
+  - parts/knob.3dm: tpu (soft grip)
+```
+
+On Linux or macOS the `path` line is written `- path: /home/jane/acme-enclosure`
+or `- path: ~/acme-enclosure`.
+
+**Nested printed parts: the report gives the order.** Under each part,
+`Fits:` names the parts that fit inside it, to any depth. A `NOTE:` line
+applies to its part and to every part nested under it. A `Post Process:`
+line is work the part's list must do, such as holes for inserts.
+
+```md
+# Assembly Report
+
+- status: reset
+- do: 3d-printing
+- output: lists
+- script: true
+- script-name: rebuild.bat
+- assembly: enclosure.3dm
+- goal: Every printed part fits the parts it touches once printed; bought parts keep their size.
+- printed parts:
+  - parts/sleeve.3dm: tpu
+    - NOTE: Ignore the cable of parts/board.3dm
+    - Fits:
+      - parts/shell.3dm: pla
+        - Fits:
+          - parts/tray.3dm: pla
+            - Post Process: holes for M3 heat-set inserts
+```
+
+A part to size must be one the assembly places, or the run stops with the
+line that names it.
+
+### The order: from the outside in
+
+Before the first step, Rhino measures once which part surrounds which. From
+points spread over each part it looks out in six directions, and counts how
+much of the time it meets the other part. A part that is met at least half
+of the time, and more than the other way round, is inside. That is how a
+soft sleeve counts as around a shell even when the shell's back plate sticks
+out past it, which the boxes around the two parts would get wrong.
+
+- A part is sized after every part to size that surrounds it.
+- Parts side by side follow one another, the larger first. A peg in a
+  through hole counts as only partly inside the plate around it, so it comes
+  after the plate by size rather than by nesting.
+- With `Fits:` nesting, the report's order wins. When Rhino measures it the
+  other way round, the run says so and keeps the report's order.
+- Bought parts take no step. They are the neighbors the printed parts fit.
+
+The order, and the shares behind it, are in the terminal and in the record.
+
+### What a step asks, and what it may change
+
+Each step is one part. The AI gets the part, its material, the parts around
+it, inside it and touching it (each printed or bought, with its material),
+the notes and post process lines that apply, and what earlier steps changed
+and why. It also gets the files of the `3d-printing` skill and a short guide
+to them, and is asked to:
+
+- size the part so that, once printed, it fits each neighbor by the fit the
+  skill gives for that pair of materials and that kind of joint;
+- decide which part carries each fit, by the skill's "Who carries the fit":
+  grow a cavity or move an inner face rather than an outer face another part
+  already fits, keep walls printable, and keep each part where it is;
+- never change a bought part;
+- change a printed neighbor too, an outer part already sized included, when
+  that is the better fix; the neighbor's new list replaces its earlier one;
+- declare each fit, so the run measures it, and do the post process lines.
+
+The checks are the ones of an entry, with one difference: a step measures
+only the parts it touches, not every pair of the assembly. A step that
+changes an earlier part is measured against that part's other neighbors
+too, so a change that breaks an earlier fit fails.
+
+### Objects left out of the checks
+
+A note may say to ignore some objects, such as the wires of a bought part or
+its screws. The AI may then name those objects, and the checks of that step
+leave them out. Each one must quote the note that allows it, word for word
+(case and spaces aside):
+
+```text
+<leave_out>
+- parts/board.3dm: Cable - "Ignore the cable of parts/board.3dm"
+</leave_out>
+```
+
+A leave-out with no such note fails the check, and the AI tries again.
+
+### Starting over: `status: reset`
+
+With `- status: reset`, a real run first moves what earlier runs wrote into
+`.archive` in the folder of `path`, and starts over:
+
+- each record folder goes to `.archive/resolved/<stamp>/`;
+- each list a record names as written, and the script a run wrote, go to
+  `.archive/`, with `-1`, `-2` when a name is taken.
+
+Nothing is deleted. A part, the assembly, a frozen copy folder (such as
+`parts/lid-kept/`, which a part's own list may import) and any file no
+record names stay where they are. A file Rhino has open stops the reset
+before anything moves. The report loses the `resolved` lines the tool wrote,
+and its line becomes `- status: open`. When every step is done, the run
+writes `- status: resolved`.
+
+### The script: rebuilding the parts
+
+With `- script: true`, a run that wrote lists also writes a script in the
+folder of `path`. Run it when you are ready to change the parts. For each
+list, in the order of the steps, it runs:
+
+```text
+listModeling --run "<list>" --into "<part>"
+```
+
+`--run --into` first copies the part into a dated folder beside it, such as
+`parts/.backup/2026-03-01-142530/lid.3dm`. Then it builds the list in Rhino
+with the part's units and coordinates, keeps the list in the part (as if you
+had pasted it in), and saves the part only when the list built without an
+error. The assembly then shows the rebuilt parts where they were. The script
+stops at the first list that fails and says which one. The parts built before
+it keep their copies.
+
+A batch file runs in cmd. A `.sh` script runs with `sh`, such as in Git Bash
+on Windows; a script of the other kind than your system's is written anyway,
+with a note. A file of the script's name that the tool did not write is
+left alone, and the script takes the next free `-1` name.
+
+### How long it takes
+
+The terminal says after each step how long Rhino and the AI worked on it,
+and at the end the totals. The record says the same, and lists each request
+to Rhino with its seconds. On a real assembly of seven parts, three of them
+printed, Rhino took under a minute for the order and two to three minutes
+for each step; the AI's time comes on top.
+
+### A dry run
+
+`listModeling --resolve <folder> --dry-run` shows what a run would do,
+without starting Rhino or the AI. For a nested report kept apart from its
+models, part of it reads:
+
+```text
+Path:     C:\Projects\acme-enclosure\model (from the report, line 3)
+          Every relative path of the report starts here, and a run writes only inside it.
+Status:   reset (from the report, line 4): a real run first moves what earlier runs wrote into .archive and starts over; the line becomes "status: open"
+          It moves into .archive:
+            resolved/2026-03-01-101500 -> .archive/resolved/2026-03-01-101500
+            lists/lid.md -> .archive/lid.md
+            assemblyReport.bat -> .archive/assemblyReport.bat
+Do:       3d-printing (from the report, line 5): the printed parts are sized to fit together once printed,
+          from the outside in, one step for each part, with the 3d-printing skill
+Sized:    parts/sleeve.3dm: tpu
+            NOTE: Ignore the cable of parts/board.3dm (for this part and the parts inside it)
+          parts/shell.3dm: pla, fits inside parts/sleeve.3dm
+          parts/tray.3dm: pla, fits inside parts/shell.3dm
+            Post Process: holes for M3 heat-set inserts
+          Every other part is bought and keeps its true size.
+Script:   C:\Projects\acme-enclosure\model\assemblyReport.bat (the default name on this system): a batch file for cmd
+          that rebuilds each part from its list: listModeling --run "<list>" --into "<part>"
+          Each part is copied into a .backup folder beside it before it is replaced.
+
+A real run starts Rhino, measures once which part surrounds which, and then sizes the 3 printed parts in one step each,
+from the outside in; a step asks the AI as an entry does, with the size guide and the files of the 3d-printing skill.
+Its prompt is written once Rhino has measured the order.
+AI calls: at most 12 (3 steps, each 1 try and 3 repair rounds).
+```
+
+A report with entries as well runs the entries first, then the steps, which
+start from the lists the entries wrote.
 
 ## Steps left for a person
 
@@ -1021,6 +1276,19 @@ should.
 - **The AI does not see your models.** It works from measurements, the
   starting lists and six pictures, so a small feature may need to be named
   in the entry.
+
+## What changed from 0.0.0-alpha.3.5.1
+
+- `do: 3d-printing` sizes the printed parts for printing, one step for each,
+  from the outside in. See
+  [Getting printed parts ready](#getting-printed-parts-ready).
+- New lines in the report: `path`, `status`, `do`, `script` and
+  `script-name`, and part bullets under `goal` and `output`.
+- `listModeling --run <list> --into <part>` rebuilds a part from a list,
+  after a copy into a dated `.backup` folder beside it.
+- A frozen copy is written fresh from the part each run. A file of that name
+  that differs keeps its name, and the new copy takes the next `-2` name.
+- The terminal and the record say how long Rhino and the AI worked.
 
 ## What changed from 0.0.0-alpha.3.4.0
 

@@ -1,0 +1,73 @@
+{
+ "name": "nested",
+ "about": "A TPU sleeve over a PLA shell whose back plate sticks out past it, a PLA tray in the shell, and a bought board with a cable and screws. Step 2 quotes no note in its first answer; step 3 also changes the shell, which step 2 sized.",
+ "code": 0,
+ "calls": 4,
+ "order": "1. parts/sleeve.3dm (tpu), 2. parts/shell.3dm (pla), 3. parts/tray.3dm (pla)",
+ "surrounds": [
+  [
+   "sleeve",
+   "shell"
+  ],
+  [
+   "shell",
+   "tray"
+  ]
+ ],
+ "steps": [
+  {
+   "part": "parts/sleeve.3dm",
+   "material": "tpu",
+   "tries": 1,
+   "recordLines": [
+    "\n  - parts/board.3dm: Cable, as \"Ignore the cable of parts/board.3dm\" allows\n",
+    "\n  - parts/sleeve.3dm over parts/shell.3dm: grip, 0.1 mm a side, carried by parts/sleeve.3dm: measured -0.1 mm\n"
+   ]
+  },
+  {
+   "part": "parts/shell.3dm",
+   "material": "pla",
+   "tries": 2,
+   "recordLines": [
+    "A leave-out must quote the note that allows it, word for word."
+   ]
+  },
+  {
+   "part": "parts/tray.3dm",
+   "material": "pla",
+   "tries": 1,
+   "recordLines": [
+    "\n  - tray.md (written)",
+    "\n  - shell.md (written)"
+   ]
+  }
+ ],
+ "lists": [
+  [
+   "sleeve.md",
+   "1-sleeve.md",
+   "parts/sleeve.3dm"
+  ],
+  [
+   "shell.md",
+   "4-tray.md",
+   "parts/shell.3dm"
+  ],
+  [
+   "tray.md",
+   "4-tray.md",
+   "parts/tray.3dm"
+  ]
+ ],
+ "recordLines": [
+  "\n- surround shares (outer around inner):\n"
+ ],
+ "dryLines": [
+  "Sized:    parts/sleeve.3dm: tpu",
+  "            NOTE: Ignore the cable of parts/board.3dm (for this part and the parts inside it)",
+  "          parts/shell.3dm: pla, fits inside parts/sleeve.3dm",
+  "          parts/tray.3dm: pla, fits inside parts/shell.3dm",
+  "            Post Process: holes for the screws of parts/board.3dm",
+  "Script:   none: the report has no script line"
+ ]
+}

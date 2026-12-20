@@ -24,8 +24,8 @@ the plugin's command and is typed in Rhino's command line.
 | A list from a picture | `listModeling [options] [image ...]` | [List From Image](list-from-image.md) |
 | A model from a list | `listModeling --run <list-file> [--close]` | [A model from a list](#a-model-from-a-list) |
 | A new config folder | `listModeling --new <folder-name> [options]` | [A new config folder](#a-new-config-folder) |
-| An assembly report | `listModeling --assembly-report [folder]` | [An assembly report](#an-assembly-report) |
-| An assembly resolved | `listModeling --resolve [folder] [--close]` | [Resolving a report](#resolving-a-report) |
+| An assembly report (WIP) | `listModeling --assembly-report [folder]` | [An assembly report](#an-assembly-report) |
+| An assembly resolved (WIP) | `listModeling --resolve [folder] [--close]` | [Resolving a report](#resolving-a-report) |
 
 One call does one job. `--new` wins over everything else on the line.
 `--assembly-report`, `--run` and `--resolve` each stand for one job and do
@@ -110,7 +110,7 @@ What you see in the terminal:
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.5.1):
+Rhino built the list (List Modeling 0.0.0-alpha.3.6.0):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
@@ -232,6 +232,37 @@ a list like any other.
 - `--dry-run` shows what the checker found, missing files included, and
   starts nothing.
 
+### Rebuilding a model: `--into`
+
+`--run <list> --into <model.3dm>` builds a list as that model's own list,
+the way pasting it into the model's **Embedded List** box would, and puts
+the result in place of the model. The script a resolve run writes uses it
+for each part.
+
+```text
+node tools/listModeling --run C:\Projects\sample\lists\bracket.md --into C:\Projects\sample\parts\bracket.3dm --close
+```
+
+1. The checker reads the list with its `Import` paths starting at the
+   folder of the model, as they do when the list is pasted into it. An error
+   stops the call before anything is copied. Exit code 3.
+2. A model Rhino has open (a `.rhl` lock file beside it) stops the call.
+   Exit code 2.
+3. The model is copied into a dated folder beside it, such as
+   `C:\Projects\sample\parts\.backup\2026-03-01-142530\bracket.3dm`. Nothing
+   is asked: the copy is the safety, so a script can run it.
+4. Rhino builds the list in a new model with the old model's units and
+   tolerance, and keeps the list in it as its embedded list.
+5. Only a list that built without an error is saved over the model. A build
+   with errors leaves the model as it was, and its copy as well.
+
+The model keeps its coordinates, so an assembly that links it shows the new
+part where the old one was. A model that is not there yet is made new, with
+no copy, in the list's units. `--close`, the time limit and the hand-over to
+a plain Rhino work as for `--run`. With `--dry-run`, the call shows the
+model, the folder the `Import` paths start at and where the copy would go.
+`--into` goes only with `--run`.
+
 ### When the model is not saved
 
 | What happened | What the command does |
@@ -248,9 +279,11 @@ a list like any other.
 ### What `--run` does not do
 
 - It runs on Windows. It has not been tried on Rhino for Mac.
-- It always builds in a new model from your default template. It does not
-  build into a model you have open, and it does not take a template by name.
-  A list without a `units` line is read in the units of that template.
+- It always builds in a new model from your default template, which keeps
+  the template's units and tolerance (with `--into`, the old model's). It
+  does not build into a model you have open, and it does not take a template
+  by name. A list without a `units` line is read in the units of that
+  template.
 - It takes a list file and nothing from the other jobs: an image, `--config`,
   `--assemble`, `--list-file`, `--prompt`, `--ai-tool`, `--model`, `--effort`,
   `--process`, `--no-check` and `--repair-rounds` do not go with it.
@@ -400,6 +433,11 @@ everywhere.
 
 ## An assembly report
 
+> **Work in progress (WIP).** Resolving a report does not yet work well
+> enough to rely on. Runs can take hours, some entries cannot be done, and
+> some lists give parts that do not fit as asked. Check every list and every
+> part. See [Resolve](resolve.md).
+
 A report is a text file named `assembly-report.md` that lists changes to an
 assembly, one entry for each change. `--assembly-report` writes one that is
 ready to fill in:
@@ -441,6 +479,8 @@ holds.
 
 ## Resolving a report
 
+> **Work in progress (WIP).** See the note under [An assembly report](#an-assembly-report).
+
 `--resolve` carries out the entries of a report. For each entry an AI tool
 writes the List Modeling lists of the parts the entry changes, a Rhino the
 command starts checks them, and the lists that pass every check are written
@@ -470,7 +510,13 @@ node tools/listModeling --resolve C:\Projects\sample\shelf
   report has no `output` line. See [Where the lists go](#where-the-lists-go).
 - A finished entry gets a line `resolved` in the report, which names its
   lists, and the record of the run is in a folder `resolved` beside the
-  report.
+  report, or in the folder of `path` when the report has a `path` line.
+- With `- do: 3d-printing`, the run also sizes the printed parts for
+  printing: Rhino measures once which part surrounds which, and each printed
+  part gets one step, from the outside in. `- status: reset` first moves what
+  earlier runs wrote into `.archive`, and `- script: true` writes a script
+  that rebuilds each part with `--run --into`. See
+  [Getting printed parts ready](resolve.md#getting-printed-parts-ready).
 - An entry that failed or could not be done is not tried again on its own.
   It waits until notes under it in the record say `retry: true`, or
   `user-resolved: true` when you made the change yourself.
@@ -508,9 +554,14 @@ passes.
 
 ### Where the lists go
 
+- The lists go into the report's `output` folder. Without one, they go into
+  the folder of `path` when the report has a `path` line, else into the
+  folder the command is run in. Every relative path of a report with a
+  `path` line starts there.
 - A list is named after its part: `parts/housing.3dm` gives `housing.md`,
   and the assembly's list is named after the assembly, such as
-  `assembly.md`.
+  `assembly.md`. A bullet under `output`, such as
+  `  - parts/housing.3dm: housing-list.md`, names it instead.
 - When that name is taken in the output folder, the list gets
   `housing-1.md`, then `housing-2.md` and so on. A file that is there is never
   written over.
@@ -535,7 +586,10 @@ To use a list, open the part in Rhino, select everything and delete it,
 then paste the list into the Embedded List panel and run it, or use Import
 File to Embedded List. `--run <list>` builds it into a new model instead,
 but it starts `Import` paths at the folder of the list, so it does not find
-a frozen copy. An
+a frozen copy. `--run <list> --into <part>` starts them at the part's folder
+and replaces the part after a copy into `.backup` (see
+[Rebuilding a model](#rebuilding-a-model---into)); the script a report with
+`script: true` gets is a line of it for each part. An
 assembly list places every part with `Import` lines, so build the changed
 parts from their lists first. A new part has to be built from its list before
 the assembly list can place it; the record names that as a step for a person.
@@ -592,6 +646,7 @@ fails, and how to try it again.
 | `-e`, `--effort <level>` | `low`, `medium`, `high`, `extra` or `max`. |
 | `-n`, `--new <folder-name>` | Make a config folder: an empty `img` folder and a prefilled `prompt.md`. |
 | `-r`, `--run <list-file>` | Build the list in Rhino and save the model beside the list. |
+| `--into <model.3dm>` | With `--run`: build the list as that model's own list, with its `Import` paths starting at the model's folder, and replace the model after a copy into a dated `.backup` folder beside it. |
 | `--assembly-report [folder]` | Write a prefilled `assembly-report.md` into the folder, or into the current folder when none is named. A report that is there is never written over. |
 | `--resolve [folder]` | Carry out the entries of the folder's `assembly-report.md`: the AI tool writes the lists of the parts each entry changes, a Rhino the command starts checks them, and the lists that pass are written into the report's output folder. No part is changed. Also takes the report file itself, or stands alone for the current folder. |
 | `--close` | With `--run`: close Rhino when the model is saved. With `--resolve`: close Rhino when the last entry is done. |
@@ -612,7 +667,7 @@ read it.
 | --- | --- |
 | `0` | A list was produced. With `--new`: the folder was made. With `--run`: the model was saved. With `--assembly-report`: the report was written. With `--resolve`: every entry left to do was done, also when steps are left for a person, or no entry was left to do, or every entry not done waits for notes or was done by hand. |
 | `1` | The run failed: the AI tool failed, took too long, or answered with something that is not a list. With `--run`: Rhino did not build or save the model, or you cancelled the call. With `--resolve`: an entry was not done or could not be done, Rhino or the AI tool failed, the List Modeling plugin is not installed in that Rhino, the AI tool is not signed in, or you stopped the run with Ctrl+C. |
-| `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. With `--new`: no folder name, or a folder that exists. With `--run`: no checker, no Rhino, no plugin, or a model that exists with nobody at the terminal. In an assembly run: no 3D model among the parts, two parts with one file name, a list named as a sketch, an `assemble` or `type` line with a word it cannot take, or a part that is a list while the checker is not built. With `--assembly-report`: a folder that is not there, or a report that is there already. With `--resolve`: no report, no Rhino, no checker, or a report with a problem: no `assembly`, a part that is not found or not a Rhino model, a list a `list` line names that is not found, an `output` line that names a file, a printed part without a material it knows, or a master that is not in the assembly and that its entry does not add. |
+| `2` | The call was wrong: an unknown option, a file that is missing or of a kind that is not supported, an AI tool that is not installed, a config folder without a `prompt.md`. With `--new`: no folder name, or a folder that exists. With `--run`: no checker, no Rhino, no plugin, or a model that exists with nobody at the terminal. In an assembly run: no 3D model among the parts, two parts with one file name, a list named as a sketch, an `assemble` or `type` line with a word it cannot take, or a part that is a list while the checker is not built. With `--assembly-report`: a folder that is not there, or a report that is there already. With `--resolve`: no report, no Rhino, no checker, or a report with a problem: no `assembly`, a part that is not found or not a Rhino model, a list a `list` line names that is not found, an `output` line that names a file, a printed part without a material it knows, or a master that is not in the assembly and that its entry does not add; a `status`, `do` or `script` word it does not know, a `script-name` with another ending, `do: 3d-printing` with `process: none`, a part to size that the assembly does not place, or a `path` that is not there, is a file, or is written for another system. With `--run --into`: a model Rhino has open, or a name that is not a `.3dm`. |
 | `3` | The list was written, but the check still finds errors in it. With `--run`: the list has errors, or a file it imports is missing, so it was not built. In an assembly run: a part that is a list has errors or holds no part, so the AI was not asked. |
 
 One AI call may take 900 seconds (15 minutes). After that it is stopped and
@@ -768,7 +823,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.5.1", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.6.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended
@@ -801,9 +856,24 @@ src/resolveLists.mjs     the output folder, the name of each list, the path of a
 src/resolveNotes.mjs     earlier records: the last try of an entry, the notes under it, what changed since
 src/rhinoSession.mjs     starts Rhino once, sends requests, waits for replies
 src/resolveRecord.mjs    the record of a run and the marker in the report
+src/resolveSize.mjs      do: 3d-printing: the size order from the order reply, and the text and entry of each step
+src/resolveArchive.mjs   status: reset: what moves into .archive, and the report's status line
+src/resolveScript.mjs    script: true: the text of the .bat or .sh that rebuilds the parts
 prompts/resolve.md       what the AI is told about writing the lists of an entry
+prompts/size.md          what a size step adds: the 3d-printing skill, who carries a fit, leave-outs
 rhino/resolve_report.py  runs inside Rhino: measures, builds lists out of sight, compares, places; changes no model
+rhino/into_list.py       --run --into: builds a list as a model's own list, in the old model's units, and saves over it
 ```
+
+With `do: 3d-printing`, `sizeLoop` of `src/resolveReport.mjs` sends one
+`order` request, plans the steps with `planSizeSteps` of
+`src/resolveSize.mjs`, and runs each step through `resolveEntry` as an entry
+with the issue `size for printing`. A step's `place` requests name its
+`pairs` and its `leaveOut`, so only the parts it touches are measured. The
+session keeps what it opens and meshes for the whole run (`KEPT` in the
+script), and every reply carries `timings`. The command adds up how long it
+waited on each request (`run.rhinoMs`, `run.rhinoRequests`) for the time
+lines of the terminal and the record.
 
 Rhino is found and started as for `--run`, once for the whole run, with
 `rhino/resolve_report.py`. That script's first line is `#! python3`, so it runs
@@ -821,7 +891,7 @@ and renamed, so neither side reads half a file.
 | --- | --- | --- |
 | `session.json` | the command, before Rhino starts | `root` (the real path of the report's folder), `record` (the record folder), `stamp` (the date the run started, `MM-DD-YY`), `viewSize`, `pluginId` |
 | `ready.json` | the script, once it runs | `python`, `rhino`, `pluginLoaded`, `pluginVersion`, `pluginProblem`, `processId` |
-| `request-<n>.json` | the command, one at a time | `kind`: `survey`, `build`, `compare`, `place`, `views`, `freeze`, `show`, `note` or `stop`, and its fields |
+| `request-<n>.json` | the command, one at a time | `kind`: `survey`, `build`, `compare`, `place`, `order`, `views`, `freeze`, `kept`, `show`, `note` or `stop`, and its fields |
 | `reply-<n>.json` | the script | `kind`, `ok`, `problem` (a traceback when the script itself failed), `seconds`, and the fields of its kind |
 
 | Request | Fields | What the script does | Reply |
@@ -829,9 +899,11 @@ and renamed, so neither side reads half a file.
 | `survey` | `assembly`, `parts`, `lists` (the text and folder of each list the report names, by part), `coverage`, `coverageFolder`, `views` (`folder`, `master`) | Opens the assembly and each part with no window (`RhinoDoc.OpenHeadless`) and describes them. Each part gets the list it starts from: the one the request gives, else the one its model carries. With `coverage`, that list is built into a model of its own in `coverageFolder` and compared with the part, as `compare` does. For the views it opens the assembly and the master in the window, captures them shaded, and leaves an empty document behind. | `assembly` (`units`, `tolerance`, `placements` with `block`, `file`, `linked`, `layer`, `name`, `xform`, `box`, its own objects, and its `list`), `parts` (`units`, `tolerance`, `layers`, `objects` (at most 60), `count`, `solids`, `list` with its `source` (`report`, `embedded` or `none`) and `text`, and `coverage` with `build` and `compare`), `views`, `viewProblem`, `times` |
 | `build` | `items`, each with `name`, `text`, `baseFolder`, `out`, and `like` (a model whose units and tolerance it takes) or `units` | Builds each list in a new model with no window (`RhinoDoc.CreateHeadless`), gives that model the list, and writes it to `out`. | `built`, one for each item: `errors`, `warnings`, `messages`, `objects`, `otherObjects`, `units`, `tolerance`, `written`, `seconds` |
 | `compare` | `pairs`, each with `part`, `built`, and `limits` when they differ from the default | Pairs the objects of the two models by layer and name, then by the nearest center, and measures each pair: how far apart their boxes, their volumes and their surfaces are. By default an object is the same within 2 x the part's tolerance for its extents, 1 percent for its volume and 0.1 mm for its surfaces. | `compared`, one for each pair: `units`, `limits`, `counts`, and `objects`, each `same`, `different` (with `extents`, `volumeChange` and `surface`), `not built` or `extra` |
-| `place` | `assembly`, or `assemblyList` (`text`, `baseFolder`, `like`, `out`); `swap` (a part and the built model that takes its place), `add`, `measure`, `measureAll`, `fits` (`line`, `a`, `b`, `kind`, `amount`); `baseline` for the parts as they are before the change | Places the parts as the assembly or the built assembly list does, with the built models swapped in and new parts added where they were drawn. Measures each overlap between a part it measures and a part near it, and the narrowest gap, or the deepest overlap, of each fit. | `units`, `tolerance`, `margin`, `placed`, `overlaps` (`a`, `b`, `gap`, `at`, `overlap`), `fits` (with `gap`, `at`, `found`), `assemblyList` (what its build said), `times` |
+| `place` | `assembly`, or `assemblyList` (`text`, `baseFolder`, `like`, `out`); `swap` (a part and the built model that takes its place), `add`, `measure`, `measureAll`, `pairs` (only these pairs of files are measured), `leaveOut` (a part and the names or layers of its objects to leave out), `fits` (`line`, `a`, `b`, `kind`, `amount`); `baseline` for the parts as they are before the change | Places the parts as the assembly or the built assembly list does, with the built models swapped in and new parts added where they were drawn. Measures each overlap between a part it measures and a part near it (or only the `pairs`), and the narrowest gap, or the deepest overlap, of each fit, without the objects left out. | `units`, `tolerance`, `margin`, `placed`, `overlaps` (`a`, `b`, `gap`, `at`, `overlap`), `fits` (with `gap`, `at`, `found`), `leftOut` (how many objects each word took out), `pairsMeasured`, `assemblyList` (what its build said), `times`, `timings` |
+| `order` | `assembly`, `measure` (the parts to size), `margin`, `samples` | For a size loop, once: meshes every placed part, and for each pair whose boxes meet (grown by the margin, 1 mm by default) casts rays along the six axes from points over each part (`samples`, 400 by default) and counts the share that hits the other. A point where the parts touch casts from just inside its own part, leaving out the directions toward the contact. It also finds the pairs that touch or overlap, with a capped number of points. | `units`, `tolerance`, `margin`, `parts` (`label`, `file`, `measured`, `objects`, `box`), `surround` (`outer`, `inner`, `share`, `points`, `leftOut`), `pairs` (`a`, `b`, `gap`, `at`, `overlap`, `crossing`), `timings`, `seconds` |
 | `views` | `items`, each with `part`, `built`, `folder`, `prefix`, `names` | Puts the part and the built model side by side in one model and captures it from the views named. | `views` |
 | `freeze` | `part`, `object` (`name` and `layer`, or `id`), `out` | Writes one object of a part alone into a model of its own, where it is, in the part's units. | `out`, `box`, `units` |
+| `kept` | `part`, `objects` (`name`, `layer`), `files` | Gives a number for each object of the part and for each frozen copy file (Rhino's `DataCRC` of the geometry), so a copy that is still the same object is used again and one that differs keeps its name. | `objects`, `files` |
 | `show` | `model`, `notes` | Opens a model in the window and writes the notes in Rhino's command line. | `shown` |
 | `note` | `text` | Writes the line in Rhino's command line, for a person who looks at the window. | the common fields |
 | `stop` | `close`, `open` | Ends the script, then closes Rhino, or opens the model `open` names in the window. | the common fields |

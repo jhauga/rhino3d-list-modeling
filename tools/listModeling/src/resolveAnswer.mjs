@@ -25,16 +25,22 @@ const MM_PER = { mm: 1, in: 25.4, '"': 25.4 };
  * @param {(written: string) => string | null} allowed.partFor the part a fit names, as a full
  *   path, or null when no such part is known
  * @param {(file: string) => string} allowed.show how a part is named in a message
+ * @param {boolean} [allowed.leaveOut] whether the answer may hold <leave_out>, as the answer of
+ *   a size step may: each line "<part>: <object name or layer> - "<the words of a note>"
  * @returns {{ said: string[], lists: Array<{ part: string, written: string, text: string }>,
- *   fits: Fit[], handSteps: string[], cannot: string | null, problems: string[] }}
+ *   fits: Fit[], handSteps: string[], cannot: string | null, problems: string[],
+ *   leaveOut?: Array<{ part: string, written: string, object: string, quote: string, line: string }> }}
+ *   `leaveOut` is there only when it is allowed
  */
-export function readResolveAnswer(text, { listFor, partFor, show }) {
+export function readResolveAnswer(text, { listFor, partFor, show, leaveOut: leaveAllowed = false }) {
   const answer = String(text ?? '').replace(/\r\n?/g, '\n');
   const problems = [];
   const said = [];
   const handSteps = [];
   const fits = [];
   const lists = [];
+  const leaveOut = [];
+  const tags = leaveAllowed ? [...TAGS, 'leave_out'] : TAGS;
   let cannot = null;
   let found = 0;
 
@@ -44,7 +50,7 @@ export function readResolveAnswer(text, { listFor, partFor, show }) {
     const name = match[1].toLowerCase();
     const body = match[3];
     rest = rest.replace(match[0], '');
-    if (!TAGS.includes(name)) {
+    if (!tags.includes(name)) {
       problems.push(`The answer holds a tag the guide does not name: <${match[1]}>. Use <said>, <list part="...">, <fits>, <hand_steps> or <cannot>.`);
       continue;
     }
@@ -52,6 +58,13 @@ export function readResolveAnswer(text, { listFor, partFor, show }) {
     if (name === 'said') said.push(...bullets(body));
     else if (name === 'hand_steps') handSteps.push(...bullets(body));
     else if (name === 'cannot') cannot = body.trim();
+    else if (name === 'leave_out') {
+      for (const line of bullets(body)) {
+        const left = readLeaveOut(line, partFor);
+        if (left.problem) problems.push(left.problem);
+        else leaveOut.push(left);
+      }
+    }
     else if (name === 'fits') {
       for (const line of bullets(body)) {
         const fit = readFit(line, partFor);
@@ -68,7 +81,8 @@ export function readResolveAnswer(text, { listFor, partFor, show }) {
     problems.push(`The answer opens <${left[1]}> and never closes it with </${left[1]}>.`);
   }
 
-  if (cannot !== null) return { said, lists: [], fits: [], handSteps, cannot, problems: [] };
+  const more = leaveAllowed ? { leaveOut } : {};
+  if (cannot !== null) return { said, lists: [], fits: [], handSteps, cannot, problems: [], ...more };
   if (found === 0 && problems.length === 0) problems.push('The answer holds none of the tags of the guide: write <said>, one <list part="..."> for each part you change, <fits> and <hand_steps>, or <cannot>.');
 
   const seen = new Map();
@@ -97,7 +111,25 @@ export function readResolveAnswer(text, { listFor, partFor, show }) {
     kept.push({ part, written: list.written.trim(), text: list.text });
   }
   if (problems.length === 0 && kept.length === 0) problems.push('The answer holds no list: give one whole list for each part you change, or <cannot>.');
-  return { said, lists: kept, fits, handSteps, cannot: null, problems };
+  return { said, lists: kept, fits, handSteps, cannot: null, problems, ...more };
+}
+
+/**
+ * Reads one line of <leave_out>: "<part>: <object name or layer> - "<the words of a note>".
+ *
+ * @param {string} line
+ * @param {(written: string) => string | null} partFor
+ * @returns {{ part: string, written: string, object: string, quote: string, line: string } | { problem: string }}
+ */
+export function readLeaveOut(line, partFor) {
+  const match = /^(.+?\.3dm)\s*:\s*(.+?)\s+-\s+["'`](.+)["'`]\s*$/i.exec(line.trim());
+  if (match === null) {
+    return { problem: `The <leave_out> line "${line}" cannot be read. Write it as <part>.3dm: <object name or layer> - "<the words of the note that allows it>".` };
+  }
+  const written = match[1].trim();
+  const part = partFor(written);
+  if (part === null) return { problem: `The <leave_out> line "${line}" names ${written}, which is no part of the assembly.` };
+  return { part, written, object: match[2].trim(), quote: match[3].trim(), line: line.trim() };
 }
 
 /**

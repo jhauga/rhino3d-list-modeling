@@ -14,6 +14,7 @@ folder of this repository. It always starts with `node tools/listModeling`.
 | --- | --- |
 | `--run <list-file>` | Starts Rhino, builds the list in a new model, and saves the model. |
 | `--close` | With `--run`: closes Rhino when the model is saved. |
+| `--into <model.3dm>` | With `--run`: rebuilds that model from the list, after a copy into a `.backup` folder beside it. |
 | `--dry-run` | Shows what a call would do. Nothing is started and nothing is saved. |
 | `--new <folder-name>` | Makes a folder for a run you want to repeat. |
 | `--help` | Shows every option. |

@@ -216,6 +216,26 @@ test('a record of a run that used the defaults of the AI tool says so, and one c
   assert.match(text, /^- model: the AI tool's own default\n- effort: the AI tool's own default\n- timeout: 600 seconds\n- repair rounds: 0\n- process: none\n\n<!-- A list rebuilds a whole part\.[\s\S]*?-->\n\n## Entry 1: mount\.3dm\n\n- outcome: could not be done \(the part has no wall to move\)\n- tries: 1\n- ai tool: 1 call, 1 second\n<!-- To try this entry again, /m);
   assert.ok(text.endsWith(`- ai tool: 1 call, 1 second\n${RETRY_HELP.join('\n')}\n\n${USER_RESOLVED_HELP.join('\n')}\n`));
   assert.doesNotMatch(text, /rhino:|stopped early/);
+  assert.doesNotMatch(text, /- script:|- reset:/);
+});
+
+test('a record names the script the run wrote, and what a reset moved, so that a later reset finds them', () => {
+  const base = { reportName: 'assembly-report.md', started: WHEN, settings: { aiTool: 'claude', timeout: 'none, no limit', repairRounds: 3, process: 'fdm' }, output: 'lists', entries: [] };
+  const moved = resolutionText({
+    ...base,
+    script: 'rebuild.bat',
+    reset: [
+      { from: 'resolved/2026-01-10-080000', to: '.archive/resolved/2026-01-10-080000' },
+      { from: 'lists/mount.md', to: '.archive/mount.md' },
+    ],
+  });
+  assert.match(
+    moved,
+    /\n- lists go to: lists\n- script: rebuild\.bat\n- reset: moved into \.archive what earlier runs wrote\n {2}- resolved\/2026-01-10-080000 -> \.archive\/resolved\/2026-01-10-080000\n {2}- lists\/mount\.md -> \.archive\/mount\.md\n\n/,
+  );
+  assert.match(resolutionText({ ...base, reset: [] }), /\n- reset: nothing earlier runs wrote was there to move\n\n/);
+  // The lines are read past as settings of the record: no entry, no note.
+  assert.deepEqual(parseResolution(moved).entries, []);
 });
 
 test('a retry carries its notes forward without the retry line, with the histories it used; a failed entry gets the help', () => {

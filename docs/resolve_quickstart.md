@@ -1,6 +1,11 @@
 <!-- explain-like-i-am-5 -->
 # Resolve - Quickstart
 
+> **Work in progress (WIP).** Resolve does not yet work well enough to rely
+> on: runs can take hours, some entries cannot be done, and some lists give
+> parts that do not fit as asked. Check every list before you build it, and
+> every part before you print it.
+
 From a change you write down to new lists for your parts, without the
 reasons. The [full page](resolve.md) explains what is sent, what the report
 can say and what is written, and the [cheatsheet](resolve_cheatsheet.md) is
@@ -174,6 +179,44 @@ If you made the change yourself in Rhino, write `- user-resolved: true`
 under the entry instead. The next run marks it resolved `by hand` and asks
 no AI. [Trying an entry again](resolve.md#trying-an-entry-again) has every
 line you can write, and how to show the AI the steps you took by hand.
+
+## Get printed parts ready to print
+
+To size every printed part so the parts fit once printed, with no entries:
+
+1. Write a report with these lines in the folder of your assembly:
+
+   ```md
+   # Assembly Report
+
+   - do: 3d-printing
+   - process: fdm
+   - script: true
+   - assembly: enclosure.3dm
+   - goal: Fit 3d printed assembly
+   ```
+
+   Every part the assembly places is sized, in PLA. If some parts are bought,
+   name the printed ones under `goal` instead, one bullet each, such as
+   `  - parts/lid.3dm: petg`.
+2. Run a dry run:
+
+   ```text
+   node tools/listModeling --resolve C:\Projects\acme-enclosure --dry-run
+   ```
+
+   You should see `Sized:` with the parts, the script's name, and
+   `AI calls: at most ...`.
+3. Run it without `--dry-run`. You should see
+   `The order, from the outside in: ...`, then one step for each part.
+4. At the end, the run names the script, such as
+   `C:\Projects\acme-enclosure\assemblyReport.bat`. Run it when you are
+   ready. It copies each part into a `.backup` folder beside it, then rebuilds
+   it from its list.
+
+[Getting printed parts ready](resolve.md#getting-printed-parts-ready) has
+the other ways to name the parts, the order, notes, and starting over with
+`- status: reset`.
 
 ## If something goes wrong
 

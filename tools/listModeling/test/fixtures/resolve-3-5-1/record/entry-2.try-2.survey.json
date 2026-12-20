@@ -1,0 +1,110 @@
+{
+ "parts": {
+  "parts/housing.3dm": {
+   "units": "inches",
+   "tolerance": 0.001,
+   "layers": [
+    {
+     "path": "Parts",
+     "objects": 1
+    }
+   ],
+   "objects": [
+    {
+     "layer": "Parts",
+     "name": "housing",
+     "kind": "brep",
+     "closed": true,
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       1,
+       1,
+       1
+      ]
+     ],
+     "volume": 1,
+     "id": "00000000-0000-0000-0000-000000000001",
+     "faces": 6,
+     "rounds": []
+    }
+   ],
+   "count": 1,
+   "solids": 1,
+   "more": 0,
+   "list": {
+    "source": "embedded",
+    "lines": 13,
+    "text": "# Document\n\n- units: in\n\n# Element: Boolean\n\n## housing\n\n- LayerName: Parts\n- width: 1\n- height: 1\n- depth: 1\n"
+   },
+   "coverage": {
+    "build": {
+     "errors": [],
+     "warnings": [],
+     "messages": []
+    },
+    "compare": {
+     "units": "inches",
+     "limits": {
+      "extents": 0.002,
+      "volume": 0.01,
+      "surface": 0.003937
+     },
+     "counts": {
+      "same": 1
+     },
+     "objects": [
+      {
+       "status": "same",
+       "part": {
+        "layer": "Parts",
+        "name": "housing",
+        "kind": "brep",
+        "closed": true,
+        "box": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          1,
+          1,
+          1
+         ]
+        ],
+        "volume": 1
+       },
+       "built": {
+        "layer": "Parts",
+        "name": "housing",
+        "kind": "brep",
+        "closed": true,
+        "box": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          1,
+          1,
+          1
+         ]
+        ],
+        "volume": 1
+       },
+       "extents": 0,
+       "volumeChange": 0,
+       "surface": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

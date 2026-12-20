@@ -122,6 +122,10 @@ async function main(argv, io) {
     return newFolder(flags, saved.settings, io);
   }
   checkValues(flags);
+  if (flags.into !== undefined && flags.run === undefined) {
+    throw usageError(`--into goes with --run and with nothing else: it names the model a list is built into.
+Usage: ${USAGE.run.replace(' [--close]', ' --into <model.3dm> [--close]')}`);
+  }
 
   // A new report is filled in from the saved settings, as a new config folder is.
   if (flags.assemblyReport !== undefined) {

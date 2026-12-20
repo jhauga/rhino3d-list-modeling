@@ -49,6 +49,16 @@ export function driverPath(toolDir = TOOL_DIR) {
 }
 
 /**
+ * The script that runs inside Rhino for --run --into: it builds a list as a model's own list,
+ * with its Import paths starting at the model's folder.
+ *
+ * @param {string} [toolDir]
+ */
+export function intoDriverPath(toolDir = TOOL_DIR) {
+  return path.join(toolDir, 'rhino', 'into_list.py');
+}
+
+/**
  * The script that runs inside Rhino for a resolve run.
  *
  * @param {string} [toolDir]

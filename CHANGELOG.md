@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.6.0] - 2026-12-20
+
+### Added
+
+- An assembly report can get printed parts ready to print: with
+  `- do: 3d-printing`, `listModeling --resolve` finds which part surrounds
+  which, sizes the printed parts from the outside in, one step per part, by
+  the fits of the 3d-printing skill for each pair of materials, and writes a
+  list for each.
+- Three ways to name the parts to size: none (every part of the assembly),
+  part bullets under `goal`, or `printed parts` nested with `Fits:`, with
+  `NOTE:` and `Post Process:` lines per part.
+- Report lines `path`, `status` (`reset`, `open`, `resolved`), `do`,
+  `script` and `script-name`, and nested list file names under `output`.
+- `status: reset` moves what earlier runs wrote into `.archive/` and starts
+  over.
+- With `script: true`, a run writes a script that rebuilds each part from its
+  list.
+- `--run <list> --into <model.3dm>` builds a list as that model's own list and
+  replaces the model after a copy into a dated `.backup` folder.
+- An answer can leave named objects out of the overlap check when a note of
+  the report allows it.
+- The dry run of a size loop says how many steps it has and at most how many
+  AI calls they make.
+
+### Changed
+
+- A step's placement check measures only the parts it touches, meshes are
+  kept for the whole run, and the record and the terminal say how long Rhino
+  and the AI each worked. The record lists each Rhino request of a step with
+  its seconds.
+- The Assembly Report feature (`--assembly-report`, `--resolve`) is marked as
+  a work in progress in its documentation: runs can take hours, some entries
+  cannot be done, and some lists give parts that do not fit as asked.
+- A frozen copy is written fresh each run; a different file of that name
+  keeps its name.
+
 ## [0.0.0-alpha.3.5.1] - 2026-12-19
 
 ### Fixed

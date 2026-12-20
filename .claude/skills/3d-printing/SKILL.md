@@ -225,6 +225,21 @@ and the `thread` line) and its heat-set insert recipe. A thread plug-in named
 in a report is not used: a list draws a thread with its `thread` line, which
 follows this skill's `iso_thread` (a tool test compares the two profiles).
 
+**Size steps (`do: 3d-printing`).** A report with that line has each printed
+part sized in a step of its own, from the outside in. Each step sends this
+skill whole: `SKILL.md` and every file of `references/`, with
+`tools/listModeling/prompts/size.md`, which points the AI to sections 4, 5
+and 7 here, to `references/fits-by-material.md` sections 5 ("Who carries
+the fit") and 6 (the TPU sleeve example), to
+`references/fasteners-and-threads.md` section 1 when a screw, insert or
+thread is involved, and to "Nominal Wall" in
+`references/plastic-part-design.md`. The step's text gives the materials of
+the part and of each neighbor, printed or bought, so the fit comes from this
+skill's table for that pair. A change to those sections changes what size
+steps do, and the size kits of the `resolve` suite (`tests/resolve/sizing/`)
+use their numbers (a TPU grip of 0.1 mm a side, a resin slide of 0.1 mm, a
+PETG slide and a snug pocket of 0.2 mm).
+
 ## 10. Scripts and references
 
 Scripts, Python 3:

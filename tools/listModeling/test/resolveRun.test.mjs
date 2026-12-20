@@ -12,6 +12,7 @@ import { test } from 'node:test';
 
 import { checkerPath } from '../src/check.mjs';
 import { DEFAULTS, NO_TIME_LIMIT } from '../src/resolve.mjs';
+import { parseResolution } from '../src/resolveNotes.mjs';
 import { planEntry, settle } from '../src/resolveReport.mjs';
 import { RESOLVE_GIVE_UP_CLOSING_LINE } from '../src/resolvePrompt.mjs';
 import { parseCommandLine } from '../src/cli.mjs';
@@ -1066,4 +1067,416 @@ test('a dry run where the AI tool or Rhino is missing says so and still ends wit
   assert.match(result.out, /\nAI tool: {2}claude \(from the command line\)\n {10}claude was not found on PATH: a real run would stop before Rhino is started\.\n/);
   assert.match(result.out, /\nRhino: {4}not found: a real run stops before anything is started\.\n {10}_LIST_MODELING_RHINO names a program that was not found: /);
   assert.match(result.out, /\nAsked: {4}claude -p --tools Read /);
+});
+
+// ---- status: reset, open and resolved ---------------------------------------------------------------
+
+const EARLIER = '2026-01-10-080000';
+// The entry of MOUNT as an earlier run left it: resolved, with the line this tool writes.
+const MOUNT_RESOLVED = [...MOUNT, `  - resolved: 2026-01-10 08:00, resolved/${EARLIER}/resolution.md, lists: mount.md`];
+
+// The record of an earlier run that wrote mount.md into the folder of the report.
+function earlierRun(folder) {
+  const file = path.join(folder, 'resolved', EARLIER, 'resolution.md');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    [
+      '# Resolution', '', '- report: assembly-report.md', '- started: 2026-01-10 08:00', '- lists go to: the folder of the report', '',
+      '## Entry 1: parts/mount.3dm', '', '- issue: the wall is longer', '- outcome: done', '- lists:',
+      '  - mount.md (written), 12 lines, for parts/mount.3dm; a copy is entry-1.mount.md', '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(path.join(folder, 'mount.md'), 'the list of the earlier run\n');
+}
+
+test('status: reset moves what earlier runs wrote into .archive, takes the resolved lines out, runs every entry, and ends with status: resolved', withChecker, async (t) => {
+  const folder = job(t, [...MOUNT_RESOLVED, ...HOUSING], ['- status: reset']);
+  earlierRun(folder);
+  const before = fs.readFileSync(path.join(folder, 'assembly-report.md'), 'utf8');
+  const result = await resolve(t, { folder, answers: [GOOD, HOUSING_GOOD] });
+  assert.equal(result.code, 0, result.err);
+
+  // The earlier record and its list are in .archive; the list of this run takes the name again.
+  assert.equal(fs.existsSync(path.join(folder, '.archive', 'resolved', EARLIER, 'resolution.md')), true);
+  assert.equal(fs.readFileSync(path.join(folder, '.archive', 'mount.md'), 'utf8'), 'the list of the earlier run\n');
+  assert.equal(fs.readFileSync(path.join(folder, 'mount.md'), 'utf8'), LIST('mount'));
+  assert.deepEqual(fs.readdirSync(path.join(folder, 'resolved')), [STAMP]);
+  assert.ok(result.err.includes(`status: reset: what earlier runs wrote moved into ${path.join(folder, '.archive')}. The report now says status: open.\n  resolved/${EARLIER} -> .archive/resolved/${EARLIER}\n  mount.md -> .archive/mount.md\n`), result.err);
+  assert.ok(result.err.includes('The report now says status: resolved.\n'), result.err);
+
+  // Both entries ran; each has the marker of this run, and the status line says resolved.
+  const report = result.report();
+  assert.equal(result.calls.length, 2);
+  assert.doesNotMatch(report, new RegExp(EARLIER));
+  assert.equal((report.match(new RegExp(`resolved/${STAMP}/resolution\\.md`, 'g')) ?? []).length, 2);
+  assert.match(report, /\n- status: resolved\n/);
+
+  // The record keeps the report as it was read, and says what moved.
+  assert.equal(fs.readFileSync(path.join(result.record, 'assembly-report.md'), 'utf8'), before);
+  assert.match(result.resolution(), new RegExp(`\\n- reset: moved into \\.archive what earlier runs wrote\\n {2}- resolved/${EARLIER} -> \\.archive/resolved/${EARLIER}\\n {2}- mount\\.md -> \\.archive/mount\\.md\\n`));
+});
+
+test('a dry run with status: reset says what would move, moves nothing, and shows the entries as the reset leaves them', async (t) => {
+  const folder = job(t, [...MOUNT_RESOLVED, ...HOUSING], ['- status: reset']);
+  earlierRun(folder);
+  const before = listing(folder);
+  const text = fs.readFileSync(path.join(folder, 'assembly-report.md'), 'utf8');
+  const result = await resolve(t, { folder, argv: ['--dry-run'] });
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(listing(folder), before);
+  assert.equal(fs.readFileSync(path.join(folder, 'assembly-report.md'), 'utf8'), text);
+  assert.match(
+    result.out,
+    new RegExp(
+      '\\nStatus: {3}reset \\(from the report, line 4\\): a real run first moves what earlier runs wrote into \\.archive and starts over; the line becomes "status: open"\\n' +
+        ` {10}It moves into \\.archive:\\n {12}resolved/${EARLIER} -> \\.archive/resolved/${EARLIER}\\n {12}mount\\.md -> \\.archive/mount\\.md\\n` +
+        ' {10}The entries below are as the reset leaves them, without the resolved lines this tool wrote\\.\\n',
+    ),
+  );
+  // The entry an earlier run resolved is to do again, and the list it gets is mount.md: the old one moves.
+  assert.match(result.out, /\nEntry 1 \(line 6\): to do\n {2}master: {3}parts\/mount\.3dm\n/);
+  assert.match(result.out, /\n {2}lists: {4}mount\.md \(for parts\/mount\.3dm\)\n/);
+});
+
+test('a lock file in what a reset would move stops the run before anything moves', async (t) => {
+  const folder = job(t, MOUNT_RESOLVED, ['- status: reset']);
+  earlierRun(folder);
+  fs.writeFileSync(path.join(folder, 'resolved', EARLIER, 'preview.3dm.rhl'), '');
+  const before = listing(folder);
+  const result = await resolve(t, { folder });
+  assert.equal(result.code, 2);
+  assert.match(result.err, /The reset cannot start: Rhino has a file open that it would move \(a lock file is beside it\):\n.*preview\.3dm\.rhl\nClose them in Rhino first\. Nothing was moved\./);
+  assert.deepEqual(listing(folder), before);
+  assert.deepEqual(result.kinds(), []);
+
+  // A dry run tells it as a problem.
+  const dry = await resolve(t, { folder, argv: ['--dry-run'] });
+  assert.equal(dry.code, 2);
+  assert.match(dry.out, /\n {2}status: reset cannot start while Rhino has a file open that it would move: .*preview\.3dm\.rhl is there\.\n/);
+});
+
+test('status: resolved starts nothing, and a dry run says so', async (t) => {
+  const folder = job(t, MOUNT, ['- status: resolved']);
+  const result = await resolve(t, { folder });
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(result.kinds(), []);
+  assert.equal(result.calls.length, 0);
+  assert.match(result.err, /The report says status: resolved \(line 4 of .*\)\. Nothing was started\. Write "- status: reset" there to start over, or "- status: open" to do what is left\.\n/);
+
+  const dry = await resolve(t, { folder, argv: ['--dry-run'] });
+  assert.equal(dry.code, 0, dry.err);
+  assert.match(dry.out, /\nThe report says status: resolved: a real run starts nothing\.\n$/);
+});
+
+test('status: open becomes resolved only when every entry is done; a report without a status line gets none', withChecker, async (t) => {
+  const failing = await resolve(t, { entries: [...MOUNT, ...HOUSING], settings: ['- status: open'], answers: [GOOD, CANNOT] });
+  assert.equal(failing.code, 1);
+  assert.match(failing.report(), /\n- status: open\n/);
+
+  const allDone = await resolve(t, { entries: MOUNT, settings: ['- status: open'] });
+  assert.equal(allDone.code, 0, allDone.err);
+  assert.match(allDone.report(), /\n- status: resolved\n/);
+
+  const none = await resolve(t, { entries: MOUNT });
+  assert.equal(none.code, 0, none.err);
+  assert.doesNotMatch(none.report(), /status:/);
+
+  // Every entry resolved already: the line is set without a run.
+  const folder = job(t, MOUNT_RESOLVED, ['- status: open']);
+  earlierRun(folder);
+  const already = await resolve(t, { folder });
+  assert.equal(already.code, 0, already.err);
+  assert.deepEqual(already.kinds(), []);
+  assert.match(already.report(), /\n- status: resolved\n/);
+});
+
+// ---- the size loop of do: 3d-printing ------------------------------------------------------------
+
+// A report that sizes the mount (TPU) and, nested in it, the housing (PLA); the switch is bought.
+const SIZING = [
+  '- do: 3d-printing',
+  '- printed parts:',
+  '  - parts/mount.3dm: tpu',
+  '    - NOTE: ignore the wires of the switch',
+  '    - Fits:',
+  '      - parts/housing.3dm: pla',
+  '        - Post Process: thread holes for 3d print',
+];
+
+// What Rhino's order request measures of the folder of `job`: the mount around the housing,
+// the two touching, and the bought switch overlapping the housing.
+function orderOf(t, folder, shares = [['mount', 'housing', 0.7], ['housing', 'mount', 0.2]]) {
+  const real = (name) => fs.realpathSync(path.join(folder, 'parts', `${name}.3dm`));
+  const file = path.join(tempDir(t), 'order.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      parts: ['mount', 'housing', 'slideSwitch'].map((name, index) => ({ label: `${name}.3dm`, file: real(name), objects: 1, box: [[0, 0, 0], [3 - index, 3 - index, 3 - index]] })),
+      surround: shares.map(([outer, inner, share]) => ({ outer: real(outer), inner: real(inner), share })),
+      pairs: [
+        { a: real('mount'), b: real('housing'), gap: 0, overlap: false },
+        { a: real('housing'), b: real('slideSwitch'), gap: -0.01, overlap: true },
+      ],
+    }),
+  );
+  return file;
+}
+
+test('do: 3d-printing: Rhino measures the order once, each part is one step from the outside in, and a leave-out must quote its note', withChecker, async (t) => {
+  const folder = job(t, [], SIZING);
+  const leave = (quote) => ['<leave_out>', `- parts/slideSwitch.3dm: Wires - "${quote}"`, '</leave_out>'];
+  const result = await resolve(t, {
+    folder,
+    env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder) },
+    answers: [
+      answer({ part: 'parts/mount.3dm', said: ['The mount grips the housing by 0.1 mm a side; the mount carries the fit.'], list: LIST('mount') }),
+      answer({ part: 'parts/housing.3dm', said: ['Made room for the switch.'], list: LIST('housing'), more: leave('ignore the screws') }),
+      answer({ part: 'parts/housing.3dm', said: ['Made room for the switch; its wires are left out.'], list: LIST('housing'), more: leave('Ignore the WIRES of the switch') }),
+    ],
+  });
+  assert.equal(result.code, 0, result.err);
+  const part = (name) => path.join(folder, 'parts', `${name}.3dm`);
+
+  // One order request, before the first step.
+  const requests = result.rhino().requests.map((one) => one.request);
+  assert.equal(requests.filter((request) => request.kind === 'order').length, 1);
+  assert.deepEqual(requests.find((request) => request.kind === 'order').measure, [part('mount'), part('housing')]);
+  assert.ok(result.err.includes('The order, from the outside in: 1. parts/mount.3dm (tpu), 2. parts/housing.3dm (pla)'), result.err);
+
+  // The prompts: the size guide, the skill's files, the step, and what the step before did.
+  assert.equal(result.calls.length, 3);
+  const [first, second, repair] = result.calls.map((call) => call.stdin);
+  assert.match(first, /\n<size_guide>\n# Size a printed part so the parts fit once printed\n/);
+  assert.match(first, /\n<skill_files>\nThe files of the 3d-printing skill\n[\s\S]*3d-printing\.SKILL\.md \(SKILL\.md\)[\s\S]*3d-printing\.references\.fits-by-material\.md \(references\/fits-by-material\.md\)\n/);
+  assert.match(first, /\n<step>\nThe step to do\n\nStep 1 of 2 of the size loop\.\nPart to size: parts\/mount\.3dm \(tpu\)\nPrinted parts it touches, which you may change too: parts\/housing\.3dm\.\n/);
+  assert.doesNotMatch(first, /\n<entry>\n/);
+  assert.match(second, /\nStep 2 of 2 of the size loop\.\nPart to size: parts\/housing\.3dm \(pla\)\n/);
+  assert.match(second, /\nWhat the steps before this one did:\n- Step 1, parts\/mount\.3dm: The mount grips the housing by 0\.1 mm a side; the mount carries the fit\. \(lists of mount\.md\)\n/);
+  assert.match(second, /\n- NOTE: ignore the wires of the switch \(from parts\/mount\.3dm\)\n/);
+  assert.match(second, /\nPost process of this part, to do in its list:\n- thread holes for 3d print\n/);
+  assert.match(repair, /A leave-out must quote the note that allows it, word for word\./);
+
+  // The step's place checks measure only its pairs, with the wires left out of the switch.
+  const places = requests.filter((request) => request.kind === 'place' && (request.leaveOut ?? []).length > 0);
+  assert.equal(places.length, 2);
+  for (const place of places) {
+    assert.deepEqual(place.leaveOut, [{ part: part('slideSwitch'), objects: ['Wires'] }]);
+    assert.deepEqual(new Set(place.pairs.map((pair) => pair.map((one) => path.basename(one)).join(' '))), new Set(['housing.3dm mount.3dm', 'housing.3dm slideSwitch.3dm']));
+  }
+
+  // The lists, and the record with its order, its steps and their times. No step adds a resolved line to the report.
+  assert.equal(fs.readFileSync(path.join(folder, 'mount.md'), 'utf8'), LIST('mount'));
+  assert.equal(fs.readFileSync(path.join(folder, 'housing.md'), 'utf8'), LIST('housing'));
+  const record = result.resolution();
+  assert.match(record, /\n- size order: 1\. parts\/mount\.3dm \(tpu\), 2\. parts\/housing\.3dm \(pla\)\n- surround shares \(outer around inner\):\n {2}- parts\/mount\.3dm around parts\/housing\.3dm: 0\.7\n {2}- parts\/housing\.3dm around parts\/mount\.3dm: 0\.2\n- time: Rhino worked \d+ seconds?, claude \d+ seconds?\n/);
+  assert.match(record, /\n## Step 1: size parts\/mount\.3dm \(tpu\)\n\n- issue: size for printing\n- outcome: done\n/);
+  assert.match(record, /\n## Step 2: size parts\/housing\.3dm \(pla\)\n\n- issue: size for printing\n- outcome: done\n- tries: 2\n/);
+  // Each step lists its Rhino requests with their seconds, for the timing of a size loop.
+  assert.match(
+    record,
+    /\n- time: Rhino \d+ seconds?, claude \d+ seconds?\n- rhino requests:\n {2}- measure the models and build their lists: \d+ seconds?\n {2}- build the lists: \d+ seconds?\n {2}- compare the built parts with the parts: \d+ seconds?\n {2}- place the parts as they are: \d+ seconds?\n {2}- place the built parts: \d+ seconds?\n- inside it:\n/,
+  );
+  assert.match(record, /\n- time: Rhino \d+ seconds?, claude \d+ seconds?\n- rhino requests:\n(?: {2}- [^\n]+: \d+ seconds?\n)+- around it:\n {2}- parts\/mount\.3dm \(tpu\)\n- touching it:\n {2}- parts\/mount\.3dm \(touching\)\n {2}- parts\/slideSwitch\.3dm \(overlapping\)\n- objects left out of the checks:\n {2}- parts\/slideSwitch\.3dm: Wires, as "Ignore the WIRES of the switch" allows\n/);
+  assert.match(record, /\n### Step 2, try 1: what went wrong\n/);
+  assert.doesNotMatch(result.report(), /resolved:/);
+  assert.ok(result.err.includes('Done: 2 of 2 entries and steps;'), result.err);
+  assert.match(result.err, /\nRhino worked \d+ seconds? on this step, claude \d+ seconds?\.\n/);
+
+  // The record reads back with its steps, so a later run finds their last tries.
+  const back = parseResolution(record);
+  assert.deepEqual(back.entries.map((one) => [one.kind, one.number, one.master, one.issues[0], one.outcome, one.failures.length]), [
+    ['step', 1, 'parts/mount.3dm', 'size for printing', 'done', 0],
+    ['step', 2, 'parts/housing.3dm', 'size for printing', 'done', 1],
+  ]);
+});
+
+const MOUNT_SIZED = answer({ part: 'parts/mount.3dm', said: ['Sized the mount.'], list: LIST('mount') });
+const HOUSING_SIZED = answer({ part: 'parts/housing.3dm', said: ['Sized the housing.'], list: LIST('housing') });
+
+test('a measured order that contradicts the report is a note in the terminal and the record, and the order of the report is kept', withChecker, async (t) => {
+  const folder = job(t, [], SIZING);
+  const result = await resolve(t, {
+    folder,
+    env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder, [['housing', 'mount', 0.7], ['mount', 'housing', 0.2]]) },
+    answers: [MOUNT_SIZED, HOUSING_SIZED],
+  });
+  assert.equal(result.code, 0, result.err);
+  const note =
+    'the report nests parts/housing.3dm under parts/mount.3dm with Fits, but Rhino measures parts/housing.3dm around parts/mount.3dm (0.7 against 0.2); the order of the report is kept.';
+  assert.ok(result.err.includes(`Note: ${note}\n`), result.err);
+  assert.ok(result.err.includes('The order, from the outside in: 1. parts/mount.3dm (tpu), 2. parts/housing.3dm (pla)'), result.err);
+  assert.ok(result.resolution().includes(`\n- size order: 1. parts/mount.3dm (tpu), 2. parts/housing.3dm (pla)\n  - ${note}\n`));
+});
+
+test('a step may change an outer part an earlier step sized: its list takes the place of the earlier one, and the checks place it as built', withChecker, async (t) => {
+  const folder = job(t, [], SIZING);
+  const both = answer({
+    part: 'parts/housing.3dm',
+    said: ['Sized the housing; the mount, not the housing, carries the fit, so the mount grew too.'],
+    list: LIST('housing'),
+    more: ['<list part="parts/mount.3dm">', LIST('mount', 1.05).trimEnd(), '</list>'],
+  });
+  const result = await resolve(t, { folder, env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder) }, answers: [MOUNT_SIZED, both] });
+  assert.equal(result.code, 0, result.err);
+  // One list for each part in a run: the mount's list of step 2 replaces that of step 1.
+  assert.equal(fs.readFileSync(path.join(folder, 'mount.md'), 'utf8'), LIST('mount', 1.05));
+  assert.equal(fs.readFileSync(path.join(folder, 'housing.md'), 'utf8'), LIST('housing'));
+  const record = result.resolution();
+  assert.match(record, /\n## Step 1: size parts\/mount\.3dm \(tpu\)[\s\S]*\n- lists:\n {2}- mount\.md \(written\)/);
+  assert.match(record, /\n## Step 2: size parts\/housing\.3dm \(pla\)[\s\S]*\n- lists:\n {2}- housing\.md \(written\)[^\n]*\n {2}- mount\.md \(written\)/);
+  // Step 2 places the mount as its own answer builds it, and measures it with its neighbors.
+  const places = result.rhino().requests.map((one) => one.request).filter((request) => request.kind === 'place' && !request.baseline);
+  const last = places.at(-1);
+  assert.ok(Object.keys(last.swap).some((key) => path.basename(key) === 'mount.3dm' && last.swap[key].includes(`${path.sep}step-2${path.sep}`)), JSON.stringify(last.swap));
+  assert.ok(last.pairs.some((pair) => pair.some((one) => path.basename(one) === 'mount.3dm')), JSON.stringify(last.pairs));
+});
+
+test('entries and steps in one report: the entries run first, and a step starts from the list an entry wrote', withChecker, async (t) => {
+  const folder = job(t, MOUNT, ['- do: 3d-printing', '- printed parts:', '  - parts/mount.3dm: petg']);
+  const result = await resolve(t, { folder, env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder) }, answers: [GOOD, MOUNT_SIZED] });
+  assert.equal(result.code, 0, result.err);
+  assert.ok(result.err.indexOf('Entry 1 of 1: parts/mount.3dm') < result.err.indexOf('Step 1 of 1: parts/mount.3dm'), result.err);
+  assert.match(result.resolution(), /\n## Step 1: size parts\/mount\.3dm \(petg\)[\s\S]*\n- starting lists:\n {2}- parts\/mount\.3dm: the list mount\.md, which an earlier entry of this run wrote\n/);
+  // The entry is marked in the report; the step is not.
+  assert.equal((result.report().match(/resolved:/g) ?? []).length, 1);
+  assert.ok(result.err.includes('Done: 2 of 2 entries and steps;'), result.err);
+});
+
+test('Ctrl+C during a step stops it, the steps after it are not reached, and the record is written', withChecker, async (t) => {
+  const folder = job(t, [], SIZING);
+  const signals = new EventEmitter();
+  const rhinoRecord = path.join(tempDir(t), 'rhino-step.json');
+  const running = resolve(t, {
+    folder,
+    words: 'ordered,survey,no-reply',
+    env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder), _LIST_MODELING_FAKE_RHINO_RECORD: rhinoRecord },
+    answers: [MOUNT_SIZED],
+    overrides: { signals },
+  });
+  assert.ok(await until(entrySent(rhinoRecord), 10000), 'the step was never sent to Rhino');
+  signals.emit('SIGINT');
+  const result = await running;
+
+  assert.equal(result.code, 1);
+  assert.match(result.err, /\nStopping the run\. Ctrl\+C again ends the command at once\.\n/);
+  const record = result.resolution();
+  assert.match(record, /\n- the run stopped early: The run was stopped while Rhino was asked to build the lists /);
+  assert.match(record, /\n## Step 1: size parts\/mount\.3dm \(tpu\)\n\n- issue: size for printing\n- outcome: not done /);
+  assert.match(record, /\n## Step 2: size parts\/housing\.3dm \(pla\)\n\n- issue: size for printing\n- outcome: not reached\n/);
+  assert.equal(SIGNALS.every((name) => signals.listenerCount(name) === 0), true);
+});
+
+test('a step that could not be done waits, and a retry line under it in the record runs it again with the notes', withChecker, async (t) => {
+  const folder = job(t, [], SIZING);
+  const order = orderOf(t, folder);
+  const first = await resolve(t, { folder, env: { _LIST_MODELING_FAKE_RHINO_ORDER: order }, answers: [MOUNT_SIZED, CANNOT, CANNOT] });
+  assert.equal(first.code, 1);
+  assert.match(first.resolution(), /\n## Step 2: size parts\/housing\.3dm \(pla\)\n\n- issue: size for printing\n- outcome: could not be done /);
+
+  // Without notes, a second run leaves the step waiting.
+  const later = (day) => () => new Date(2026, 0, day, 9, 30, 0);
+  const waiting = await resolve(t, { folder, env: { _LIST_MODELING_FAKE_RHINO_ORDER: order }, answers: [MOUNT_SIZED], overrides: { now: later(16) } });
+  assert.equal(waiting.code, 0, waiting.err);
+  assert.ok(waiting.err.includes(`Step 2 waits: it could not be done in resolved/${STAMP}/resolution.md.`), waiting.err);
+  assert.equal(waiting.calls.length, 1);
+
+  // A person asks for a retry under the step, with what to do differently.
+  const recordFile = path.join(first.record, 'resolution.md');
+  fs.writeFileSync(
+    recordFile,
+    fs.readFileSync(recordFile, 'utf8').replace(/(\n## Step 2: size parts\/housing\.3dm \(pla\)\n\n- issue: size for printing\n- outcome: could not be done[^\n]*\n)/, '$1- retry: true\n- make the walls 1.2 mm thinner where the switch sits\n'),
+  );
+  const retried = await resolve(t, { folder, env: { _LIST_MODELING_FAKE_RHINO_ORDER: order }, answers: [MOUNT_SIZED, HOUSING_SIZED], overrides: { now: later(17) } });
+  assert.equal(retried.code, 0, retried.err);
+  assert.ok(retried.err.includes(`Step 2 is tried again: resolved/${STAMP}/resolution.md asks for it.`), retried.err);
+  assert.match(retried.calls[1].stdin, /- make the walls 1\.2 mm thinner where the switch sits/);
+  assert.match(retried.calls[1].stdin, /\nStep 2 of 2 of the size loop\.\n/);
+});
+
+test('script: true writes a script that rebuilds each part from its list, the parts in the order of the size loop, and the record names it', withChecker, async (t) => {
+  const folder = job(t, [], [...SIZING, '- script: true']);
+  const result = await resolve(t, { folder, env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder) }, answers: [MOUNT_SIZED, HOUSING_SIZED] });
+  assert.equal(result.code, 0, result.err);
+  const windows = process.platform === 'win32';
+  const name = windows ? 'assemblyReport.bat' : 'assemblyReport.sh';
+  const script = fs.readFileSync(path.join(folder, name), 'utf8');
+  assert.match(script, /written by listModeling --resolve on 2026-01-15 09:30 from assembly-report\.md/);
+  const runs = script.split(/\r?\n/).filter((line) => line.includes('--run'));
+  const sep = windows ? '\\' : '/';
+  assert.deepEqual(
+    runs.map((line) => /--run "([^"]+)" --into "([^"]+)"( --close)?/.exec(line).slice(1)),
+    [
+      ['mount.md', `parts${sep}mount.3dm`, ' --close'],
+      ['housing.md', `parts${sep}housing.3dm`, undefined],
+    ],
+  );
+  // Node starts the tool when listModeling is not on PATH.
+  assert.match(runs[0], /node "[^"]*listModeling\.mjs" --run/);
+  assert.match(result.resolution(), new RegExp(`\\n- script: ${name.replace('.', '\\.')}\\n`));
+  assert.ok(result.err.includes(`The script ${path.join(folder, name)} rebuilds the 2 parts from their lists, each after a copy into .backup beside it. Run it with: `), result.err);
+
+  // A run that writes no list writes no script.
+  const none = job(t, [], [...SIZING, '- script: true']);
+  const failed = await resolve(t, { folder: none, env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, none) }, answers: [CANNOT, CANNOT, CANNOT, CANNOT] });
+  assert.equal(failed.code, 1);
+  assert.equal(fs.existsSync(path.join(none, name)), false);
+  assert.ok(failed.err.includes('Note: the report asks for a script, and no list was written, so no script was written.'), failed.err);
+});
+
+// ---- frozen copies written fresh -----------------------------------------------------------------
+
+// The number the stand-in for Rhino gives an object of a part, as fake-rhino-resolve.mjs does.
+function objectCrc(part, object) {
+  let crc = 7;
+  for (const char of `${fs.readFileSync(part, 'latin1')}|${object.name}|${object.layer.toLowerCase()}`) crc = (crc * 31 + char.charCodeAt(0)) % 2147483647;
+  return crc || 1;
+}
+
+const STRAIN = { name: 'Strain Relief', layer: 'Parts' };
+const keepsAs = (file) => `${LIST('mount').trimEnd()}\n\n## Strain Relief\n\n- Import: mount-kept/${file}\n- position: 1.4, 0.4\n- z-position: 0.488\n`;
+
+test('a frozen copy that is there and still the same as its object is used as it is', withChecker, async (t) => {
+  const folder = job(t);
+  const kept = path.join(folder, 'parts', 'mount-kept', 'strain-relief.3dm');
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, `a frozen copy, crc ${objectCrc(path.join(folder, 'parts', 'mount.3dm'), STRAIN)}\n`);
+  const before = fs.readFileSync(kept, 'utf8');
+
+  const result = await resolve(t, { folder, words: 'survey-not-built', answers: [answer({ list: keepsAs('strain-relief.3dm') })] });
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.calls[0].stdin, /an Import of mount-kept\/strain-relief\.3dm /);
+  const requests = result.rhino().requests.map((one) => one.request);
+  assert.deepEqual(requests.find((request) => request.kind === 'kept'), { kind: 'kept', part: path.join(folder, 'parts', 'mount.3dm'), objects: [STRAIN], files: [kept] });
+  assert.equal(requests.some((request) => request.kind === 'freeze'), false);
+  assert.equal(fs.readFileSync(kept, 'utf8'), before);
+  assert.match(result.resolution(), /\n- frozen copies:\n {2}- mount-kept\/strain-relief\.3dm: "Parts" "Strain Relief" of parts\/mount\.3dm, there already and the same as the part's, used as it is\n/);
+});
+
+test('a frozen copy that is no longer the same keeps its name, and the copy of the part as it is now takes the next free -2 name', withChecker, async (t) => {
+  const folder = job(t);
+  const old = path.join(folder, 'parts', 'mount-kept', 'strain-relief.3dm');
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, 'a frozen copy, crc 1\n');
+
+  const result = await resolve(t, { folder, words: 'survey-not-built', answers: [answer({ list: keepsAs('strain-relief-2.3dm') })] });
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.calls[0].stdin, /an Import of mount-kept\/strain-relief-2\.3dm /);
+  const fresh = path.join(folder, 'parts', 'mount-kept', 'strain-relief-2.3dm');
+  const requests = result.rhino().requests.map((one) => one.request);
+  assert.deepEqual(requests.find((request) => request.kind === 'freeze'), { kind: 'freeze', part: path.join(folder, 'parts', 'mount.3dm'), object: STRAIN, out: fresh });
+  assert.equal(fs.readFileSync(old, 'utf8'), 'a frozen copy, crc 1\n');
+  assert.equal(fs.existsSync(fresh), true);
+  assert.match(result.resolution(), /\n {2}- mount-kept\/strain-relief-2\.3dm: "Parts" "Strain Relief" of parts\/mount\.3dm, alone, where it is\n/);
+});
+
+test('with a path line, a part outside the folder of path is offered no frozen copy', withChecker, async (t) => {
+  const work = tempDir(t);
+  const folder = job(t);
+  fs.renameSync(path.join(folder, 'parts'), path.join(work, 'parts'));
+  const file = path.join(folder, 'assembly-report.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('- master: parts/mount.3dm', `- master: ${path.join(work, 'parts', 'mount.3dm')}`).replace('    - housing.3dm', `    - ${path.join(work, 'parts', 'housing.3dm')}`).replace('- assembly: assembly.3dm', '- path: .\n- assembly: assembly.3dm'));
+  const result = await resolve(t, { folder, words: 'survey-not-built' });
+  assert.equal(result.code, 0, result.err);
+  assert.doesNotMatch(result.calls[0].stdin, /its frozen copy, if you cannot rebuild/);
 });

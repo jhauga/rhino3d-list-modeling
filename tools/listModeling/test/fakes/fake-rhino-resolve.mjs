@@ -45,6 +45,10 @@
 //   _LIST_MODELING_FAKE_RHINO_SLOW     "<kind>:<milliseconds>": a request of that kind is
 //                                      answered only after that long, as a Rhino that
 //                                      places a large assembly takes minutes
+//   _LIST_MODELING_FAKE_RHINO_ORDER    a JSON file with the reply to an order request (its
+//                                      parts, surround and pairs); without it the reply
+//                                      names no part. A place reply may take "overlaps" from
+//                                      it as well, under "place"
 //
 // A real Rhino stays open until a person closes it. This one always ends by itself, so a
 // test never leaves a process behind.
@@ -154,9 +158,10 @@ const WORDS = {
   build: ['built', 'build-error', 'build-empty'],
   compare: ['same', 'different', 'missing'],
   place: ['placed', 'overlap', 'fit-off'],
+  order: ['ordered'],
 };
 const ANY = ['driver-error', 'no-reply', 'end', 'bad-reply'];
-const GOOD = { survey: 'survey', build: 'built', compare: 'same', place: 'placed' };
+const GOOD = { survey: 'survey', build: 'built', compare: 'same', place: 'placed', order: 'ordered' };
 
 function takeWord(words, kind) {
   const index = words.findIndex((word) => ANY.includes(word) || (WORDS[kind] ?? []).includes(word));
@@ -179,17 +184,46 @@ function answer(request, word) {
       return { ...reply, compared: (request.pairs ?? []).map((pair) => compare(pair, word)) };
     case 'place':
       return { ...reply, ...place(request, word) };
+    case 'order':
+      return { ...reply, ...order() };
     case 'views':
       return { ...reply, views: views(request) };
     case 'freeze':
       fs.mkdirSync(path.dirname(request.out), { recursive: true });
-      fs.writeFileSync(request.out, 'a frozen copy\n');
+      // The copy holds the number of its object, as Rhino's DataCRC stands for it.
+      fs.writeFileSync(request.out, `a frozen copy, crc ${objectCrc(request.part, request.object ?? {})}\n`);
       return { ...reply, out: request.out, box: [[0, 0, 0], [1, 1, 1]], units: 'inches' };
+    case 'kept':
+      return {
+        ...reply,
+        objects: (request.objects ?? []).map((object) => objectCrc(request.part, object)),
+        files: (request.files ?? []).map((file) => {
+          try {
+            return Number(/crc (\d+)/.exec(fs.readFileSync(file, 'utf8'))?.[1] ?? Number.NaN) || null;
+          } catch {
+            return null;
+          }
+        }),
+      };
     case 'show':
       return { ...reply, shown: true };
     default:
       return { ...reply, ok: false, problem: `The request kind "${request.kind}" is not known.` };
   }
+}
+
+// The stand-in for the DataCRC of an object of a part: a number from the part's bytes, the
+// object's name and its layer, so that it changes when the part does.
+function objectCrc(part, object) {
+  let bytes = '';
+  try {
+    bytes = fs.readFileSync(part, 'latin1');
+  } catch {
+    return null;
+  }
+  let crc = 7;
+  for (const char of `${bytes}|${object.name ?? ''}|${String(object.layer ?? '').toLowerCase()}`) crc = (crc * 31 + char.charCodeAt(0)) % 2147483647;
+  return crc || 1;
 }
 
 const LIMITS = { extents: 0.002, volume: 0.01, surface: 0.003937 };
@@ -288,15 +322,50 @@ function compare(pair, word) {
   return { part: pair.part, built: pair.built, units: 'inches', limits: LIMITS, counts, objects, seconds: 0.1 };
 }
 
+// The time of a request, as the script in Rhino tells it.
+const TIMINGS = { opening: 0.01, meshing: 0.02, crossing: 0.01, sampling: 0.03, inside: 0, pointsAsked: 0, rays: 0, partsOpened: 1, partsKept: 0 };
+
+// What _LIST_MODELING_FAKE_RHINO_ORDER holds, or nothing.
+function given() {
+  const file = process.env._LIST_MODELING_FAKE_RHINO_ORDER;
+  if (!file) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
 function place(request, word) {
-  const overlaps = [];
+  const overlaps = [...(given().place?.overlaps ?? [])];
   const measured = (request.measure ?? [])[0];
   if (word === 'overlap' && measured) overlaps.push({ a: path.basename(measured), b: 'lcd.3dm', gap: -0.25 / 25.4, at: [0, 0, 1], overlap: true });
   const fits = (request.fits ?? []).map((fit) => {
     const expected = (fit.kind === 'grip' || fit.kind === 'press' ? -1 : 1) * (fit.amount ?? 0) / 25.4;
     return { ...fit, gap: word === 'fit-off' ? 0 : expected, at: [0, 0, 0], found: true };
   });
-  return { units: 'inches', tolerance: 0.001, margin: 1 / 25.4, placed: [], overlaps, fits, assemblyList: null };
+  // A leave-out takes out one object, unless it names one that is "gone".
+  const leftOut = (request.leaveOut ?? []).flatMap((entry) =>
+    (entry.objects ?? []).map((object) => ({ part: entry.part, object, found: true, objects: /gone/i.test(object) ? 0 : 1 })),
+  );
+  return {
+    units: 'inches',
+    tolerance: 0.001,
+    margin: 1 / 25.4,
+    placed: [],
+    overlaps,
+    fits,
+    assemblyList: null,
+    pairsMeasured: (request.pairs ?? []).length,
+    leftOut,
+    timings: TIMINGS,
+  };
+}
+
+// The order of the parts, as the test gives it.
+function order() {
+  const reply = given();
+  return { units: 'inches', tolerance: 0.001, margin: 1 / 25.4, parts: reply.parts ?? [], surround: reply.surround ?? [], pairs: reply.pairs ?? [], timings: { ...TIMINGS, rays: 0.05 } };
 }
 
 function views(request) {

@@ -13,11 +13,13 @@ import { checkFileName, checkList, countText, diagnosticLines, locateChecker } f
 import { USAGE, toolVersion } from './cli.mjs';
 import { EXIT, runError, usageError } from './errors.mjs';
 import { DEFAULTS, resolvePath, timeLimitText } from './resolve.mjs';
+import { recordStamp } from './resolveRecord.mjs';
 import {
   OLD_PLUGIN_PROBLEM,
   REQUEST_VARIABLE,
   driverPath,
   findRhino,
+  intoDriverPath,
   openInPlainRhino,
   rhinoCommand,
   rhinoSourceText,
@@ -78,6 +80,8 @@ export async function runList(flags, io) {
   } catch (error) {
     throw usageError(`The list file could not be read (${listFile}): ${error.message}`);
   }
+  if (flags.into !== undefined) return runInto(flags, io, { listFile, listText, checker, machine, say });
+
   // The relative import paths of a list start at the folder of the list file. A file the
   // list imports and that is not there is an error, so the call ends before Rhino starts.
   const listFolder = path.dirname(listFile);
@@ -187,15 +191,24 @@ export async function runList(flags, io) {
     throw usageError(`The folder of the model could not be made (${modelFile}): ${error.message}`);
   }
 
+  return buildInRhino({ flags, io, rhino, driver: driverPath(io.toolDir), request: { list: listFile, model: modelFile }, modelFile, timeoutSeconds, say });
+}
+
+/**
+ * Starts Rhino with a script that builds the list of a request and saves the model, waits for
+ * what the script reports, and says it. A saved model then opens in a new Rhino, and the
+ * Rhino that built it closes, unless --close is given. --run and --run --into share it.
+ */
+async function buildInRhino({ flags, io, rhino, driver, request: asked, modelFile, timeoutSeconds, say, backup = null }) {
   // ---- Rhino ----------------------------------------------------------------------------
-  const command = rhinoCommand(rhino.program, driverPath(io.toolDir), { platform: io.platform });
+  const command = rhinoCommand(rhino.program, driver, { platform: io.platform });
   const folder = io.fs.mkdtempSync(path.join(io.tmpdir, 'list-modeling-run-'));
   const reportFile = path.join(folder, 'report.json');
   let started;
   let outcome;
   try {
     const requestFile = path.join(folder, 'request.json');
-    const request = { list: listFile, model: modelFile, report: reportFile, close: flags.close, handOver: !flags.close };
+    const request = { ...asked, report: reportFile, close: flags.close, handOver: !flags.close };
     io.fs.writeFileSync(requestFile, `${JSON.stringify(request, null, 1)}\n`, 'utf8');
 
     say(`Starting Rhino (${rhino.program}). It builds the list in a new model, which can take a minute.`);
@@ -242,11 +255,11 @@ export async function runList(flags, io) {
     plain = openInPlainRhino(rhino.program, saved, io);
   }
 
-  return report(answer, { modelFile, close: flags.close, pid: started.pid, plain, say, io });
+  return report(answer, { modelFile, close: flags.close, pid: started.pid, plain, say, io, backup });
 }
 
 // What Rhino reported, as the last lines of the call and its exit code.
-function report(answer, { modelFile, close, pid, plain, say, io }) {
+function report(answer, { modelFile, close, pid, plain, say, io, backup }) {
   const summary = indented(text(answer.summary));
   const version = text(answer.pluginVersion);
 
@@ -266,7 +279,7 @@ function report(answer, { modelFile, close, pid, plain, say, io }) {
     if (summary === '') {
       throw runError(`The script in Rhino did not run the list:\n${indented(text(answer.problem) || 'it gave no reason')}`);
     }
-    throw runError(`The run in Rhino had errors, so the model was not saved:\n${summary}`);
+    throw runError(`The run in Rhino had errors, so the model was not saved${backup !== null ? ' and is as it was' : ''}:\n${summary}`);
   }
   if (answer.saved !== true) {
     throw runError(`Rhino built the list, and the model could not be saved as ${modelFile}\n${summary}`);
@@ -280,6 +293,8 @@ function report(answer, { modelFile, close, pid, plain, say, io }) {
   say(`Rhino built the list${version ? ` (List Modeling ${version})` : ''}:`);
   if (summary !== '') say(summary);
   say(`The model was saved as ${saved}`);
+  if (answer.embedded === true) say("The list is kept as the model's embedded list.");
+  if (backup) say(`The model as it was before is kept in ${backup}`);
   if (close) say('Rhino was closed.');
   else if (plain && !plain.problem) say(`The Rhino that built it was closed. A new Rhino opens the model (process id ${plain.pid}).`);
   else if (plain) say(`The Rhino that built it was closed, and a Rhino to open the model could not be started: ${plain.problem}.`);
@@ -288,13 +303,114 @@ function report(answer, { modelFile, close, pid, plain, say, io }) {
   return EXIT.ok;
 }
 
+/**
+ * `--run <list> --into <model.3dm>`: builds the list as that model's own list, the way pasting
+ * it into the model's Embedded List panel would, and replaces the model.
+ *
+ * - The checker reads the list with its Import paths starting at the model's folder.
+ * - A model Rhino has open, which shows by a lock file beside it, stops the call.
+ * - The model is copied into <model folder>/.backup/<yyyy-mm-dd-hhmmss>/ before Rhino starts;
+ *   that copy is the safety, so nothing is asked, also with nobody at the terminal.
+ * - Rhino builds the list in a new model with the old model's units and tolerance, keeps the
+ *   list as the model's embedded list, and saves it over the model only when the build had no
+ *   error; a failed build leaves the model as it was.
+ * - A model that is not there is made new, with no copy, in the units of the list.
+ */
+async function runInto(flags, io, { listFile, listText, checker, machine, say }) {
+  if (flags.into === '') throw usageError(`--into needs a model.\nUsage: ${INTO_USAGE}`);
+  const modelFile = resolvePath(flags.into, io.cwd, io);
+  if (!/\.3dm$/i.test(modelFile)) throw usageError(`--into takes a Rhino model (.3dm), and this is not one: ${modelFile}\nUsage: ${INTO_USAGE}`);
+  const kind = kindOf(modelFile, io.fs);
+  if (kind === 'folder') throw usageError(`--into names a folder, not a model: ${modelFile}`);
+  const replaces = kind === 'file';
+
+  // The list is the model's own: its Import paths start at the model's folder, as in the panel.
+  const baseFolder = path.dirname(modelFile);
+  const check = await checkList(listText, checker, machine, { baseFolder });
+  if (!check.ok) throw runError(`The list was not built: ${check.note.replace(/^The list is not checked: /, '')}`);
+  const found =
+    check.errors.length + check.warnings.length === 0
+      ? ['The checker found nothing wrong with the list.']
+      : [`The checker found ${countText(check)} in the list:`, ...diagnosticLines(check).map((line) => `  ${line}`)];
+
+  const backup = replaces ? path.join(baseFolder, BACKUP_FOLDER_NAME, recordStamp((io.now ?? (() => new Date()))()), path.basename(modelFile)) : null;
+  const rhino = findRhino({ env: io.env, platform: io.platform, cwd: io.cwd, fs: io.fs, queryRegistry: io.queryRegistry });
+  const timeoutSeconds = flags.timeoutSeconds ?? DEFAULTS.runTimeoutSeconds;
+  const locked = replaces && kindOf(`${modelFile}.rhl`, io.fs) === 'file';
+
+  if (flags.dryRun) {
+    const lines = ['Dry run: Rhino is not started, nothing is copied and nothing is saved.', '', `List:     ${listFile}`];
+    lines.push(`Checker:  ${found[0]}`, ...found.slice(1).map((line) => `        ${line}`));
+    lines.push(
+      `Model:    ${modelFile} (${replaces ? 'replaced when the list builds without an error' : 'not there yet: made new, in the units of the list'})`,
+      `Imports:  start at ${baseFolder}, the folder of the model, as when the list is pasted into it`,
+      `Backup:   ${backup ?? 'none: there is no model to keep'}`,
+      '          The list is kept as the model\'s embedded list. Nothing is asked.',
+    );
+    if (locked) lines.push(`          ${modelFile}.rhl is beside the model: it is open in Rhino, and a real run stops here.`);
+    if (rhino.program === null) {
+      lines.push('Rhino:    not found: a real run stops before Rhino is started.', ...rhino.message.split('\n').map((line) => `          ${line}`));
+    } else {
+      lines.push(`Rhino:    ${rhino.program} (${rhinoSourceText(rhino.source)})`, `Command:  ${rhinoCommand(rhino.program, intoDriverPath(io.toolDir), { platform: io.platform }).line}`);
+    }
+    lines.push(
+      `Close:    ${flags.close ? 'Rhino is closed when the model is saved' : 'a saved model opens in a new Rhino, and the Rhino that built it closes; with errors it stays open'}`,
+      `Timeout:  ${timeLimitText(timeoutSeconds)}`,
+    );
+    io.stdout.write(`${lines.join('\n')}\n`);
+    return check.errors.length > 0 ? EXIT.listHasErrors : EXIT.ok;
+  }
+
+  found.forEach(say);
+  if (check.errors.length > 0) {
+    say('The list has errors, so Rhino is not started and the model is left as it is.');
+    return EXIT.listHasErrors;
+  }
+  if (locked) {
+    throw usageError(
+      `The model is open in Rhino (${modelFile}.rhl is beside it), so it is not replaced. Close it in Rhino first. ` +
+        'A lock file left by a Rhino that was stopped can be removed.',
+    );
+  }
+  if (rhino.program === null) throw usageError(rhino.message);
+
+  try {
+    if (backup) {
+      io.fs.mkdirSync(path.dirname(backup), { recursive: true });
+      io.fs.copyFileSync(modelFile, backup);
+      say(`A copy of the model was kept before it is replaced: ${backup}`);
+    } else {
+      io.fs.mkdirSync(baseFolder, { recursive: true });
+    }
+  } catch (error) {
+    throw usageError(`${backup ? `The copy of the model could not be made (${backup})` : `The folder of the model could not be made (${baseFolder})`}: ${error.message}`);
+  }
+
+  return buildInRhino({
+    flags,
+    io,
+    rhino,
+    driver: intoDriverPath(io.toolDir),
+    request: { list: listFile, model: modelFile, baseFolder, like: replaces ? modelFile : null },
+    modelFile,
+    timeoutSeconds,
+    say,
+    backup,
+  });
+}
+
+/** The folder beside a model that --into keeps its copies in, one dated folder for each call. */
+export const BACKUP_FOLDER_NAME = '.backup';
+
+const INTO_USAGE = 'listModeling --run <list-file> --into <model.3dm> [--close]';
+
 const ADD_A_NAME = 'Add a line such as "- FileName: bracket" to the "# Document" block of the list.';
 
 function noNameText(problem) {
   return `The file name property 'FileName' is missing, and the name of the list file cannot name a model: ${problem}.`;
 }
 
-// Everything but --close, --timeout and --dry-run belongs to another job.
+// Everything but --into, --close, --timeout and --dry-run belongs to another job.
 function refuseOtherOptions(flags) {
   const others = [];
   if (flags.images.length > 0) others.push(flags.images.length === 1 ? 'an image' : 'images');
@@ -314,7 +430,7 @@ function refuseOtherOptions(flags) {
   const named = others.length === 1 ? others[0] : `${others.slice(0, -1).join(', ')} and ${others.at(-1)}`;
   throw usageError(
     `--run does not go with ${named}.\n` +
-      'It takes a list file, and beside it only --close, --timeout and --dry-run.\n' +
+      'It takes a list file, and beside it only --into, --close, --timeout and --dry-run.\n' +
       `Usage: ${USAGE.run} [--timeout <seconds>] [--dry-run]`,
   );
 }

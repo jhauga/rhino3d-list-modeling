@@ -96,6 +96,57 @@ test('a new report has the process line and notes on goal, printed parts, output
   assert.deepEqual(again.entries[0].master.list.written, 'lists/lid.md');
 });
 
+test('a new report has notes on path, status, do, the three ways to name the parts to size and the script, and each form reads once written in', async (t) => {
+  const work = tempDir(t);
+  writeSample(work, 'assembly.3dm');
+  const result = await runTool(t, ['--assembly-report'], { cwd: work });
+  assert.equal(result.code, 0, result.err);
+
+  const text = reportOf(work);
+  const lines = text.split('\n');
+  for (const key of ['path', 'status', 'do', 'script']) {
+    assert.equal(lines.filter((line) => line.startsWith(`()-> ${key}: `)).length, 1, key);
+  }
+  assert.equal(lines.filter((line) => line.startsWith('()-> With do: 3d-printing, ')).length, 1);
+  // The notes are no settings: the template writes the same settings as before.
+  assert.deepEqual(Object.keys(parseReport(text).settings).sort(), ['aiTool', 'assembly', 'effort', 'model', 'process', 'timeout']);
+  assert.equal(parseReport(text).sizing, null);
+
+  const fill = (more) => parseReport(text.replace('- assembly: assembly.3dm\n', `- assembly: assembly.3dm\n${more.join('\n')}\n`));
+
+  // Every part of the assembly.
+  const all = fill(['- do: 3d-printing', '- script: true', '- goal: Fit 3d printed assembly']);
+  assert.deepEqual(all.problems, []);
+  assert.deepEqual([all.sizing.form, all.sizing.parts, all.settings.script.on], ['all', [], true]);
+
+  // Parts named under the goal.
+  const named = fill(['- path: ../model', '- do: 3d-printing', '- output: lists', '- goal: Fit 3d printed assembly', '  - parts/base.3dm: petg', '  - parts/lid.3dm']);
+  assert.deepEqual(named.problems, []);
+  assert.deepEqual(named.sizing.parts.map((part) => [part.written, part.material]), [['parts/base.3dm', 'petg'], ['parts/lid.3dm', 'pla']]);
+  assert.equal(named.settings.path.value, '../model');
+
+  // Nested printed parts, with a status and the script's name.
+  const nested = fill([
+    '- status: reset',
+    '- do: 3d-printing',
+    '- script: true',
+    '- script-name: rebuild.bat',
+    '- printed parts:',
+    '  - parts/sleeve.3dm: tpu',
+    '    - NOTE: Ignore the cable of parts/board.3dm',
+    '    - Fits:',
+    '      - parts/shell.3dm: pla',
+    '        - Post Process: holes for M3 heat-set inserts',
+  ]);
+  assert.deepEqual(nested.problems, []);
+  assert.deepEqual(nested.notes, []);
+  assert.deepEqual(nested.sizing.parts.map((part) => [part.written, part.parent, part.notes.length, part.postProcess.length]), [
+    ['parts/sleeve.3dm', null, 1, 0],
+    ['parts/shell.3dm', 'parts/sleeve.3dm', 0, 1],
+  ]);
+  assert.deepEqual([nested.settings.status.value, nested.settings.scriptName.kind], ['reset', 'cmd']);
+});
+
 test('the folder has to be there, and it has to be a folder', async (t) => {
   const work = tempDir(t);
   writeSample(work, 'plate.png');

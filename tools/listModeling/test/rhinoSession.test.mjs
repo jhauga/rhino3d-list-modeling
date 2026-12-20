@@ -31,9 +31,9 @@ async function until(check, limitMs = 5000) {
  *
  * @param {import('node:test').TestContext} t
  * @param {string} [words] how the stand-in answers, as _LIST_MODELING_FAKE_RHINO takes it
- * @param {{ linger?: number, timeoutMs?: number, program?: string }} [options]
+ * @param {{ linger?: number, timeoutMs?: number, program?: string, env?: object }} [options]
  */
-async function talk(t, words = '', { linger, timeoutMs = 10000, program = FAKE } = {}) {
+async function talk(t, words = '', { linger, timeoutMs = 10000, program = FAKE, env = {} } = {}) {
   const tmpdir = tempDir(t);
   const recordFile = path.join(tempDir(t), 'record.json');
   const root = tempDir(t);
@@ -46,6 +46,7 @@ async function talk(t, words = '', { linger, timeoutMs = 10000, program = FAKE }
       _LIST_MODELING_FAKE_RHINO: words,
       _LIST_MODELING_FAKE_RHINO_RECORD: recordFile,
       ...(linger ? { _LIST_MODELING_FAKE_RHINO_LINGER: String(linger) } : {}),
+      ...env,
     },
     pollMs: 10,
     closeWaitMs: 5000,
@@ -348,4 +349,28 @@ test('stop after Rhino has ended sends nothing and still removes the mailbox', a
 
   assert.deepEqual(await session.stop({ close: true }), { answered: false, closed: true });
   assert.equal(fs.existsSync(session.folder), false);
+});
+
+test('the stand-in answers an order request from the reply a test gives, and a place request with its pairs, leave-outs and timings', async (t) => {
+  const given = path.join(tempDir(t), 'order.json');
+  const surround = [{ outer: 'sleeve.3dm', inner: 'shell.3dm', share: 0.71, points: 400 }];
+  fs.writeFileSync(given, JSON.stringify({ parts: [{ label: 'sleeve.3dm', file: 'sleeve.3dm', objects: 1 }], surround, pairs: [], place: { overlaps: [{ a: 'sleeve.3dm', b: 'shell.3dm', gap: -0.01, overlap: true }] } }));
+  const { session, root } = await talk(t, '', { env: { _LIST_MODELING_FAKE_RHINO_ORDER: given } });
+  const { assembly } = job(root);
+
+  const ordered = await session.send({ kind: 'order', assembly, measure: [] }, 5000);
+  assert.equal(ordered.reply.ok, true);
+  assert.deepEqual(ordered.reply.surround, surround);
+  assert.deepEqual(ordered.reply.parts.map((part) => part.file), ['sleeve.3dm']);
+  assert.equal(typeof ordered.reply.timings.rays, 'number');
+
+  const placed = await session.send({ kind: 'place', assembly, pairs: [['sleeve.3dm', 'shell.3dm']], leaveOut: [{ part: 'shell.3dm', objects: ['Cable', 'gone wire'] }] }, 5000);
+  assert.equal(placed.reply.ok, true);
+  assert.equal(placed.reply.pairsMeasured, 1);
+  assert.deepEqual(placed.reply.leftOut, [
+    { part: 'shell.3dm', object: 'Cable', found: true, objects: 1 },
+    { part: 'shell.3dm', object: 'gone wire', found: true, objects: 0 },
+  ]);
+  assert.deepEqual(placed.reply.overlaps, [{ a: 'sleeve.3dm', b: 'shell.3dm', gap: -0.01, overlap: true }]);
+  assert.equal(typeof placed.reply.timings.meshing, 'number');
 });

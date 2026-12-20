@@ -17,6 +17,9 @@ import { ASSEMBLE_TEXTS, EXAMPLE_FILES, FIT_TEXT_FILE, HOW_FILES_ARRIVE, MADE_BY
 /** The text that tells the AI how to write the lists of an entry. */
 export const RESOLVE_TEXT_FILE = 'resolve.md';
 
+/** The text on sizing a printed part, sent with the steps of a size loop only. */
+export const SIZE_TEXT_FILE = 'size.md';
+
 /** The text on placing parts with Import lines, sent when the assembly may change. */
 export const PLACING_TEXT_FILE = ASSEMBLE_TEXTS.assembly.find((name) => name.endsWith('placing.md'));
 
@@ -101,6 +104,7 @@ export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
     examples: EXAMPLE_FILES.map((name) => ({ name, text: read(path.join(repository, 'examples', name), `The example list ${name}`) })),
     fit: read(path.join(toolDir, 'prompts', FIT_TEXT_FILE), 'The text on fits and fasteners'),
     placing: read(path.join(toolDir, 'prompts', PLACING_TEXT_FILE), 'The text on placing parts'),
+    size: read(path.join(toolDir, 'prompts', SIZE_TEXT_FILE), 'The text on sizing printed parts'),
   };
 }
 
@@ -197,10 +201,12 @@ function sections(parts) {
     wrap('syntax_reference', reference.syntax),
     ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
     wrap('fit_guide', reference.fit),
+    // A size step gets the text on sizing and the files of the 3d-printing skill.
+    ...(isStep(parts) ? [wrap('size_guide', reference.size), ...skillSection(parts)] : []),
     ...(assemblyMayChange(parts) ? [wrap('placing_guide', placingForResolve(reference.placing))] : []),
     reportSection(parts),
     goalSection(parts),
-    entrySection(parts),
+    isStep(parts) ? stepSection(parts) : entrySection(parts),
     startingListsSection(parts),
     ...otherListsSection(parts),
     coverageSection(parts),
@@ -228,9 +234,12 @@ export function assemblyMayChange(parts) {
 
 function reportSection(parts) {
   const { report } = parts;
+  const yours = isStep(parts)
+    ? 'Only one step of its size loop is yours: the part the step section names. The entries and the other parts are done in steps of their own.'
+    : 'Only one entry of it is yours: the one after this report. The others are done in steps of their own.';
   return wrap(
     'report',
-    `The whole report, for context\n\nOnly one entry of it is yours: the one after this report. The others are done in steps of their own.\n\n${tidy(report.text).replace(/\s+$/, '')}`,
+    `The whole report, for context\n\n${yours}\n\n${tidy(report.text).replace(/\s+$/, '')}`,
     ` file="${report.fileName}"`,
   );
 }
@@ -341,6 +350,35 @@ function startingListsSection(parts) {
     lines.push(`<starting_list part="${show(file)}">`, text, '</starting_list>');
   }
   return wrap('starting_lists', lines.join('\n'));
+}
+
+// Whether the prompt is for a step of a size loop.
+function isStep(parts) {
+  return parts.entry?.kind === 'step';
+}
+
+// The files of the 3d-printing skill, staged for the AI to read.
+function skillSection(parts) {
+  const staged = parts.skillFiles ?? [];
+  if (staged.length === 0) return [];
+  const lines = ['The files of the 3d-printing skill', '', 'To read before you size the part, as the size guide says:', HOW_FILES_ARRIVE[parts.files ?? 'open'](staged.length === 1), ''];
+  for (const one of staged) lines.push(`  File: ${one.file} (${one.name})`);
+  return [wrap('skill_files', lines.join('\n'))];
+}
+
+// The step of a size loop to do: the part, what it may change, and the step's own words.
+function stepSection(parts) {
+  const { entry } = parts;
+  const show = (file) => shownPath(file, parts.reportFolder, parts.platform);
+  const lines = ['The step to do', ''];
+  lines.push(`Step ${entry.step.number} of ${entry.step.total} of the size loop.`);
+  lines.push(`Part to size: ${show(entry.masterPath)} (${entry.step.part.material})`);
+  const named = entry.parts ?? [];
+  lines.push(named.length > 0 ? `Printed parts it touches, which you may change too: ${named.map((part) => show(part.path)).join(', ')}.` : 'It touches no other printed part: change this part only.');
+  lines.push(`Lists you may write: ${parts.changeable.map(show).join(', ')}.`);
+  lines.push(IMPORT_PATH_RULE);
+  lines.push('', 'The step:', '', tidy(entry.text).replace(/\s+$/, ''));
+  return wrap('step', lines.join('\n'));
 }
 
 function otherListsSection(parts) {

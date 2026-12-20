@@ -658,7 +658,7 @@ that leads into it. Move the opening's cutter above the inner solid.
 
 ## 10. Resolve: lists for the changes of an assembly report
 
-Written for `0.0.0-alpha.3.5.1`. `listModeling --assembly-report <folder>`
+Written for `0.0.0-alpha.3.6.0`. `listModeling --assembly-report <folder>`
 writes `assembly-report.md` beside an assembly: a person lists, by section,
 each change (`master`, `issue`, `do`, `affected parts`), and for the whole
 report how the parts are made and what they must achieve.
@@ -667,7 +667,9 @@ marked `resolved`, for List Modeling lists: one whole list for each part the
 entry changes. One Rhino, started by the run and kept out of sight until the
 end, checks every list with the List Modeling plugin, and the lists that
 pass every check are written into the output folder. **No part is ever
-changed**: no `.3dm` is edited, backed up or replaced.
+changed by the run**: no `.3dm` is edited, backed up or replaced. A report
+with `script: true` gets a script that the person runs to rebuild the parts
+with `listModeling --run <list> --into <part>` (see "The size loop" below).
 
 Up to `0.0.0-alpha.3.4.0` the AI wrote a Python script that edited the parts
 in Rhino. That route is gone, and with it the script guard, the `context`
@@ -697,9 +699,13 @@ plugin, which the run loads in the Rhino it starts.
 | `ai-tool`, `model`, `effort`, `timeout` | the top | as on the command line; a flag wins |
 | `assembly` | the top | the assembly's `.3dm` |
 | `process` | the top | `fdm`, `resin` or `none`; `fdm` and `resin` add a `Made by:` line to the prompt |
-| `output` | the top | the folder the lists go into, from the folder of the report; without it, the folder the command is run in |
-| `goal` | the top | what the parts must achieve; bullets under it continue it |
-| `printed parts` | the top | bullets `- <part path>: <material>` (`pla`, `petg`, `abs`, `asa`, `tpu`, `nylon`, `resin`), or `none` for every part bought; without the line the AI decides which parts are bought, and a part a list changes counts as PLA |
+| `output` | the top | the folder the lists go into, from `path`; without it, `path` when the report has a `path` line, else the folder the command is run in; bullets `- <part>.3dm: <list>.md` name a part's list file |
+| `path` | the top | the folder every relative path starts at and the only folder a run writes in (the report aside); default the report's folder |
+| `status` | the top | `reset` (move earlier runs' records, lists and script into `<path>/.archive/`, then `open`), `open` (default), `resolved` (start nothing) |
+| `do` | the top | `3d-printing`: the size loop below |
+| `script`, `script-name` | the top | `true` writes a script that rebuilds each part with `--run --into`; the name ends in `.bat`, `.cmd`, `.sh` or nothing; default `assemblyReport.bat` on Windows, `.sh` elsewhere |
+| `goal` | the top | what the parts must achieve; bullets under it continue it; with `do`, a bullet `<part>.3dm[: <material>]` is a part to size |
+| `printed parts` | the top | bullets `- <part path>: <material>` (`pla`, `petg`, `abs`, `asa`, `tpu`, `nylon`, `resin`), or `none` for every part bought; without the line the AI decides which parts are bought, and a part a list changes counts as PLA; under a part, `NOTE:`, `Fits:` (nested parts to any depth) and `Post Process:` |
 | `master`, `issue`, `do`, `affected parts` | an entry | affected parts: paths, `add: <words or path>`, `none` or `unknown` |
 | `list` | under a master or an affected part | the list that part starts from, from the folder of the report; a list that is not there stops a real run |
 | `resolved` | the last bullet under a master | the marker a run writes; an entry with one is skipped |
@@ -718,11 +724,16 @@ plugin, which the run loads in the Rhino it starts.
 | `tools/listModeling/src/resolveRecord.mjs` | `resolution.md`, its outcomes, and the report's marker |
 | `tools/listModeling/src/resolveNotes.mjs` | Reads earlier records: the last try, its lists, the retry notes |
 | `tools/listModeling/src/rhinoSession.mjs` | Starts the Rhino of the run and talks to it through a mailbox folder |
-| `tools/listModeling/rhino/resolve_report.py` | The script inside Rhino. Requests: `survey`, `build`, `compare`, `place`, `views`, `freeze`, `show`, `note`, `stop`. It reads the parts and builds lists into models of their own; it never changes a part |
+| `tools/listModeling/rhino/resolve_report.py` | The script inside Rhino. Requests: `survey`, `build`, `compare`, `place`, `order`, `views`, `freeze`, `kept`, `show`, `note`, `stop`. It reads the parts and builds lists into models of their own; it never changes a part |
+| `tools/listModeling/src/resolveSize.mjs` | The size loop: `planSizeSteps` (the order), `stepText`, `stepEntry`, `quoteAllowed` |
+| `tools/listModeling/src/resolveArchive.mjs` | `status: reset`: `planReset`, `applyReset`, the report's status line |
+| `tools/listModeling/src/resolveScript.mjs` | The script of `script: true`, batch or sh |
+| `tools/listModeling/rhino/into_list.py` | `--run --into`: builds a list as a model's own list in its units and saves over it |
+| `tools/listModeling/prompts/size.md` | Sent with each size step: read the `3d-printing` skill, who carries a fit, leave-outs |
 | `tools/listModeling/prompts/resolve.md` | What the AI is told: the tags, the starting list, common changes, fits, when to give up |
 | `tools/listModeling/prompts/fit.md` | Sent too: clearances by process and by material (TPU included), fasteners, threads |
 | `tools/listModeling/prompts/assemble-placing.md` | Sent when the assembly may change |
-| `tests/resolve/` | The `resolve` suite: the stand-in parts' lists and report, the stand-in AI's answers in call order and a retry answer, `add-solid.py`, `add-notes.mjs`, `check.mjs` |
+| `tests/resolve/` | The `resolve` suite: the stand-in parts' lists and report, the stand-in AI's answers in call order and a retry answer, `add-solid.py`, `add-notes.mjs`, `check.mjs`; the size kits in `sizing/` with `run-sizing.mjs`, `check-sizing.mjs` and `open-assembly.py` |
 
 ### The prompt
 
@@ -894,6 +905,38 @@ lists, and what changed in the parts since. A record from
 `0.0.0-alpha.3.4.0` or before still reads; its script is shown as an
 earlier script, from a version that edited parts. A person's way reaches the
 AI as one way among others, never as the rule.
+
+### The size loop (`do: 3d-printing`)
+
+With `- do: 3d-printing` a run also sizes the printed parts for printing,
+after any entries left. The parts to size are every part the assembly
+places (no part named), the `.3dm` bullets under `goal`, or the parts under
+`printed parts` (nested with `Fits:`). Every other part is bought.
+
+- One `order` request measures, for each pair whose boxes meet, the share
+  of rays from one part's surface (six axis directions) that hit the other.
+  A surrounds B at a share of 0.5 or more that beats the reverse. The order
+  is outside in, then the larger volume, then the name; `Fits:` nesting
+  wins over the measure, with a note.
+- Each part is one step: an entry with the master the part and the issue
+  `size for printing`, through `resolveEntry`, so tries, repair rounds,
+  records (`## Step N: size <part> (<material>)`) and retry notes work as
+  for an entry. The prompt adds `prompts/size.md`, the `3d-printing`
+  skill's `SKILL.md` and references, and the step: neighbors with
+  materials, the notes and post process lines that apply, and what earlier
+  steps said.
+- A step may change a printed neighbor, an outer part already sized too.
+  Bought parts never. Each part keeps its coordinates.
+- `<leave_out>` lines (`<part>.3dm: <object or layer> - "<quote>"`) leave
+  objects out of that step's checks; the quote must be in a note of the
+  step.
+- A step's `place` measures only its pairs. Meshes are kept for the run.
+  The terminal and the record give Rhino and AI time per step and in all,
+  and the record lists each Rhino request's seconds.
+- `--run <list> --into <part>` (the script's lines) checks the list with
+  `Import` paths from the part's folder, copies the part to
+  `<part folder>/.backup/<yyyy-mm-dd-hhmmss>/`, builds in the part's units
+  and tolerance, keeps the list embedded, and saves only a clean build.
 
 ### Threads and solids read from a model
 

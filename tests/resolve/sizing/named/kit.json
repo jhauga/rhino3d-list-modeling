@@ -1,0 +1,83 @@
+{
+ "name": "named",
+ "about": "A PETG panel in the window of a bought frame, and a PLA bracket under the frame that holds a bought sensor. The parts lie in model/, the report in notes/ with path: ../model. The goal names the two printed parts; output names the panel's list file; script: true writes the default script. An earlier run of the same report leaves a record, two lists and a script, which status: reset moves into .archive, and a frozen copy folder, which it leaves.",
+ "model": "model",
+ "report": "notes",
+ "parts": "",
+ "earlier": {
+  "keptFolders": [
+   [
+    "panel-kept",
+    "panel.3dm"
+   ]
+  ]
+ },
+ "code": 0,
+ "calls": 2,
+ "order": "1. panel.3dm (petg), 2. bracket.3dm (pla)",
+ "steps": [
+  {
+   "part": "panel.3dm",
+   "material": "petg",
+   "tries": 1,
+   "recordLines": [
+    "\n  - panel.3dm in frame.3dm: slide, 0.2 mm a side, carried by panel.3dm: measured 0.2 mm\n"
+   ]
+  },
+  {
+   "part": "bracket.3dm",
+   "material": "pla",
+   "tries": 1,
+   "recordLines": [
+    "\n  - sensor.3dm in bracket.3dm: snug, 0.2 mm a side, carried by bracket.3dm: measured 0.2 mm\n"
+   ]
+  }
+ ],
+ "lists": [
+  [
+   "panel-list.md",
+   "1-panel.md",
+   "panel.3dm"
+  ],
+  [
+   "lists/bracket.md",
+   "2-bracket.md",
+   "bracket.3dm"
+  ]
+ ],
+ "recordLines": [
+  "\n- script: assemblyReport.bat\n",
+  "\n- reset: moved into .archive what earlier runs wrote\n"
+ ],
+ "reportLines": [
+  "\n- status: resolved\n"
+ ],
+ "there": [
+  "model/panel-kept/panel.3dm",
+  "model/.archive/panel-list.md",
+  "model/.archive/bracket.md",
+  "model/.archive/assemblyReport.bat",
+  "model/assemblyReport.bat"
+ ],
+ "runScript": {
+  "file": "assemblyReport.bat",
+  "shell": "cmd",
+  "parts": [
+   "panel.3dm",
+   "bracket.3dm"
+  ],
+  "sameBox": [
+   "bracket.3dm"
+  ]
+ },
+ "dryLines": [
+  "Path:     <built>/model (from the report, line 3)",
+  "Status:   reset (from the report, line 4)",
+  "            panel-list.md -> .archive/panel-list.md",
+  "            lists/bracket.md -> .archive/bracket.md",
+  "            assemblyReport.bat -> .archive/assemblyReport.bat",
+  "            panel.3dm: <built>/model/panel-list.md",
+  "          bracket.3dm: pla (the default of fdm)",
+  "Script:   <built>/model/assemblyReport.bat (the default name on this system): a batch file for cmd"
+ ]
+}

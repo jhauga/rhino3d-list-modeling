@@ -51,8 +51,9 @@ file or another list into the model as a block and places it.
   and Rhino builds the list part by part.
 - [Assemble](assemble.md): a list places the parts of an assembly, one after
   the other.
-- [Resolve](resolve.md): seven changes from a report; six are written as
-  lists, each shown on its part before and as its list builds it.
+- [Resolve](resolve.md) (work in progress): seven changes from a report; six
+  are written as lists, each shown on its part before and as its list builds
+  it.
 
 ## Pages
 
@@ -81,11 +82,14 @@ file or another list into the model as a block and places it.
   that fits them, of the parts put together, or of both. Also as a
   [quickstart](assemble_quickstart.md) and a
   [cheatsheet](assemble_cheatsheet.md).
-- [Resolve](resolve.md): the same command for changes to an assembly that is
+- [Resolve](resolve.md) (work in progress, not yet good enough to rely on):
+  the same command for changes to an assembly that is
   built. You list the changes in a report; for each one an AI tool writes the
   list of each part the change reaches, and the command checks each list in
   Rhino and writes the ones that pass into a folder. No part is changed. An
   entry it could not do waits for your notes and is tried again with them.
+  With `do: 3d-printing`, it sizes every printed part to fit once printed,
+  from the outside in, and can write a script that rebuilds the parts.
   Also as a [quickstart](resolve_quickstart.md) and a
   [cheatsheet](resolve_cheatsheet.md).
 - [Development](development.md): how the repository is laid out, and how its

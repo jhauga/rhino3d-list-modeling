@@ -1,0 +1,36 @@
+{
+ "name": "side-by-side",
+ "about": "A resin lid on a base, side by side, its lip in the pocket of the base, and a knob in a hole of the lid; millimetres. The report has only goal and do, so every part is sized, in resin, the default of the process. script-name: rebuild.sh writes a shell script on Windows too, with a note.",
+ "code": 0,
+ "calls": 3,
+ "order": "1. parts/base.3dm (resin), 2. parts/lid.3dm (resin), 3. parts/knob.3dm (resin)",
+ "notSurrounds": [["base", "lid"], ["lid", "base"]],
+ "steps": [
+  { "part": "parts/base.3dm", "material": "resin", "tries": 1 },
+  { "part": "parts/lid.3dm", "material": "resin", "tries": 1 },
+  {
+   "part": "parts/knob.3dm",
+   "material": "resin",
+   "tries": 1,
+   "recordLines": ["\n  - parts/knob.3dm in parts/lid.3dm: slide, 0.1 mm a side, carried by parts/knob.3dm: measured 0.0"]
+  }
+ ],
+ "lists": [
+  ["base.md", "1-base.md", "parts/base.3dm"],
+  ["lid.md", "2-lid.md", "parts/lid.3dm"],
+  ["knob.md", "3-knob.md", "parts/knob.3dm"]
+ ],
+ "recordLines": ["\n- script: rebuild.sh\n"],
+ "there": ["rebuild.sh"],
+ "dryLines": [
+  "Sized:    every part of assembly.3dm (3 placed parts), each in resin (the default of resin),",
+  "Script:   <built>/rebuild.sh (from the report, line 8): a shell script for sh",
+  "It is written anyway, though this machine runs batch files."
+ ],
+ "runScript": {
+  "file": "rebuild.sh",
+  "shell": "sh",
+  "parts": ["parts/base.3dm", "parts/lid.3dm", "parts/knob.3dm"],
+  "sameBox": ["base.3dm", "lid.3dm"]
+ }
+}

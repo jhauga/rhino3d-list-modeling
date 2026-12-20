@@ -74,11 +74,21 @@ export function addMarker(text, entry, marker, added = 0) {
  * @param {{ aiTool: string, model?: string, effort?: string, timeout: string, repairRounds: number, process: string }} run.settings
  * @param {string} [run.rhino] the version of the Rhino that checked the lists
  * @param {string} [run.output] where the lists went, as the record names it
+ * @param {string} [run.script] the script the run wrote, from the folder of path; a reset of a
+ *   later run reads it here
+ * @param {Array<{ from: string, to: string }> | null} [run.reset] what a reset moved before
+ *   the run, from the folder of path; null when the report asked for no reset
+ * @param {{ steps: string[], notes?: string[], shares?: Array<{ outer: string, inner: string, share: number }> } | null} [run.order]
+ *   the order of a size loop, each step in words, with the notes on it and the surround shares
+ *   Rhino measured; null for a run that sizes nothing
+ * @param {string} [run.time] how long Rhino and the AI worked in the whole run, for a size loop
  * @param {string | null} [run.stopped] why the run ended before its last entry
- * @param {EntryRecord[]} run.entries one for each entry of the report, in its order
+ * @param {EntryRecord[]} run.entries one for each entry of the report, in its order, then one
+ *   for each step of a size loop (`kind` "step", with its `material`, `time`, `around`,
+ *   `inside`, `touching` and `leftOutOfChecks`)
  * @returns {string}
  */
-export function resolutionText({ reportName, started, settings, rhino, output = '', stopped = null, entries }) {
+export function resolutionText({ reportName, started, settings, rhino, output = '', script = '', reset = null, order = null, time = '', stopped = null, entries }) {
   const lines = [
     '# Resolution',
     '',
@@ -93,12 +103,27 @@ export function resolutionText({ reportName, started, settings, rhino, output = 
   ];
   if (rhino) lines.push(`- rhino: ${rhino}`);
   if (output) lines.push(`- lists go to: ${output}`);
+  if (script) lines.push(`- script: ${script}`);
+  if (reset !== null) {
+    lines.push(reset.length === 0 ? '- reset: nothing earlier runs wrote was there to move' : '- reset: moved into .archive what earlier runs wrote');
+    for (const move of reset) lines.push(`  - ${move.from} -> ${move.to}`);
+  }
+  // A size loop: its order, the shares Rhino measured it by, and how long Rhino and the AI worked.
+  if (order !== null) {
+    lines.push(`- size order: ${order.steps.length === 0 ? 'no part to size' : order.steps.join(', ')}`);
+    for (const note of order.notes ?? []) lines.push(`  - ${oneLine(note)}`);
+    if ((order.shares ?? []).length > 0) {
+      lines.push('- surround shares (outer around inner):');
+      for (const share of order.shares) lines.push(`  - ${share.outer} around ${share.inner}: ${share.share}`);
+    }
+  }
+  if (time) lines.push(`- time: ${time}`);
   if (stopped) lines.push(`- the run stopped early: ${oneLine(stopped)}`);
   lines.push('', ...LISTS_HELP);
 
   const histories = [];
   for (const entry of entries) {
-    lines.push('', `## Entry ${entry.number}: ${entry.master}`, '');
+    lines.push('', entry.kind === 'step' ? `## Step ${entry.number}: size ${entry.master} (${entry.material})` : `## Entry ${entry.number}: ${entry.master}`, '');
     if (entry.section) lines.push(`- section: ${entry.section}`);
     for (const issue of entry.issues) lines.push(`- issue: ${issue}`);
     lines.push(`- outcome: ${entry.outcome}${entry.reason ? ` (${oneLine(entry.reason)})` : ''}`);
@@ -117,6 +142,13 @@ export function resolutionText({ reportName, started, settings, rhino, output = 
     }
     if (entry.tries > 0) lines.push(`- tries: ${entry.tries}`);
     if (entry.ai?.calls > 0) lines.push(`- ai tool: ${aiText(entry.ai)}`);
+    // How long Rhino and the AI each worked on a step of a size loop.
+    if (entry.time) lines.push(`- time: ${entry.time}`);
+    list(lines, 'rhino requests', entry.rhinoRequests);
+    list(lines, 'around it', entry.around);
+    list(lines, 'inside it', entry.inside);
+    list(lines, 'touching it', entry.touching);
+    list(lines, 'objects left out of the checks', entry.leftOutOfChecks);
     list(lines, 'notes of the run', entry.notes);
 
     list(lines, 'what the AI said', entry.said);
@@ -134,7 +166,7 @@ export function resolutionText({ reportName, started, settings, rhino, output = 
 
     for (const failure of entry.failures ?? []) {
       const title = failure.gaveUp ? 'why it gave up' : 'what went wrong';
-      lines.push('', `### Entry ${entry.number}, try ${failure.try}: ${title}`, '', '```text', ...failure.text.replace(/\s+$/, '').split(/\r?\n/), '```');
+      lines.push('', `### ${entry.kind === 'step' ? 'Step' : 'Entry'} ${entry.number}, try ${failure.try}: ${title}`, '', '```text', ...failure.text.replace(/\s+$/, '').split(/\r?\n/), '```');
     }
   }
 

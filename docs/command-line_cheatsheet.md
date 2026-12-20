@@ -10,8 +10,8 @@ here: the [quickstart](command-line_quickstart.md).
 | A model from a list | `node tools/listModeling --run <list-file> [--close]` |
 | A list from a picture | `node tools/listModeling [options] [image ...]` |
 | A new config folder | `node tools/listModeling --new <folder-name> [options]` |
-| An assembly report | `node tools/listModeling --assembly-report [folder]` |
-| An assembly resolved | `node tools/listModeling --resolve [folder] [--close]` |
+| An assembly report (WIP) | `node tools/listModeling --assembly-report [folder]` |
+| An assembly resolved (WIP) | `node tools/listModeling --resolve [folder] [--close]` |
 
 With `--assemble <folder>` the second call reads its files as the parts of an
 assembly: see the [Assemble cheatsheet](assemble_cheatsheet.md). The last two

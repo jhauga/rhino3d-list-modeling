@@ -13,7 +13,7 @@ should fail, and three that run on request.
 | `run` | `listModeling --run`, in a Rhino it starts | yes | The command line tool builds a list in Rhino and saves the model under its name |
 | `progress` | Rhino, on request | yes | `tests/progress.md` builds the module that `tests/progress.3dm` holds, graded object by object to an accuracy |
 | `image` | a real AI tool, then Rhino, on request | yes | Lists that List From Image makes from the test images parse, and the ones marked for it build what the image shows |
-| `resolve` | `listModeling --resolve`, in a Rhino it starts, on request | yes | The command line tool carries a report of six changes out on an assembly of stand-in parts: scripts run in Rhino, parts are backed up and replaced, and the record and the report say so |
+| `resolve` | `listModeling --resolve`, in a Rhino it starts, on request | yes | The command line tool carries a report of seven changes out on an assembly of stand-in parts: lists are checked in Rhino and written, and the record and the report say so; three size kits size their printed parts for printing, and two run the script that rebuilds the parts |
 
 ## Running them
 
@@ -26,7 +26,7 @@ powershell -File tests\run-tests.ps1 -Suite run         # listModeling --run, in
 powershell -File tests\run-tests.ps1 -Suite ui -SkipBuild
 powershell -File tests\run-tests.ps1 -Suite progress    # only when named
 powershell -File tests\run-tests.ps1 -Suite image       # only when named; calls a real AI tool
-powershell -File tests\run-tests.ps1 -Suite resolve     # only when named; starts Rhino fourteen times, calls no AI
+powershell -File tests\run-tests.ps1 -Suite resolve     # only when named; starts Rhino about forty times, calls no AI
 powershell -File tests\run-tests.ps1 -Suite resolve -SkipGenerate   # the stand-ins of the last run again, in one Rhino
 ```
 
@@ -69,6 +69,10 @@ tests/
     check.mjs                   reads what a resolve run left, one PASS or FAIL line for each check; --retry for the second run, --hash for the models before it
     add-notes.mjs               writes the notes of electronics/notes/ into the record of the first run, as a person would
     add-solid.py                runs in Rhino once: gives the built housing a solid its list does not build, and that list, as a person would
+    sizing/                     three size kits for do: 3d-printing (nested, side-by-side, named): lists/, assembly.md, assembly-report.md, answers/ and kit.json, what the checks expect
+    run-sizing.mjs              runs one size kit: builds it, a dry run, the resolve run, its written script, and opens the assembly again in Rhino
+    check-sizing.mjs            reads what a size kit's run left, one PASS or FAIL line for each check; --hash for the models before it
+    open-assembly.py            runs in Rhino: opens an assembly with _-Open and reports its block definitions and where each block is
     built/                      the models the suite builds, and the lists the runs write (ignored)
     ported/                     a place for a copy of a real assembly, to try the command by hand (ignored)
   artifacts/                    reports, screenshots, generated lists (ignored)
@@ -452,7 +456,7 @@ Everything is written to `tests/artifacts/list-modeling/`:
 
 `-Suite resolve` calls `listModeling --resolve` for real, with a real Rhino
 behind it and a stand-in in place of the AI tool. It runs only when it is
-named, because it starts Rhino fourteen times. It calls no AI. A resolve run
+named, because it starts Rhino about forty times. It calls no AI. A resolve run
 writes lists and changes no part, and the suite checks both. It does this:
 
 1. builds the list checker and, unless `-SkipBuild` is given, the plugin;
@@ -526,6 +530,28 @@ seven lines `resolved`, one call of the AI tool, and the pictures of the
 notes beside the views when it was asked. The suite passes when the first
 run ends with exit code 1, the second with 0, and no line of the checker
 says FAIL.
+
+Then the suite runs the three size kits of `tests/resolve/sizing/` with
+`node tests/resolve/run-sizing.mjs <kit> tests/resolve/built/sizing/<kit> tests/artifacts/resolve/sizing`.
+Each kit is built from its lists, gets a dry run checked by its text, and a
+run with `do: 3d-printing` and the kit's prepared answers, which
+`check-sizing.mjs` reads: the exit code, one record, no model changed, the
+number of AI calls, the time lines, the size order and the surround shares,
+each step's heading, outcome, tries and record lines, each list word for word
+as its answer gave it, and the files there or moved.
+
+| Kit | What it is | What it adds |
+| --- | --- | --- |
+| `nested` | A TPU sleeve over a PLA shell whose back plate sticks out past it, a PLA tray in the shell, a bought board with a cable and screws; inches; the nested report form | The sleeve measured around the shell, a leave-out allowed by a note and one refused then repaired, a grip measured, a step that changes the shell again |
+| `side-by-side` | A resin base, a lid on it with a lip in its pocket, a knob in a hole of the lid; millimetres; the simplest form, `script-name: rebuild.sh` | Neither base nor lid around the other, a slide fit measured; the `.sh` script run in `sh` |
+| `named` | A PETG panel in a bought frame, a PLA bracket holding a bought sensor; parts in `model/`, the report in `notes/` with `path: ../model`; goal bullets, an `output` bullet, `script: true` | An earlier run, then `status: reset` moving its record, lists and script into `.archive` and leaving `panel-kept/`; the `.bat` script run in cmd |
+
+For the two kits with a script, the suite runs it with a stand-in
+`listModeling` on its `PATH` that adds `--close`, so no Rhino stays open.
+It checks that each part was rebuilt after one copy into `.backup`, and
+opens the assembly before and after in a Rhino of its own
+(`open-assembly.py`): no `(2)` definition, the same definitions, every block
+where it was, and each rebuilt part's box where its outside changed.
 
 The models are saved by Rhino and hold details of the machine, which is why
 `tests/resolve/built/` is ignored. The log of the run and the calls of the

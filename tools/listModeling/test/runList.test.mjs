@@ -685,7 +685,7 @@ test('a list file that is not there, or is a folder, is a wrong call', async (t)
 
 test('options of the other jobs do not go with --run, and the message names them', async (t) => {
   const usage =
-    'It takes a list file, and beside it only --close, --timeout and --dry-run.\n' +
+    'It takes a list file, and beside it only --into, --close, --timeout and --dry-run.\n' +
     'Usage: listModeling --run <list-file> [--close] [--timeout <seconds>] [--dry-run]\n';
   const cases = [
     [['plate.png'], 'an image'],
@@ -833,4 +833,94 @@ test('the dry run goes on without Rhino, and says that a real run would stop', w
   assert.equal(result.code, 0);
   assert.match(result.out, /\nRhino: {4}not found: a real run stops before Rhino is started\.\n {10}_LIST_MODELING_RHINO names a program that was not found: /);
   assert.doesNotMatch(result.out, /\nCommand: /);
+});
+
+// ---- --into: a list built as a model's own list ---------------------------------------------
+
+const INTO_NOW = () => new Date(2026, 0, 15, 9, 30, 0);
+
+test('--into builds the list as the model\'s own: Imports start at its folder, the model is copied into .backup first, and nothing is asked', withChecker, async (t) => {
+  const work = tempDir(t);
+  const model = path.join(work, 'parts', 'bracket.3dm');
+  fs.mkdirSync(path.dirname(model));
+  fs.writeFileSync(model, 'the bracket as it was');
+  const result = await runList(t, { work, list: GOOD_LIST, listName: 'bracket list.md', argv: ['--into', 'parts/bracket.3dm', '--close'], overrides: { now: INTO_NOW } });
+
+  assert.equal(result.code, 0, result.err);
+  const backup = path.join(work, 'parts', '.backup', '2026-01-15-093000', 'bracket.3dm');
+  assert.equal(fs.readFileSync(backup, 'utf8'), 'the bracket as it was');
+  assert.equal(result.out, `${model}\n`);
+  assert.equal(result.asked, 0);
+  const { request, argv } = result.record;
+  assert.equal(request.model, model);
+  assert.equal(request.baseFolder, path.join(work, 'parts'));
+  assert.equal(request.like, model);
+  assert.equal(request.list, result.listFile);
+  assert.ok(argv.some((word) => word.includes('into_list.py')), argv.join(' '));
+  assert.ok(result.err.includes(`A copy of the model was kept before it is replaced: ${backup}\n`), result.err);
+  assert.ok(result.err.includes(`The model as it was before is kept in ${backup}\n`), result.err);
+});
+
+test('--into a model that is not there makes it new, with no copy, in the units of the list', withChecker, async (t) => {
+  const work = tempDir(t);
+  const result = await runList(t, { work, list: GOOD_LIST, argv: ['--into', 'new/plate.3dm', '--close'] });
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.record.request.like, null);
+  assert.equal(fs.existsSync(path.join(work, 'new', '.backup')), false);
+  assert.doesNotMatch(result.err, /A copy of the model/);
+});
+
+test('--into a build with errors leaves the model as it was, beside its copy', withChecker, async (t) => {
+  const work = tempDir(t);
+  const model = path.join(work, 'bracket.3dm');
+  fs.writeFileSync(model, 'the bracket as it was');
+  const result = await runList(t, { work, list: GOOD_LIST, mode: 'run-errors', argv: ['--into', model, '--close'], overrides: { now: INTO_NOW } });
+  assert.equal(result.code, 1);
+  assert.match(result.err, /The run in Rhino had errors, so the model was not saved and is as it was:/);
+  assert.equal(fs.readFileSync(model, 'utf8'), 'the bracket as it was');
+  assert.equal(fs.existsSync(path.join(work, '.backup', '2026-01-15-093000', 'bracket.3dm')), true);
+});
+
+test('--into stops on a model Rhino has open, on a list with errors and on a name that is no model, before Rhino starts', withChecker, async (t) => {
+  const work = tempDir(t);
+  const model = path.join(work, 'bracket.3dm');
+  fs.writeFileSync(model, 'the bracket');
+  fs.writeFileSync(`${model}.rhl`, '');
+  const locked = await runList(t, { work, list: GOOD_LIST, argv: ['--into', model] });
+  assert.equal(locked.code, 2);
+  assert.match(locked.err, /The model is open in Rhino \(.*bracket\.3dm\.rhl is beside it\), so it is not replaced\. Close it in Rhino first\./);
+  assert.equal(locked.record, null);
+  assert.equal(fs.existsSync(path.join(work, '.backup')), false);
+
+  const wrong = await runList(t, { list: GOOD_LIST, argv: ['--into', 'bracket.step'] });
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.err, /--into takes a Rhino model \(\.3dm\), and this is not one: /);
+
+  const errors = await runList(t, { list: LIST_WITH_ERROR, argv: ['--into', 'plate.3dm'] });
+  assert.equal(errors.code, 3);
+  assert.match(errors.err, /The list has errors, so Rhino is not started and the model is left as it is\.\n$/);
+  assert.equal(errors.record, null);
+});
+
+test('--into checks the Import paths of the list from the folder of the model, not of the list', withChecker, async (t) => {
+  const work = tempDir(t);
+  fs.mkdirSync(path.join(work, 'lists'));
+  fs.mkdirSync(path.join(work, 'parts', 'bracket-kept'), { recursive: true });
+  fs.writeFileSync(path.join(work, 'parts', 'bracket-kept', 'tab.3dm'), 'a frozen copy');
+  const importing = GOOD_LIST.replace('# Element: BooleanDifference', '# Element: Kept\n\n## Tab\n\n- Import: bracket-kept/tab.3dm\n\n# Element: BooleanDifference');
+  const into = await runList(t, { work, list: importing, listName: 'lists/bracket.md', argv: ['--into', 'parts/bracket.3dm', '--dry-run'] });
+  assert.equal(into.code, 0, into.err);
+  assert.match(into.out, /\nImports: {2}start at .*parts, the folder of the model, as when the list is pasted into it\n/);
+  assert.match(into.out, /\nBackup: {3}none: there is no model to keep\n/);
+  // Without --into the same list starts at its own folder, where the copy is not.
+  const plain = await runList(t, { work, list: importing, listName: 'lists/bracket.md', argv: ['--dry-run'] });
+  assert.equal(plain.code, 3);
+});
+
+test('--into goes with --run only', async (t) => {
+  const result = await runTool(t, ['--into', 'bracket.3dm', 'sketch.png'], { cwd: tempDir(t) });
+  assert.equal(result.code, 2);
+  assert.match(result.err, /--into goes with --run and with nothing else: it names the model a list is built into\.\nUsage: listModeling --run <list-file> --into <model\.3dm> \[--close\]\n/);
+  const empty = await runTool(t, ['--run', 'bracket.md', '--into', ''], { cwd: tempDir(t) });
+  assert.equal(empty.code, 2);
 });

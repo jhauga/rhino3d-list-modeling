@@ -53,7 +53,14 @@
     every model, none of which may change. Then a person's notes are written
     into the record (tests/resolve/add-notes.mjs), and a second run tries
     entry 4 again with the answers of tests/resolve/electronics/retry-answers;
-    check.mjs --retry reads what it left. It needs Node.js, the built checker
+    check.mjs --retry reads what it left. Then the three size kits of
+    tests/resolve/sizing (nested, side-by-side, named) run with
+    tests/resolve/run-sizing.mjs, each built into tests/resolve/built/sizing:
+    a dry run, a resolve run that sizes the printed parts one step at a time
+    (checked by tests/resolve/check-sizing.mjs), and for two kits the script
+    the run wrote, after which tests/resolve/open-assembly.py opens the
+    assembly in Rhino to see the rebuilt parts where they were. These start
+    Rhino about thirty times more. It needs Node.js, the built checker
     and the built plugin. The models and lists are in tests/resolve/built,
     which git ignores; the log of the run is in tests/artifacts/resolve.
 
@@ -459,8 +466,64 @@ if (Wants "run") {
             }
         }
 
+        # --into: a part rebuilt from a list kept in another folder, as the script of a resolve
+        # run rebuilds it. The list names no units (the part's are kept), its Import path starts
+        # at the part's folder with ../, and the part is copied into a dated .backup first.
+        $intoDir = Join-Path $runDir "into"
+        if (Test-Path -LiteralPath $intoDir) { Remove-Item -LiteralPath $intoDir -Recurse -Force }
+        foreach ($sub in @("parts", "kept", "lists")) { New-Item -ItemType Directory -Path (Join-Path $intoDir $sub) | Out-Null }
+        $noBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $intoDir "kept\peg.md"),
+            "# Document`n`n- FileName: peg`n`n# Element: Boolean`n`n## Peg`n`n- width: 0.2`n- height: 0.2`n- depth: 0.5`n- position: 1, 0.5`n- z-position: 0.25`n", $noBom)
+        [System.IO.File]::WriteAllText((Join-Path $intoDir "parts\tab-start.md"),
+            "# Document`n`n- FileName: tab`n`n# Element: Boolean`n`n## Tab`n`n- width: 2`n- height: 1`n- depth: 0.25`n- position: 1, 0.5`n- z-position: 0`n", $noBom)
+        [System.IO.File]::WriteAllText((Join-Path $intoDir "lists\tab.md"),
+            "# Element: Boolean`n`n## Tab`n`n- width: 2`n- height: 1`n- depth: 0.3`n- position: 1, 0.5`n- z-position: 0`n`n# Element: Peg`n`n## Peg`n`n- Import: ../kept/peg.3dm`n- position: 1, 0.5`n- z-position: 0.55`n", $noBom)
+        $intoModel = Join-Path $intoDir "parts\tab.3dm"
+
+        # One call of the command, as the cases above make it, with what it said.
+        $callTool = {
+            param([string] $arguments)
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = $nodeExe
+            $start.Arguments = "`"$toolDir`" $arguments --close --timeout $TimeoutSeconds"
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $started = [System.Diagnostics.Process]::Start($start)
+            $started.StandardInput.Close()
+            $reading = $started.StandardError.ReadToEndAsync()
+            $null = $started.StandardOutput.ReadToEnd()
+            $started.WaitForExit()
+            if ($reading.Result) { Write-Host $reading.Result.TrimEnd() }
+            return @{ Code = $started.ExitCode; Said = "" + $reading.Result }
+        }
+
+        $intoProblems = @()
+        $peg = & $callTool ("--run `"" + (Join-Path $intoDir "kept\peg.md") + "`"")
+        $first = & $callTool ("--run `"" + (Join-Path $intoDir "parts\tab-start.md") + "`"")
+        if ($peg.Code -ne 0 -or $first.Code -ne 0) { $intoProblems += "the part and the peg to import were not built first" }
+        else {
+            $sizeBefore = (Get-Item -LiteralPath $intoModel).Length
+            $into = & $callTool ("--run `"" + (Join-Path $intoDir "lists\tab.md") + "`" --into `"" + $intoModel + "`"")
+            if ($into.Code -ne 0) { $intoProblems += "the exit code of --into is " + $into.Code + ", not 0" }
+            if (-not $into.Said.Contains("The list is kept as the model's embedded list.")) { $intoProblems += "the command did not say the list is kept as the model's embedded list" }
+            $checked = & node (Join-Path $root "tests\run\check-into.mjs") $intoModel $sizeBefore "Tab" "0,0,0" "2,1,0.3"
+            if ($LASTEXITCODE -ne 0) { $intoProblems += $checked }
+        }
+        if ($intoProblems.Count -eq 0) {
+            $passed++
+            Write-Host "PASS  run / --into rebuilds a part from a list kept elsewhere: a dated copy first, the part's units, its coordinates, ../ imports, the list kept"
+        }
+        else {
+            $failed++
+            Write-Host "FAIL  run / --into rebuilds a part from a list kept elsewhere" -ForegroundColor Red
+            foreach ($problem in $intoProblems) { Write-Host ("        " + $problem) -ForegroundColor Red }
+        }
+
         Write-Host ""
-        Write-Host ("run: " + $passed + " passed, " + $failed + " failed out of " + $cases.Count)
+        Write-Host ("run: " + $passed + " passed, " + $failed + " failed out of " + ($cases.Count + 1))
         Write-Host "models: tests/artifacts/list-modeling/run"
         if ($failed -gt 0) { $runOk = $false }
     }
@@ -692,6 +755,15 @@ if (Wants "resolve") {
                 node $checkScript $builtDir --models $modelsFile --calls $retryCalls --retry
                 if ($LASTEXITCODE -ne 0) { $resolveProblems += "the checks of what the retry left behind did not all pass" }
             }
+        }
+
+        # The size kits: printed parts sized one step at a time, from the outside in, each kit
+        # built anew into tests/resolve/built/sizing/<kit>. run-sizing.mjs prints a line for
+        # each check and starts and stops only the Rhinos it needs, by their process ids.
+        foreach ($kit in @("nested", "side-by-side", "named")) {
+            Write-Host ""
+            node (Join-Path $testsDir "resolve\run-sizing.mjs") $kit (Join-Path $builtDir "sizing\$kit") (Join-Path $keptDir "sizing") --timeout $TimeoutSeconds
+            if ($LASTEXITCODE -ne 0) { $resolveProblems += ("the checks of the size kit " + $kit + " did not all pass") }
         }
 
         Write-Host ""

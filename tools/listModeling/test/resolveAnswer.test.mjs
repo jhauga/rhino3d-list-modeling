@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { FIT_KINDS, FIT_TOLERANCE_MM, judgeBuild, judgeCompare, judgePlace, readFit, readResolveAnswer } from '../src/resolveAnswer.mjs';
-import { frozenCopyPath, listFileName, outputFolder } from '../src/resolveLists.mjs';
+import { frozenCopyPath, listFileName, listsWritten, outputFolder } from '../src/resolveLists.mjs';
 import { tempDir } from './helpers.mjs';
 
 const MOUNT = '/job/parts/mount.3dm';
@@ -230,4 +230,81 @@ test('a list is named after its part, takes -1, -2 when the name is taken, and k
   assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: 'PANHEAD screw', layer: '' }, path.posix, taken).relative, 'housing-kept/panhead-screw-3.3dm');
   assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: '', layer: 'Default' }, path.posix, taken).relative, 'housing-kept/default.3dm');
   assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: '', layer: 'Default' }, path.posix, taken).relative, 'housing-kept/default-2.3dm');
+});
+
+test('a frozen copy takes the first name that fits: no file there, or a file that is still the same as its object', () => {
+  const screw = { name: 'Panhead Screw', layer: 'Housing::Screws' };
+  // strain-relief.3dm is there and the same: it is used. panhead-screw.3dm is there and differs: the copy takes -2.
+  const there = new Map([
+    ['housing-kept/panhead-screw.3dm', false],
+    ['housing-kept/panhead-screw-2.3dm', false],
+    ['housing-kept/strain-relief.3dm', true],
+  ]);
+  const fits = (relative) => there.get(relative) ?? true;
+  const taken = new Set();
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', screw, path.posix, taken, fits).relative, 'housing-kept/panhead-screw-3.3dm');
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', { name: 'Strain Relief', layer: 'Housing' }, path.posix, taken, fits).relative, 'housing-kept/strain-relief.3dm');
+  // A second object of the same name is not given the name of the first.
+  assert.equal(frozenCopyPath('/job/parts/housing.3dm', screw, path.posix, taken, fits).relative, 'housing-kept/panhead-screw-4.3dm');
+});
+
+test('without an output line the lists go to the folder of path, or to the folder of the call when the report has no path line', () => {
+  assert.equal(outputFolder({ path: null }, '/work', { folder: '/projects/acme', line: 3 }), '/projects/acme');
+  assert.equal(outputFolder({ path: null }, '/work', { folder: '/projects/acme', line: 0 }), '/work');
+  assert.equal(outputFolder({ path: '/projects/acme/lists' }, '/work', { folder: '/projects/acme', line: 3 }), '/projects/acme/lists');
+  assert.equal(outputFolder({ path: null }, 'C:\\Work', { folder: 'C:\\Projects\\Acme', line: 2 }), 'C:\\Projects\\Acme');
+});
+
+test('a list file the output line names is used, replaced only when this tool wrote it, and else the list takes the next free -1 name', (t) => {
+  const folder = tempDir(t);
+  const lists = path.join(folder, 'lists');
+  fs.mkdirSync(lists);
+  fs.writeFileSync(path.join(folder, 'panel-start.md'), 'a list a person wrote');
+  fs.writeFileSync(path.join(folder, 'panel-start-1.md'), 'another one');
+  fs.writeFileSync(path.join(lists, 'lid.md'), 'written by an earlier run');
+  const part = (name) => path.join(folder, 'parts', `${name}.3dm`);
+  const named = [
+    { path: part('panel'), listPath: path.join(folder, 'panel-start.md') },
+    { path: part('lid'), listPath: path.join(lists, 'lid.md') },
+    { path: part('knob'), listPath: path.join(lists, 'sub', 'knob grip.md') },
+    { path: null, listPath: path.join(lists, 'gone.md') },
+  ];
+  const written = new Set([path.join(lists, 'lid.md').toLowerCase()]);
+  const machine = { folder: lists, names: new Map(), fs, named, written };
+
+  // A name is a path from the output folder, with forward slashes.
+  assert.equal(listFileName(part('panel'), machine), '../panel-start-2.md');
+  assert.equal(listFileName(part('lid'), machine), 'lid.md');
+  assert.equal(listFileName(part('knob'), machine), 'sub/knob grip.md');
+  assert.equal(listFileName(part('base'), machine), 'base.md');
+  // A part keeps its name for the run.
+  assert.equal(listFileName(part('panel'), machine), '../panel-start-2.md');
+
+  // Without the record that says so, the list file of the lid is a person's and keeps its name.
+  assert.equal(listFileName(part('lid'), { ...machine, names: new Map(), written: new Set() }), 'lid-1.md');
+
+  // On the other system's rules, from a folder that is not there.
+  const posix = listFileName('/projects/acme/parts/tray.3dm', {
+    folder: '/projects/acme/lists',
+    names: new Map(),
+    fs: { existsSync: () => false },
+    paths: path.posix,
+    named: [{ path: '/projects/acme/parts/tray.3dm', listPath: '/projects/acme/tray-list.md' }],
+  });
+  assert.equal(posix, '../tray-list.md');
+});
+
+test('the list files earlier runs wrote are read from their records, in the folder each record says the lists went to', () => {
+  const record = (goes, lists) => ({ text: `# Resolution\n\n- lists go to: ${goes}\n`, read: { entries: [{ lists }] } });
+  const records = [
+    record('lists', ['mount.md (written), 12 lines, for parts/mount.3dm; a copy is entry-1.mount.md', 'not written: the last try still failed its checks']),
+    record('the folder of path', ['../elsewhere/lid.md (written), 3 lines, for parts/lid.3dm; a copy is entry-2.lid.md']),
+    record('the folder of the report', ['base.md (written), 3 lines, for parts/base.3dm; a copy is entry-1.base.md']),
+    { text: '# Resolution\n', read: { entries: [{ lists: ['old.md (written)'] }] } },
+  ];
+  assert.deepEqual([...listsWritten(records, { base: '/projects/acme', paths: path.posix })], [
+    '/projects/acme/lists/mount.md',
+    '/projects/elsewhere/lid.md',
+    '/projects/acme/base.md',
+  ]);
 });

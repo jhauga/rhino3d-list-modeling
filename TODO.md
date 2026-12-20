@@ -65,7 +65,9 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
-- [ ] Try the build of 0.0.0-alpha.3.5.1 on the branch `main`, then commit, push and release it
+- [ ] Try the build of 0.0.0-alpha.3.6.0 on the branch `main`, then commit, push and release it
+- [ ] Run `listModeling --resolve` in your own example folder with its new report (`do: 3d-printing`, `status: reset`: nothing earlier is there to archive; three size steps), then run the script it writes and check the printed fits by hand
+- [ ] Try the `.sh` script a resolve run writes on Linux or macOS; only Git Bash on Windows has run one
 - [ ] At the end of a resolve run, double-click a linked part of the assembly in the new Rhino and check that it opens with no "File type not supported" window
 - [ ] Paste the housing list of the electronics example into housing.3dm (select all, delete, Submit List) and check that the front shell comes in from `housing-kept/`
 - [ ] Retry entry 5 of the electronics example (the slide switch) with notes in its resolution.md, such as `retry: true` and a `do:` that keeps every copper pad at least 0.002 in thick, and check its lists by pasting them
@@ -98,6 +100,7 @@ Known rough edges observed in the current build.
 
 Next version: patch.
 
+- [ ] The Assembly Report feature (`--resolve`) is a work in progress: a run on a real assembly takes hours, some entries cannot be done, and some lists give parts that do not fit as asked; remove the WIP notes from the docs once a live run gives parts that fit
 - [ ] GenerateFromSelection describes outer extents only; holes and other subtracted features are not written as `subtract` parts
 - [ ] Ellipse detection in GenerateFromSelection assumes the ellipse axes line up with the width and height axes
 - [ ] Rectangles are detected by bounding box only, so a rotated rectangle is written as its enclosing box
@@ -112,14 +115,15 @@ Next version: patch.
 - [ ] Assemble measures a Rhino model that has blocks in it without what the blocks hold, so the AI is told a box that is too small, while the plugin places the file by its whole box
 - [ ] The shapes inside the block of an imported STEP file lie on the layer that was current when the list ran, not on the layer of the part that imports the file
 - [ ] The UI case "the line numbers stand level with their lines when scrolled and wrapped" fails now and then in a run of every suite (`expected [1, 2, 3], got [1, 2]`: line 3 is out of view), and mostly passes when the `ui` suite runs alone; on 2026-12-19 it failed alone too, with another Rhino open
-- [ ] The stand-in assembly that `listModeling --run` builds from `tests/resolve/electronics/assembly.md` (tolerance 0.001) reads an absolute tolerance of 0.01 in a resolve run, so its overlaps are judged at 0.01; find out which step sets it
+- [ ] A model that `listModeling --run` builds keeps the units and the absolute tolerance of the start template (inches, 0.01 on the test machine), whatever the list's `units` and `tolerance` say: the plugin only scales a list's numbers into the document's units. A resolve run judges overlaps at that tolerance, so in the `nested` size kit a sleeve that grips its shell by 0.1 mm (0.0039 in) is "no overlap" in the place check, while its declared fit measures -0.1 mm. `--run --into` keeps the old model's units and tolerance
 - [ ] A resolve prompt never holds the lists of the parts an entry does not change (`other_lists`): the survey measures only the parts the entry may change, so there is nothing to stage
 - [ ] A resolve dry run names every list an entry may write in order, so a new part beside a master of the same file name is shown as `cover-1.md`, while a real run that writes only the new part's list names it `cover.md`
 - [ ] A rounded rectangle (`cornerRadius`) extruded as thick as the model's absolute tolerance does not build near z 0 ("could not build a closed solid"), in either orientation: a pad 0.0575 x 0.1365 in with corners of 0.01464, 0.001 thick at tolerance 0.001, fails at z 0 and 0.001 and builds at z 0.062 and 0.5, at z 0 when 0.01 thick, and at z 0 with square corners. A resolve run of the electronics example failed its slide switch entry on it four times
-- [ ] Placing every part of the electronics example together takes Rhino about 17 minutes (seven parts, with component models of up to 69 MB), and a try of an entry that may move parts does it once, with the baseline once more for the entry; measure fewer points, or skip pairs whose boxes lie apart
+- [ ] Placing every part of the electronics example together takes Rhino about 17 minutes (seven parts, with component models of up to 69 MB), and a try of an entry that may move parts does it once, with the baseline once more for the entry; measure fewer points, or skip pairs whose boxes lie apart. A size step measures only its own pairs (40 to 93 seconds a placement on the ported example), and its two placements, before and after, are still most of its time
 - [ ] A resolve prompt gives each placed part the box of everything in its file, while an `Import` centers a part on the box of its solids and surfaces, so the AI cannot work out the exact center: in a run of the electronics example the assembly list put the LCD 0.05 in to the right of where it was, and an earlier try put the buck converter into the ESP32. Give the center an `Import` uses in the assembly section
 - [ ] Pasting an assembly list into the assembly after deleting everything leaves the old linked block definitions, so the new ones are named `lcd.3dm (2)` and so on (the docs say to run `Purge`); have the list replace a definition of the same file
-- [ ] A resolve run offers no frozen copy for an object that the starting list does not build when the part has many of it under one layer and name, such as the 96 connectors of a prototype board, so the AI has to draw every one again
+- [ ] A resolve run offers no frozen copy for an object that the starting list does not build when the part has many of it under one layer and name, such as the 96 connectors of a prototype board or the four BoltGen screws of the example's mount, so the AI has to draw every one again or name them as left out
+- [ ] A peg in a through hole counts as only partly inside the part around it (lid around knob 0.36 in the `side-by-side` size kit): of the rays from its side, those along its axis miss. The size order still comes out right there, by volume; a deep peg in a shallow plate could be sized before the plate
 
 ## Improvements
 

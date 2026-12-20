@@ -3,6 +3,10 @@
 Most needed first. Full version: [Resolve](resolve.md). First time here:
 the [quickstart](resolve_quickstart.md).
 
+> **Work in progress (WIP).** Runs can take hours, some entries cannot be
+> done, and some lists give parts that do not fit as asked. Check every list
+> and every part.
+
 ## One-liners
 
 ```text
@@ -13,9 +17,13 @@ node tools/listModeling --resolve C:\Projects\sample\desk-display --close
 node tools/listModeling --resolve C:\Projects\sample\desk-display\assembly-report.md
 node tools/listModeling --resolve C:\Projects\sample\desk-display -a claude -m sonnet -e medium --timeout 1800
 node tools/listModeling --run C:\Projects\sample\desk-display\lists\mount.md
+node tools/listModeling --run C:\Projects\sample\desk-display\lists\mount.md --into C:\Projects\sample\desk-display\parts\mount.3dm
+C:\Projects\sample\desk-display\assemblyReport.bat
 dotnet build tools/listCheck/ListCheck.csproj -c Release
 ```
 
+`--into` rebuilds a part from its list after a copy into `.backup` beside
+it; `assemblyReport.bat` is the script a run with `script: true` writes.
 The last line builds the list checker once; a run needs it.
 
 ## The report, `assembly-report.md`
@@ -53,9 +61,14 @@ The last line builds the list checker once; a run needs it.
 | `ai-tool`, `model`, `effort` | left edge | as for every job |
 | `timeout` | left edge | seconds, or `none` (the default) |
 | `process` | left edge | `fdm`, `resin`, `none` |
-| `output` | left edge | the folder for the lists, from the folder of the report; not a file |
-| `goal` | left edge | what every change keeps true; lines set in under it go on with it |
-| `printed parts` | left edge | bullets `<part>.3dm: <material>`, or on the line with commas, or `none` |
+| `output` | left edge | the folder for the lists, from `path`; not a file; bullets `<part>.3dm: <list>.md` name a part's list file |
+| `goal` | left edge | what every change keeps true; lines set in under it go on with it; with `do`, bullets `<part>.3dm[: <material>]` are the parts to size |
+| `printed parts` | left edge | bullets `<part>.3dm: <material>`, or on the line with commas, or `none`; under a part: `NOTE:`, `Fits:` (nested parts), `Post Process:` |
+| `path` | left edge | the folder every path starts at and a run writes in; full, from the report's folder, or `~`; default: the report's folder |
+| `status` | left edge | `reset` (archive earlier runs, start over), `open` (default), `resolved` (start nothing) |
+| `do` | left edge | `3d-printing`: size the printed parts for printing, from the outside in |
+| `script` | left edge | `true` writes a script that rebuilds each part from its list; default `false` |
+| `script-name` | left edge | the script's name from `path`: `.bat`, `.cmd`, `.sh` or no ending; default `assemblyReport.bat` (Windows) or `.sh` |
 | `master` | left edge, starts an entry | a `.3dm` |
 | `list` | under `master`, an affected part or an `add` line | the list that part starts from, from the folder of the report |
 | `issue`, `do` | in an entry | your own words; several are fine |
@@ -102,7 +115,8 @@ assembly among its affected parts.
 
 | Rule | Detail |
 | --- | --- |
-| Folder | The `output` folder, made when missing; without the line, the folder the command is run in |
+| Folder | The `output` folder, made when missing; without the line, `path` when the report has one, else the folder the command is run in |
+| Named file | `output` bullet `parts/lid.3dm: lid-list.md`, from `path`; written over only when a record says the tool wrote it, else `lid-list-1.md` |
 | Name | After the part: `mount.md`; the assembly's `assembly.md` |
 | Name taken | `mount-1.md`, `mount-2.md`, ...; no file is ever written over |
 | One name per part per run | A later entry that changes the part writes the same file again |
@@ -157,6 +171,7 @@ assembly among its affected parts.
 | `<list part="assembly.3dm">` | Only when parts move, are added or are swapped |
 | `<fits>` | `parts/cover.3dm over parts/mount.3dm: grip, 0.1 mm a side, carried by parts/cover.3dm` |
 | `<hand_steps>` | What only a person can do |
+| `<leave_out>` | Size steps: `parts/board.3dm: Cable - "<the words of the note that allows it>"`; left out of that step's checks |
 | `<cannot>why</cannot>` | Gives up; nothing else is read |
 
 Fit kinds: `slide`, `snug`, `loose` (a gap); `grip`, `press` (an overlap).
@@ -193,6 +208,10 @@ parts change only when you build the lists into them.
 | Pictures of the notes | `img/` in the new record |
 | The marker | `- resolved: <day> <time>, resolved/<stamp>/resolution.md, lists: mount.md, housing.md`, with `(hand steps left)` when there are |
 | The marker for a change you made | `- resolved: <day> <time>, by hand, resolved/<stamp>/resolution.md` |
+| A size step | `## Step <n>: size <part> (<material>)` in `resolution.md`, with `- time:` and `- rhino requests:`; files `step-<n>.try-<k>.*` |
+| The script | `script-name`, or `assemblyReport.bat` / `.sh` at `path`; marked `written by listModeling --resolve` |
+| A reset | `.archive/resolved/<stamp>/`, and the lists and script in `.archive/` |
+| A part's copy, from the script | `<part folder>/.backup/<YYYY-MM-DD-HHMMSS>/<part>.3dm` |
 
 No model is written: no part, no assembly, no backup.
 
@@ -309,6 +328,13 @@ under its `outcome` line, set in by two spaces. The next run reads them.
 | `claude wrote nothing for 10 minutes` | The call stalled and is made once more; a second stall stops the run. Run again later. |
 | `claude is not signed in` | Run `claude auth login`, then run again. |
 | `Stopping the run.` | Ctrl+C was pressed. The record is still written; done entries keep their lists and marker. |
+| `The order, from the outside in: ...` | Rhino measured which part surrounds which; the steps follow it. |
+| `Rhino worked <time> on this step, claude <time>.` | The time of one size step. |
+| `A leave-out must quote the note that allows it, word for word.` | A note: the AI is asked again. |
+| `<part> is not one of the parts assembly.3dm places` | A part to size must be placed in the assembly. |
+| `status: reset: ... moved into .archive` | Earlier runs' records, lists and script are in `.archive`. |
+| `The report says status: resolved` | Nothing to do. Write `- status: reset` to start over. |
+| `The script ... rebuilds the <n> parts from their lists` | Run it when you are ready to change the parts. |
 
 Exit code 0 means every entry left to do was done (or waits for notes), 1
 that one was not or the run failed, and 2 that the call was wrong or the

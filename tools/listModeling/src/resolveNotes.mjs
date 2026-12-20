@@ -174,9 +174,15 @@ export function parseResolution(text) {
         const name = (heading[2] ?? '').trim();
         failure = null;
         if (level === 2) {
-          const found = /^Entry\s+(\d+)\s*:\s*(.+)$/i.exec(name);
+          // "## Entry 2: <master>", or a step of a size loop: "## Step 1: size <part> (<material>)".
+          const step = /^Step\s+(\d+)\s*:\s*size\s+(.+?)\s*\(([^()]*)\)\s*$/i.exec(name);
+          const found = step ? [step[0], step[1], step[2]] : /^Entry\s+(\d+)\s*:\s*(.+)$/i.exec(name);
           if (found) {
             entry = newRecordEntry(Number(found[1]), found[2].trim(), lineNumber);
+            if (step) {
+              entry.kind = 'step';
+              entry.material = step[3].trim();
+            }
             entries.push(entry);
             mode = 'entry';
             top = null;
@@ -197,10 +203,12 @@ export function parseResolution(text) {
         if (mode === 'entry' || mode === 'tool-section') {
           // "### Entry 2, try 1: what went wrong" and the like belong to the command. The
           // text of its code block is kept with the entry it names.
-          const tried = level >= 3 ? /^Entry\s+(\d+)\s*,\s*try\s+(\d+)\s*(?::\s*(.*))?$/i.exec(name) : null;
+          const tried = level >= 3 ? /^(Entry|Step)\s+(\d+)\s*,\s*try\s+(\d+)\s*(?::\s*(.*))?$/i.exec(name) : null;
           if (tried) {
             mode = 'tool-section';
-            const owner = entries.find((candidate) => candidate.number === Number(tried[1]));
+            const kind = tried[1].toLowerCase() === 'step' ? 'step' : 'entry';
+            tried.splice(1, 1);
+            const owner = entries.find((candidate) => candidate.number === Number(tried[1]) && (candidate.kind ?? 'entry') === kind);
             if (owner) {
               failure = { try: Number(tried[2]), title: (tried[3] ?? '').trim(), lines: [], closed: false };
               owner.failures.push(failure);

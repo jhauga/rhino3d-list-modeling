@@ -74,6 +74,96 @@ export function readProcess(written) {
   return PROCESSES.includes(word) ? word : null;
 }
 
+/** What the status line of an assembly report takes. */
+export const STATUS_WORDS = Object.freeze(['reset', 'open', 'resolved']);
+
+/**
+ * Reads the status line of an assembly report: reset, open or resolved, in any case.
+ *
+ * @param {string} written
+ * @returns {'reset' | 'open' | 'resolved' | null} null when it is none of the three
+ */
+export function readStatus(written) {
+  const word = written.trim().toLowerCase();
+  return STATUS_WORDS.includes(word) ? word : null;
+}
+
+/** What the do line of an assembly report takes. */
+export const DO_WORDS = Object.freeze(['3d-printing']);
+
+// The other ways to write each word of DO_WORDS, as they are compared: in lower case,
+// without spaces, hyphens and underscores.
+const DO_SPELLINGS = new Map([
+  ['3dprinting', '3d-printing'],
+  ['3dprint', '3d-printing'],
+  ['printing', '3d-printing'],
+]);
+
+/**
+ * Reads the do line of an assembly report: 3d-printing, also written 3d-print, 3dprinting,
+ * 3d printing or printing, in any case.
+ *
+ * @param {string} written
+ * @returns {'3d-printing' | null} null when it is none of these
+ */
+export function readDo(written) {
+  return DO_SPELLINGS.get(written.trim().toLowerCase().replace(/[\s_-]+/g, '')) ?? null;
+}
+
+/**
+ * Reads a switch of an assembly report, such as the script line: true or yes, false or no,
+ * in any case.
+ *
+ * @param {string} written
+ * @returns {boolean | null} null when it is none of the four
+ */
+export function readSwitch(written) {
+  const word = written.trim().toLowerCase();
+  if (word === 'true' || word === 'yes') return true;
+  if (word === 'false' || word === 'no') return false;
+  return null;
+}
+
+/** The kind of script each ending of a script's name makes; a name with no ending is sh. */
+export const SCRIPT_KINDS = Object.freeze({ '.bat': 'cmd', '.cmd': 'cmd', '.sh': 'sh', '': 'sh' });
+
+/** The endings a script's name may have, for the messages that turn one down. */
+export const SCRIPT_ENDING_WORDS = '.bat, .cmd or .sh, or no ending';
+
+/**
+ * The kind of script a name makes, by its ending: cmd for .bat and .cmd, sh for .sh or no
+ * ending. Either slash may part the folders of the name.
+ *
+ * @param {string} name
+ * @returns {'cmd' | 'sh' | null} null for any other ending
+ */
+export function scriptKind(name) {
+  const last = name.split(/[\\/]/).pop() ?? '';
+  const dot = last.lastIndexOf('.');
+  const ending = dot <= 0 ? '' : last.slice(dot).toLowerCase();
+  return SCRIPT_KINDS[ending] ?? null;
+}
+
+/**
+ * The name of the script a report's run writes when the report gives none: a batch file
+ * on Windows, a shell script elsewhere.
+ *
+ * @param {string} platform
+ */
+export function defaultScriptName(platform) {
+  return platform === 'win32' ? 'assemblyReport.bat' : 'assemblyReport.sh';
+}
+
+/**
+ * The material of a part to size that names none: resin when the parts are made of resin,
+ * PLA otherwise.
+ *
+ * @param {string | undefined} processName fdm, resin or none
+ */
+export function defaultMaterial(processName) {
+  return processName === 'resin' ? 'resin' : 'pla';
+}
+
 /** One line that shows how to choose the AI tool, the model and the effort. */
 export const GETTING_STARTED =
   'Getting started: listModeling -a claude -m opus5.5 -e extra   (saves the AI tool, model and effort)';

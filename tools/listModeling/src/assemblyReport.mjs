@@ -9,7 +9,17 @@
 import path from 'node:path';
 
 import { KEY_PATTERN, htmlComment, isNoteLine, keyName, splitLine, unquote } from './configFolder.mjs';
-import { resolvePath } from './resolve.mjs';
+import {
+  SCRIPT_ENDING_WORDS,
+  STATUS_WORDS,
+  defaultMaterial,
+  defaultScriptName,
+  readDo,
+  readStatus,
+  readSwitch,
+  resolvePath,
+  scriptKind,
+} from './resolve.mjs';
 
 /** The name of the file a report is kept in. */
 export const REPORT_FILE_NAME = 'assembly-report.md';
@@ -26,10 +36,24 @@ const SETTING_KEYS = new Map([
   ['goal', 'goal'],
   ['printedparts', 'printedParts'],
   ['printedpart', 'printedParts'],
+  ['path', 'path'],
+  ['status', 'status'],
+  ['do', 'do'],
+  ['script', 'script'],
+  ['scriptname', 'scriptName'],
 ]);
 
 // The settings whose value keeps its case: a path, or words for the AI.
-const CASE_KEPT = new Set(['assembly', 'output', 'goal']);
+const CASE_KEPT = new Set(['assembly', 'output', 'goal', 'path', 'scriptName']);
+
+// The keys of the lines under a printed part, as they are compared.
+const NOTE_KEYS = new Set(['note', 'notes']);
+const FITS_KEYS = new Set(['fits', 'fit']);
+const POST_PROCESS_KEYS = new Set(['postprocess', 'postprocessing']);
+
+// A part with an optional material: "<part>.3dm", "<part>.3dm: <material>", with remarks
+// in round brackets after the part or the material. The part may be quoted.
+const PART_LINE = /^(.+?\.3dm)(["'`]?)((?:\s*\([^()]*\))*)\s*(?::\s*(.*))?$/i;
 
 /** The materials a printed part can be made of, as `printed parts` takes them. */
 export const MATERIALS = ['pla', 'petg', 'abs', 'asa', 'tpu', 'nylon', 'resin'];
@@ -47,6 +71,15 @@ const TEMPLATE_HINTS = [
     'the command is run in. Each list is named after its part, with -1, -2 and so on when the name is taken.',
   '()-> list: nested under a master or an affected part, the list that builds that part, used in place of the list ' +
     'its model carries.',
+  "()-> path: the folder every relative path of this file starts from, and the only folder a run writes in. Without it, that is this file's folder.",
+  '()-> status: open, resolved or reset. reset moves what earlier runs wrote into .archive and starts over; a run writes open or resolved here.',
+  '()-> do: 3d-printing sizes the printed parts so they fit together once printed, from the outside in, one step for each part, ' +
+    'with the 3d-printing skill.',
+  '()-> With do: 3d-printing, name no part to size every part of the assembly; nest "- <part>.3dm: <material>" bullets under goal ' +
+    'to size only those; or nest them under printed parts, with "Fits:" over the parts that fit inside a part, and "NOTE:" and ' +
+    '"Post Process:" lines under a part. A part with no material is PLA, or resin with process: resin.',
+  '()-> script: true writes a script at path that rebuilds each part from its list, after a copy of each part is kept. ' +
+    'script-name names it; without it, it is assemblyReport.bat on Windows and assemblyReport.sh elsewhere.',
 ];
 
 // The ways to write the key of the parts that must follow.
@@ -71,13 +104,27 @@ const NOT_A_MODEL = 'is not a Rhino model (.3dm). A resolve run writes lists of 
  * - The first # header is the title. Any other header names a section, and an entry
  *   carries the names of the sections it sits under.
  * - A bullet at the outer level is a setting (assembly, ai-tool, model, effort, timeout,
- *   process, output, goal, printed parts), the start of an entry (master), or a note of
- *   the report that is passed on. A setting written again replaces the earlier one, with
- *   a note. The values of assembly, output and goal keep their case; the others are read
- *   in lower case.
- * - goal may go on in the bullets nested under it; they are part of its text.
+ *   process, output, goal, printed parts, path, status, do, script, script-name), the
+ *   start of an entry (master), or a note of the report that is passed on. A setting
+ *   written again replaces the earlier one, with a note. The values of assembly, output,
+ *   goal, path and script-name keep their case; the others are read in lower case.
+ * - status takes reset, open or resolved; do takes 3d-printing (`readDo` has its other
+ *   spellings); script takes true or false (also yes or no); script-name a name that ends
+ *   in .bat, .cmd or .sh, or has no ending. Any other word is a problem.
+ * - goal may go on in the bullets nested under it; they are part of its text. With
+ *   do: 3d-printing, a bullet under it that is a part ("<part>.3dm", with ": <material>" or
+ *   not, and remarks in round brackets) is a part to size instead.
  * - printed parts takes "<part>.3dm: <material>" in the bullets nested under it, or on its
- *   own line with commas between them, or none. A material is one of `MATERIALS`.
+ *   own line with commas between them, or none. A material is one of `MATERIALS`. Under a
+ *   part, at any depth: NOTE lines, Fits (the parts nested under it fit inside the part),
+ *   Post Process lines, list, and any other line, which is kept as words for that part.
+ *   Lines right under printed parts that are no part apply to every part.
+ * - Without do: 3d-printing a part under printed parts needs its material, a part named
+ *   again replaces the earlier one with a note, and the lines under the parts are only
+ *   noted. With it, a part with no material is PLA (resin with process: resin), and a part
+ *   named twice with two materials is a problem.
+ * - output may hold "<part>.3dm: <list file>.md" in the bullets nested under it: the list
+ *   file of that part.
  * - An entry goes from its master bullet to the next bullet at the outer level or the
  *   next header. Under it, at any depth: issue and do, any number of each; affected
  *   parts (also affected part, affected, affects), whose value and nested bullets are
@@ -91,13 +138,16 @@ const NOT_A_MODEL = 'is not a Rhino model (.3dm). A resolve run writes lists of 
  * @returns {{
  *   title: string,
  *   settings: Record<string, { value: string, line: number }>,
- *     `printedParts` also has `parts`, an array of `{ written, material, line }`, and `none`
+ *     `printedParts` also has `parts`, an array of `{ written, material, line }`, and `none`;
+ *     `output` has `parts`, an array of `{ written, list, line }`, when bullets are nested
+ *     under it; `script` has `on`, and `scriptName` has `kind` (cmd or sh)
  *   context: Array<{ line: number, text: string }>,
  *   entries: Entry[],
+ *   sizing: Sizing | null,
  *   notes: string[],
  *   problems: Array<{ line: number, message: string }>,
  * }} `problems` holds what stops a run and can be told from the text alone, and only for
- *   entries that are not resolved
+ *   entries that are not resolved. `sizing` is null without do: 3d-printing
  */
 export function parseReport(text) {
   const notes = [];
@@ -110,10 +160,12 @@ export function parseReport(text) {
   let fence = null;
   // The bullet at the outer level that the lines being read belong to.
   let open = null;
-  // The lines that go on with the goal, and what is wrong under printed parts; each is
-  // started again when its setting is written again.
+  // The lines that go on with the goal, what is read under printed parts, and what is wrong
+  // under output; each is started again when its setting is written again. A line of the
+  // goal is its text, or `{ part, text }` for a bullet that names a part.
   let goalLines = [];
-  let printedProblems = [];
+  let printedTree = null;
+  let outputProblems = [];
 
   const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
   lines.forEach((raw, index) => {
@@ -208,9 +260,13 @@ export function parseReport(text) {
         } else if (setting === 'printedParts') {
           const printed = { ...settings[setting], parts: [], none: false };
           settings[setting] = printed;
-          printedProblems = [];
+          printedTree = newPrintedTree(indent);
           open.printed = printed;
-          readPrintedValue(printed, value, lineNumber, printedProblems, notes);
+          open.tree = printedTree;
+          readPrintedValue(printed, printedTree, value, lineNumber);
+        } else if (setting === 'output') {
+          outputProblems = [];
+          open.output = settings[setting];
         }
         return;
       }
@@ -227,21 +283,34 @@ export function parseReport(text) {
     } else if (open.kind === 'context') {
       open.lines.push(written);
     } else if (open.goal) {
-      open.goal.push(`${bullet} ${lineText}`);
+      const part = key === null ? readPartText(lineText) : null;
+      open.goal.push(part === null ? `${bullet} ${lineText}` : { part: { ...part, line: lineNumber }, text: `${bullet} ${lineText}` });
     } else if (open.printed) {
-      readPrintedPart(open.printed, lineText, lineNumber, printedProblems, notes);
+      nestedInPrinted(open.tree, { indent, lineText, key, lineNumber });
+    } else if (open.output) {
+      readOutputPart(open.output, lineText, lineNumber, outputProblems, notes);
     } else if (!open.noted) {
       notes.push(`line ${lineNumber}: nothing is read under "${open.keyText}"; what is nested here is skipped.`);
       open.noted = true;
     }
   });
 
-  if (settings.goal !== undefined && goalLines.length > 0) {
-    settings.goal.value = [settings.goal.value, ...goalLines].filter((piece) => piece !== '').join('\n');
-  }
-  if (settings.printedParts?.parts.length > 0) settings.printedParts.none = false;
+  const problems = [...outputProblems];
+  const doing = readNewSettings(settings, problems, notes);
 
-  const problems = [...printedProblems];
+  // With do: 3d-printing the parts under the goal are parts to size; without it they stay
+  // words of the goal.
+  const goalParts = goalLines.filter((piece) => typeof piece !== 'string').map((piece) => piece.part);
+  const goalText = goalLines.filter((piece) => !doing || typeof piece === 'string').map((piece) => (typeof piece === 'string' ? piece : piece.text));
+  if (settings.goal !== undefined && goalText.length > 0) {
+    settings.goal.value = [settings.goal.value, ...goalText].filter((piece) => piece !== '').join('\n');
+  }
+  if (!doing && goalParts.length > 0) {
+    notes.push(`line ${goalParts[0].line}: the goal names parts; add "- do: 3d-printing" to size these parts. Without it they are words of the goal.`);
+  }
+
+  const sizing = finishPrinted(settings, printedTree, { doing, goalParts: doing ? goalParts : [], problems, notes });
+  if (settings.printedParts?.parts.length > 0) settings.printedParts.none = false;
   const assembly = settings.assembly;
   if (assembly === undefined || assembly.value === '') {
     problems.push({ line: assembly?.line ?? 1, message: 'the report names no assembly. Add a line such as "- assembly: assembly.3dm".' });
@@ -287,9 +356,51 @@ export function parseReport(text) {
     settings,
     context: context.map((item) => ({ line: item.line, text: trimBlankEnd(item.lines).join('\n') })),
     entries: read,
+    sizing,
     notes,
     problems,
   };
+}
+
+// Reads the words of status, do, script and script-name into what they mean, and tells
+// what is wrong with them. Returns whether the report asks for do: 3d-printing.
+function readNewSettings(settings, problems, notes) {
+  const { status, do: doLine, script, scriptName } = settings;
+  if (status !== undefined) {
+    const word = readStatus(status.value);
+    if (word === null) problems.push({ line: status.line, message: `"status" takes ${STATUS_WORDS.slice(0, -1).join(', ')} or ${STATUS_WORDS.at(-1)}, not "${status.value}".` });
+    else status.value = word;
+  }
+
+  let doing = false;
+  if (doLine !== undefined) {
+    const word = readDo(doLine.value);
+    if (word === null) {
+      problems.push({ line: doLine.line, message: `"do" at the outer level of a report takes 3d-printing, not "${doLine.value}". A "do" of an entry is nested under its master.` });
+    } else {
+      // Whether the process says no part is printed is told once the run's process is known:
+      // --process may change it (`sizingProblem` in resolveReport.mjs).
+      doLine.value = word;
+      doing = true;
+    }
+  }
+
+  if (script !== undefined) {
+    const on = readSwitch(script.value);
+    if (on === null) problems.push({ line: script.line, message: `"script" takes true or false (also yes or no), not "${script.value}".` });
+    else {
+      script.value = String(on);
+      script.on = on;
+    }
+  }
+  if (scriptName !== undefined) {
+    const kind = scriptKind(scriptName.value);
+    if (scriptName.value === '') problems.push({ line: scriptName.line, message: '"script-name" has no name.' });
+    else if (kind === null) problems.push({ line: scriptName.line, message: `"script-name" takes a name that ends in ${SCRIPT_ENDING_WORDS}, not "${scriptName.value}".` });
+    else scriptName.kind = kind;
+    if (script?.on !== true) notes.push(`line ${scriptName.line}: "script-name" is used with "script: true" only.`);
+  }
+  return doing;
 }
 
 /**
@@ -303,6 +414,80 @@ export function problemLines(problems) {
 }
 
 /**
+ * The name of the system a platform stands for, in the words a message uses.
+ *
+ * @param {string} platform
+ */
+export function systemName(platform) {
+  if (platform === 'win32') return 'Windows';
+  if (platform === 'darwin') return 'macOS';
+  return 'Linux';
+}
+
+/**
+ * Whether a path of a report is written for another system than the one the run is on,
+ * and cannot be read here: a drive letter or a \\server share on Linux or macOS. A path
+ * that starts with / is a path on Windows too (from the root of the current drive), so it
+ * is only told as such when it is not found (`findPaths`).
+ *
+ * @param {string} written the path as the report writes it
+ * @param {string} platform
+ * @returns {string | null} the end of a message after the path, or null when it can be read
+ */
+export function foreignPath(written, platform) {
+  if (platform === 'win32') return null;
+  if (/^[A-Za-z]:(?:[\\/]|$)/.test(written) || written.startsWith('\\\\')) {
+    return `is a Windows path (it starts with a drive letter or \\\\server), and this machine (${systemName(platform)}) reads paths by its own rules. Write a path of this machine.`;
+  }
+  return null;
+}
+
+// For a path that was not found on Windows: whether it reads like a path of Linux or macOS.
+function posixOnWindows(written, platform) {
+  return platform === 'win32' && /^\/(?!\/)/.test(written);
+}
+
+/**
+ * The folder every relative path of a report starts from: its path line, made complete from
+ * the folder of the report, or else that folder. A path line that cannot be used is a
+ * problem, and the folder of the report stands in for it, so that the other paths are still
+ * looked for.
+ *
+ * @param {object} report the result of `parseReport`
+ * @param {object} machine
+ * @param {{ statSync: Function }} machine.fs
+ * @param {string} machine.reportFolder
+ * @param {string} machine.homedir
+ * @param {string} machine.platform
+ * @returns {{ folder: string, line: number, wanted: string | null, problems: Array<{ line: number, message: string }> }}
+ *   `line` is the line of the path line that is used, or 0 when the folder is the report's
+ *   own; `wanted` is the folder a path line that cannot be used names, when it names one
+ */
+export function findBase(report, { fs, reportFolder, homedir, platform }) {
+  const setting = report.settings.path;
+  const own = (problems, wanted = null) => ({ folder: reportFolder, line: 0, wanted, problems });
+  if (setting === undefined) return own([]);
+  const { value: written, line } = setting;
+  if (written === '') return own([{ line, message: '"path" has no folder. Write the folder every relative path of the report starts from, or take the line out.' }]);
+  const foreign = foreignPath(written, platform);
+  if (foreign !== null) return own([{ line, message: `"path" (${written}) ${foreign}` }]);
+
+  const folder = resolvePath(platform === 'win32' ? written : written.replace(/\\/g, '/'), reportFolder, { homedir, platform });
+  let kind = 'none';
+  try {
+    kind = fs.statSync(folder).isFile() ? 'file' : 'folder';
+  } catch {
+    kind = 'none';
+  }
+  if (kind === 'none') {
+    const posix = posixOnWindows(written, platform) ? ` It reads like a path of Linux or macOS, and this machine (${systemName(platform)}) reads paths by its own rules.` : '';
+    return own([{ line, message: `the folder of "path" is not there: ${folder}.${posix}` }], folder);
+  }
+  if (kind === 'file') return own([{ line, message: `"path" names a file (${folder}); it takes the folder every relative path of the report starts from.` }], folder);
+  return { folder, line, wanted: null, problems: [] };
+}
+
+/**
  * Looks for the files a report names.
  *
  * A path that is not complete is looked for in this order, and the first file that is
@@ -310,9 +495,14 @@ export function problemLines(problems) {
  * folder of the master and then the folder of the assembly; and for an affected part
  * written as a bare file name, the parts the assembly links, by file name, whatever the
  * case. A complete path is taken as it is. The paths of a resolved entry are not looked
- * for: a run skips it.
+ * for: a run skips it. A report with a path line (`base`) has its folder in place of the
+ * folder of the report and of the current folder: a path is looked for there only.
  *
- * The output folder and every list a report names are taken from the folder of the report.
+ * A path written for another system (`foreignPath`) is a problem of its own.
+ *
+ * The output folder and every list a report names are taken from the folder of the report,
+ * or from the folder of its path line. Each part the output line names a list file for is
+ * looked for as a master is, and its list file is taken from the same folder.
  * A list that is not there is kept apart in `listProblems`: a run stops on it, a dry run
  * only tells it. When the assembly's links are known, a master that is neither the
  * assembly nor one of its parts is a problem, unless its entry adds a part (an add line)
@@ -327,14 +517,18 @@ export function problemLines(problems) {
  * @param {string} machine.platform
  * @param {(assembly: string) => { links: Array<{ block: string, file: string }> } | null} [machine.linksOf]
  *   reads what the assembly links, as `readAssemblyLinks` returns it; it may throw
+ * @param {{ folder: string, line: number }} [machine.base] the result of `findBase`; without
+ *   it, the folder of the report
  * @returns {{
  *   assembly: { written: string, line: number, path: string | null },
- *   output: { written: string, line: number, path: string | null },
+ *   output: { written: string, line: number, path: string | null,
+ *     parts?: Array<{ written: string, list: string, line: number, path: string | null, listPath: string | null }> },
  *   links: Array<{ block: string, file: string, path: string | null, placements?: object[] }> | null,
  *   read: object | null,
  *   entries: Array<Entry & { masterPath: string | null, masterList: FoundList | null,
  *     parts: Array<{ written: string, line: number, path: string | null, place: string, list: FoundList | null }>,
  *     adds: Array<{ words: string, line: number, list: FoundList | null }> }>,
+ *   sizing: (Sizing & { parts: Array<SizedPart & { path: string | null, list: FoundList | null }> }) | null,
  *   notes: string[],
  *   problems: Array<{ line: number, message: string }>,
  *   listProblems: Array<{ line: number, message: string }>,
@@ -342,8 +536,11 @@ export function problemLines(problems) {
  *   the file it leads to, or null when that file is not there. `read` is what `linksOf`
  *   returned. The `path` of `output` is null when the report has no output line
  */
-export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, linksOf }) {
+export function findPaths(report, { fs, reportFolder: ownFolder, cwd, homedir, platform, linksOf, base }) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
+  // The folder paths start at: the path line's, or the report's own.
+  const reportFolder = base?.folder ?? ownFolder;
+  const onlyBase = (base?.line ?? 0) > 0;
   const where = { homedir, platform };
   const notes = [];
   const problems = [];
@@ -368,12 +565,14 @@ export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, li
   const sameFolder = (first, second) => fold(paths.resolve(first)) === fold(paths.resolve(second));
   const isComplete = (written) => paths.isAbsolute(written) || written === '~' || written.startsWith('~/') || written.startsWith('~\\');
 
-  const first = [{ folder: reportFolder, words: 'the folder of the report' }];
-  if (!sameFolder(reportFolder, cwd)) first.push({ folder: cwd, words: 'the current folder' });
+  const first = [{ folder: reportFolder, words: onlyBase ? 'the folder of path' : 'the folder of the report' }];
+  if (!onlyBase && !sameFolder(reportFolder, cwd)) first.push({ folder: cwd, words: 'the current folder' });
 
   // The file a written path stands for, or null. `tried` lists where it was looked for.
   // A report written on Windows may hold backslashes; elsewhere they are read as slashes.
+  // A path written for another system is not looked for.
   const look = (asWritten, places) => {
+    if (foreignPath(asWritten, platform) !== null) return { path: null, place: '', tried: [] };
     const written = platform === 'win32' ? asWritten : asWritten.replace(/\\/g, '/');
     if (isComplete(written)) {
       const full = resolvePath(written, reportFolder, where);
@@ -392,15 +591,27 @@ export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, li
     return { path: one?.path ?? null, place: one?.place.words ?? '', tried: places.map((place) => place.folder) };
   };
   const notFound = (line, written, tried, among = false) => {
+    const foreign = foreignPath(written, platform);
+    if (foreign !== null) {
+      problems.push({ line, message: `${written} ${foreign}` });
+      return;
+    }
+    const posix = posixOnWindows(written, platform) ? ` It reads like a path of Linux or macOS, and this machine (${systemName(platform)}) reads paths by its own rules.` : '';
     problems.push({
       line,
-      message: `${written} was not found. It was looked for in ${tried.join(', ')}${among ? ', and among the parts the assembly links' : ''}.`,
+      message: `${written} was not found. It was looked for in ${tried.join(', ')}${among ? ', and among the parts the assembly links' : ''}.${posix}`,
     });
   };
-  // A path that belongs to the report, not to a part: taken from the folder of the report.
+  // A path that belongs to the report, not to a part: taken from the folder of the report,
+  // or of its path line.
   const fromReport = (asWritten) => resolvePath(platform === 'win32' ? asWritten : asWritten.replace(/\\/g, '/'), reportFolder, where);
   const findList = (list) => {
     if (list === null || list === undefined) return null;
+    const foreign = foreignPath(list.written, platform);
+    if (foreign !== null) {
+      listProblems.push({ line: list.line, message: `the list ${list.written} ${foreign}` });
+      return { ...list, path: null };
+    }
     const full = fromReport(list.written);
     const found = { ...list, path: isFile(full) ? full : null };
     if (found.path === null) listProblems.push({ line: list.line, message: `the list ${list.written} was not found (${full}).` });
@@ -411,13 +622,28 @@ export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, li
   const outputSetting = report.settings.output;
   const output = { written: outputSetting?.value ?? '', line: outputSetting?.line ?? 0, path: null };
   if (output.written !== '' && !isModelPath(output.written)) {
-    output.path = fromReport(output.written);
-    const kind = kindOf(output.path);
-    if (kind === 'file') {
-      problems.push({ line: output.line, message: `"output" names a file (${output.path}); it takes the folder the lists of a run are written into.` });
-    } else if (kind === 'none') {
-      notes.push(`the output folder ${output.path} is not there yet; a run makes it.`);
+    const foreign = foreignPath(output.written, platform);
+    if (foreign !== null) {
+      problems.push({ line: output.line, message: `"output" (${output.written}) ${foreign}` });
+    } else {
+      output.path = fromReport(output.written);
+      const kind = kindOf(output.path);
+      if (kind === 'file') {
+        problems.push({ line: output.line, message: `"output" names a file (${output.path}); it takes the folder the lists of a run are written into.` });
+      } else if (kind === 'none') {
+        notes.push(`the output folder ${output.path} is not there yet; a run makes it.`);
+      }
     }
+  }
+  // The list file the output line names for a part: the part is looked for as a master is.
+  if (outputSetting?.parts !== undefined) {
+    output.parts = outputSetting.parts.map((named) => {
+      const result = look(named.written, first);
+      if (result.path === null) notFound(named.line, named.written, result.tried);
+      const foreign = foreignPath(named.list, platform);
+      if (foreign !== null) problems.push({ line: named.line, message: `the list file ${named.list} ${foreign}` });
+      return { ...named, path: result.path, listPath: foreign === null ? fromReport(named.list) : null };
+    });
   }
 
   // ---- the assembly ---------------------------------------------------------------------
@@ -513,9 +739,36 @@ export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, li
     return found;
   });
 
+  // ---- the parts to size ----------------------------------------------------------------------
+  // Each is looked for as a master is, and must be a part the assembly places: by its file,
+  // or by its name, as for a master.
+  let sizing = null;
+  if (report.sizing) {
+    const placed = links === null ? null : links.filter((link) => link.path !== null && (link.placements?.length ?? 0) > 0);
+    const same = (one, two) => fold(real(one)) === fold(real(two));
+    sizing = {
+      ...report.sizing,
+      parts: report.sizing.parts.map((part) => {
+        const result = look(part.written, first);
+        if (result.path === null) {
+          notFound(part.line, part.written, result.tried);
+        } else if (placed !== null && assembly.path !== null) {
+          const name = paths.basename(result.path).toLowerCase();
+          if (!placed.some((link) => same(link.path, result.path) || paths.basename(link.path).toLowerCase() === name)) {
+            problems.push({
+              line: part.line,
+              message: `${part.written} is not one of the parts ${paths.basename(assembly.path)} places, and only those are sized. Place it in the assembly, or take it out of the report.`,
+            });
+          }
+        }
+        return { ...part, path: result.path, list: findList(part.list) };
+      }),
+    };
+  }
+
   problems.sort((one, two) => one.line - two.line);
   listProblems.sort((one, two) => one.line - two.line);
-  return { assembly, output, links, read, entries, notes, problems, listProblems };
+  return { assembly, output, links, read, entries, sizing, notes, problems, listProblems };
 }
 
 /**
@@ -527,12 +780,13 @@ export function findPaths(report, { fs, reportFolder, cwd, homedir, platform, li
  * @param {object} found the result of `findPaths`
  * @param {object} machine
  * @param {{ statSync: Function, realpathSync: Function }} machine.fs
- * @param {string} machine.reportFolder
+ * @param {string} machine.reportFolder the folder of the report, or of its path line
  * @param {string} machine.platform
+ * @param {string} [machine.words] how the messages name that folder
  * @returns {{ root: string, files: string[], problems: Array<{ message: string }> }} `root` is the
  *   real path of the folder a run may write in, and `files` the models that were checked
  */
-export function checkWrites(found, { fs, reportFolder, platform }) {
+export function checkWrites(found, { fs, reportFolder, platform, words = 'the folder of the report' }) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
   const real = (file) => {
     try {
@@ -564,7 +818,7 @@ export function checkWrites(found, { fs, reportFolder, platform }) {
     if (!isInside(real(file), root, paths)) {
       problems.push({
         message:
-          `${file} is outside the folder of the report (${reportFolder}), and a resolve run writes only inside it. ` +
+          `${file} is outside ${words} (${reportFolder}), and a resolve run writes only inside it. ` +
           'Put the report in a folder that holds every part it changes.',
       });
     } else if (exists(`${file}.rhl`)) {
@@ -581,6 +835,79 @@ export function checkWrites(found, { fs, reportFolder, platform }) {
     for (const part of entry.parts) check(part.path);
   }
   return { root, files, problems };
+}
+
+/**
+ * The script a run writes, when the report asks for one (script: true): its file, from the
+ * folder of path, and its kind. Its name is the report's script-name, or the name of this
+ * system's default.
+ *
+ * @param {object} report the result of `parseReport`
+ * @param {object} machine
+ * @param {{ folder: string }} machine.base the result of `findBase`
+ * @param {string} machine.homedir
+ * @param {string} machine.platform
+ * @returns {{ file: string | null, name: string, kind: 'cmd' | 'sh', line: number, problem: { line: number, message: string } | null } | null}
+ *   null when the report asks for no script; `line` is the line of script-name, 0 when it
+ *   is not given; `file` is null when the name is written for another system
+ */
+export function scriptPath(report, { base, homedir, platform }) {
+  const { script, scriptName } = report.settings;
+  if (script?.on !== true) return null;
+  const named = scriptName?.kind !== undefined;
+  const name = named ? scriptName.value : defaultScriptName(platform);
+  const line = named ? scriptName.line : 0;
+  const kind = scriptKind(name);
+  const foreign = foreignPath(name, platform);
+  if (foreign !== null) return { file: null, name, kind, line, problem: { line, message: `"script-name" (${name}) ${foreign}` } };
+  return { file: resolvePath(platform === 'win32' ? name : name.replace(/\\/g, '/'), base.folder, { homedir, platform }), name, kind, line, problem: null };
+}
+
+/**
+ * With a path line, a run writes only inside the folder of path: the output folder, the
+ * list files the output line names, and the script must lie in it, after links are followed.
+ * A folder or file that is not there yet is judged by the nearest folder above it that is.
+ *
+ * @param {object} found the result of `findPaths`
+ * @param {object} machine
+ * @param {{ realpathSync: Function }} machine.fs
+ * @param {{ folder: string, line: number }} machine.base the result of `findBase`
+ * @param {string} machine.platform
+ * @param {{ file: string | null, line: number } | null} [machine.script] the result of `scriptPath`
+ * @returns {Array<{ line: number, message: string }>}
+ */
+export function checkOutputs(found, { fs, base, platform, script = null }) {
+  if ((base?.line ?? 0) === 0) return [];
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const realOf = (file) => {
+    const rest = [];
+    for (let current = paths.resolve(file); ; ) {
+      try {
+        return paths.join(fs.realpathSync(current), ...[...rest].reverse());
+      } catch {
+        const parent = paths.dirname(current);
+        if (parent === current) return paths.resolve(file);
+        rest.push(paths.basename(current));
+        current = parent;
+      }
+    }
+  };
+  const root = realOf(base.folder);
+  const fold = (file) => (platform === 'linux' ? file : file.toLowerCase());
+  const within = (file) => {
+    const real = realOf(file);
+    return fold(paths.resolve(real)) === fold(paths.resolve(root)) || isInside(real, root, paths);
+  };
+  const outside = (what, file) => `${what} ${file} is outside the folder of path (${base.folder}), and a run writes only inside it.`;
+
+  const problems = [];
+  const { output } = found;
+  if (output.path !== null && !within(output.path)) problems.push({ line: output.line, message: outside('the output folder', output.path) });
+  for (const named of output.parts ?? []) {
+    if (named.listPath !== null && !within(named.listPath)) problems.push({ line: named.line, message: outside('the list file', named.listPath) });
+  }
+  if (script?.file && !within(script.file)) problems.push({ line: script.line || base.line, message: outside('the script', script.file) });
+  return problems;
 }
 
 /**
@@ -816,50 +1143,275 @@ function readList(entry, stack, written, lineNumber) {
   target.list = { written, line: lineNumber };
 }
 
+// A part as written on a line: "<part>.3dm", or "<part>.3dm: <material> ...", with remarks
+// in round brackets. The material is the first word after the colon, in lower case, or
+// empty when there is none. Null when the line is no part.
+function readPartText(lineText) {
+  const match = PART_LINE.exec(lineText.trim());
+  if (match === null) return null;
+  // A part that is not quoted holds no quote: "Ignore the wires of `battery.3dm`" is words.
+  if (!/^["'`]/.test(match[1]) && /["'`]/.test(`${match[1]}${match[2]}`)) return null;
+  const after = match[4];
+  const rest = after === undefined ? '' : unquote(after.replace(/\([^()]*\)/g, ' ').trim());
+  return {
+    written: unquote(`${match[1]}${match[2]}`),
+    materialWord: (/^[A-Za-z]+/.exec(rest)?.[0] ?? '').toLowerCase(),
+    colon: after !== undefined,
+  };
+}
+
+// What is read under printed parts until it is written again: the parts in the order they
+// are written, the lines right under printed parts that apply to every part, what is wrong,
+// what is told, and the first line that only a size loop reads.
+function newPrintedTree(indent) {
+  return { stack: [{ indent, node: { kind: 'root' } }], items: [], notes: [], postProcess: [], lines: [], problems: [], told: [], sizeOnlyLine: 0 };
+}
+
 // What stands on the line of "printed parts" itself: none, or parts with their materials,
 // with commas between them.
-function readPrintedValue(printed, value, lineNumber, problems, notes) {
+function readPrintedValue(printed, tree, value, lineNumber) {
   if (value === '') return;
   if (value.toLowerCase() === 'none') {
     printed.none = true;
     return;
   }
-  for (const piece of value.split(',')) readPrintedPart(printed, piece, lineNumber, problems, notes);
+  for (const piece of value.split(',')) {
+    const text = piece.trim();
+    if (text === '') continue;
+    const part = readPartText(text);
+    if (part === null) tree.problems.push({ line: lineNumber, message: notAPart(text) });
+    else tree.items.push(newPrinted(part, lineNumber, null));
+  }
 }
 
-// One printed part: "<part>.3dm: <material>". The material is the first word after the colon.
-function readPrintedPart(printed, written, lineNumber, problems, notes) {
-  const text = written.trim();
-  if (text === '') return;
+function newPrinted(part, line, parent) {
+  return { ...part, line, parent, notes: [], postProcess: [], lines: [], list: null };
+}
+
+function notAPart(text) {
+  return `"${text}" under "printed parts" is not a part with its material. Write each one as "<part>.3dm: <material>", with ${MATERIAL_WORDS}.`;
+}
+
+// One bullet nested under printed parts, at any depth: a part; under a part, a NOTE, Fits,
+// Post Process, list or other line of that part; right under printed parts, a line for
+// every part. A bullet under a NOTE or another line goes on with it.
+function nestedInPrinted(tree, { indent, lineText, key, lineNumber }) {
+  const { stack } = tree;
+  while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+  const parent = stack[stack.length - 1].node;
+  let owner = null;
+  for (let index = stack.length - 1; index >= 0 && owner === null; index -= 1) {
+    if (stack[index].node.kind === 'part') owner = stack[index].node.part;
+  }
+  const marks = () => {
+    if (tree.sizeOnlyLine === 0) tree.sizeOnlyLine = lineNumber;
+  };
+  // A line kept in `list`; a bullet nested under it goes on with its text.
+  const keep = (list, target) => {
+    list.push(target);
+    marks();
+    return { kind: 'text', target };
+  };
+
+  // A line with a key is no part: the text before the colon of a part holds its ".3dm".
+  const part = key === null ? readPartText(lineText) : null;
+  let node = { kind: 'other' };
+  if (parent.kind === 'text' || parent.kind === 'other') {
+    if (parent.target) parent.target.text = `${parent.target.text}\n- ${lineText}`;
+    node = parent;
+  } else if (part !== null) {
+    if (parent.kind === 'part') {
+      tree.told.push(`line ${lineNumber}: ${part.written} is nested right under ${owner.written}; it is read as a part that fits inside it, as under "Fits:".`);
+    }
+    const item = newPrinted(part, lineNumber, parent.kind === 'root' ? null : owner);
+    if (item.parent !== null) marks();
+    tree.items.push(item);
+    node = { kind: 'part', part: item };
+  } else if (key !== null && NOTE_KEYS.has(key.name)) {
+    node = keep(owner?.notes ?? tree.notes, { text: unquote(key.value), line: lineNumber });
+  } else if (key !== null && FITS_KEYS.has(key.name)) {
+    marks();
+    if (owner === null) tree.told.push(`line ${lineNumber}: "${key.keyText}:" right under "printed parts" belongs to no part; the parts under it are read as parts of their own.`);
+    for (const piece of key.value.split(',')) {
+      const text = piece.trim();
+      if (text === '') continue;
+      const part = readPartText(text);
+      if (part === null) tree.problems.push({ line: lineNumber, message: notAPart(text) });
+      else tree.items.push(newPrinted(part, lineNumber, owner));
+    }
+    node = { kind: 'fits' };
+  } else if (key !== null && POST_PROCESS_KEYS.has(key.name)) {
+    node = keep(owner?.postProcess ?? tree.postProcess, { text: unquote(key.value), line: lineNumber });
+  } else if (key?.name === 'list') {
+    const written = unquote(key.value);
+    if (owner === null) tree.told.push(`line ${lineNumber}: a "list" line right under "printed parts" belongs to no part and is not used; nest it under the part it builds.`);
+    else if (written === '') tree.problems.push({ line: lineNumber, message: '"list" has no path.' });
+    else if (isModelPath(written)) tree.problems.push({ line: lineNumber, message: `${written} is a Rhino model; "list" takes the list (a .md file) that builds the part.` });
+    else {
+      if (owner.list !== null) tree.told.push(`line ${lineNumber}: a second list is named for ${owner.written}; this later one is used.`);
+      owner.list = { written, line: lineNumber };
+    }
+  } else if (key !== null && !(owner === null && MATERIALS.includes(firstWord(key.value)))) {
+    // "lid: pla" right under printed parts is a part without its .3dm, so it is no line for every part.
+    node = keep(owner?.lines ?? tree.lines, { key: key.keyText, text: unquote(key.value), line: lineNumber });
+  } else if (owner !== null) {
+    node = keep(owner.lines, { key: '', text: lineText, line: lineNumber });
+  } else {
+    tree.problems.push({ line: lineNumber, message: notAPart(lineText) });
+  }
+  stack.push({ indent, node });
+}
+
+// The material of a part that is named, or null when it has a problem: with do:
+// 3d-printing a part with no material takes `fallback`; without it, that is a problem.
+function partMaterial(item, { doing, fallback, problems }) {
+  if (item.materialWord === '') {
+    if (doing) return { material: fallback, given: false };
+    problems.push({
+      line: item.line,
+      message: item.colon
+        ? `${item.written} under "printed parts" has no material. Write ${MATERIAL_WORDS} after the colon.`
+        : `${item.written} under "printed parts" has no material. Write it as "${item.written}: pla", with ${MATERIAL_WORDS}.`,
+    });
+    return null;
+  }
+  if (!MATERIALS.includes(item.materialWord)) {
+    problems.push({ line: item.line, message: `the material "${item.materialWord}" of ${item.written} is not known. Write ${MATERIAL_WORDS}.` });
+    return null;
+  }
+  return { material: item.materialWord, given: true };
+}
+
+// Settles the printed parts and the parts to size, once the whole report is read. Fills
+// `settings.printedParts.parts` and returns the sizing of do: 3d-printing, or null.
+function finishPrinted(settings, tree, { doing, goalParts, problems, notes }) {
+  const printed = settings.printedParts;
+  const fallback = defaultMaterial(settings.process?.value);
+  if (tree !== null) {
+    problems.push(...tree.problems);
+    notes.push(...tree.told);
+  }
+  const fold = (written) => written.toLowerCase();
+
+  // ---- without do: 3d-printing, as before: a part named again replaces the earlier one --------
+  if (!doing) {
+    if (printed === undefined || tree === null) return null;
+    for (const item of tree.items) {
+      const material = partMaterial(item, { doing, fallback, problems });
+      if (material === null) continue;
+      const same = printed.parts.findIndex((earlier) => fold(earlier.written) === fold(item.written));
+      if (same !== -1) {
+        notes.push(`line ${item.line}: ${item.written} is named again under "printed parts"; this later one is used.`);
+        printed.parts.splice(same, 1);
+      }
+      printed.parts.push({ written: item.written, material: material.material, line: item.line });
+    }
+    if (tree.sizeOnlyLine > 0) {
+      notes.push(
+        `line ${tree.sizeOnlyLine}: the NOTE, Fits, Post Process and other lines under "printed parts" are read by "- do: 3d-printing" only; ` +
+          'without it the parts are printed parts and the lines are not used.',
+      );
+    }
+    return null;
+  }
+
+  // ---- with do: 3d-printing: each part once, in the order of the report ----------------------
+  // A part under printed parts wins over the same part under the goal: it may carry lines.
+  const fromTree = tree?.items ?? [];
+  const candidates = [...fromTree.map((item) => ({ item, tree: true })), ...goalParts.map((item) => ({ item: { ...newPrinted(item, item.line, null) }, tree: false }))];
+  const keptOf = new Map();
+  const kept = [];
+  for (const { item, tree: inTree } of candidates) {
+    const material = partMaterial(item, { doing, fallback, problems });
+    if (material === null) {
+      keptOf.set(item, null);
+      continue;
+    }
+    const sized = { item, material: material.material, materialGiven: material.given };
+    const earlier = kept.find((one) => fold(one.item.written) === fold(item.written));
+    if (earlier === undefined) {
+      kept.push(sized);
+      keptOf.set(item, sized);
+      continue;
+    }
+    if (earlier.materialGiven && sized.materialGiven && earlier.material !== sized.material) {
+      problems.push({
+        line: item.line,
+        message: `${item.written} is named twice with two materials: ${earlier.material} on line ${earlier.item.line} and ${sized.material} on line ${item.line}. Name it once.`,
+      });
+    } else {
+      notes.push(`line ${item.line}: ${item.written} is also named on line ${earlier.item.line}; it is read once${inTree ? '' : ', as written under "printed parts"'}.`);
+      if (!earlier.materialGiven && sized.materialGiven) {
+        earlier.material = sized.material;
+        earlier.materialGiven = true;
+      }
+    }
+    keptOf.set(item, earlier);
+  }
+
+  // The part a part fits inside: its parent, or the nearest one above it that is kept.
+  const parentOf = (item) => {
+    for (let above = item.parent; above !== null; above = above.parent) {
+      const one = keptOf.get(above);
+      if (one) return one.item.written;
+    }
+    return null;
+  };
+  const parts = kept
+    .map(({ item, material, materialGiven }) => ({
+      written: item.written,
+      material,
+      materialGiven,
+      line: item.line,
+      parent: parentOf(item),
+      notes: item.notes,
+      postProcess: item.postProcess,
+      lines: item.lines,
+      list: item.list,
+    }))
+    .sort((one, two) => one.line - two.line);
+
+  if (parts.length > 0) {
+    const base = printed ?? { value: '', line: settings.goal?.line ?? 0, none: false };
+    settings.printedParts = { ...base, none: false, parts: parts.map(({ written, material, line }) => ({ written, material, line })) };
+  } else if (printed?.none) {
+    notes.push(`line ${printed.line}: "printed parts" says none, so "do: 3d-printing" sizes no part.`);
+  }
+  return {
+    form: parts.length > 0 || printed?.none ? 'named' : 'all',
+    defaultMaterial: fallback,
+    parts,
+    notes: tree?.notes ?? [],
+    postProcess: tree?.postProcess ?? [],
+    lines: tree?.lines ?? [],
+  };
+}
+
+// One bullet under output: "<part>.3dm: <list file>.md".
+function readOutputPart(output, lineText, lineNumber, problems, notes) {
+  const text = lineText.trim();
   const match = /^(.+?\.3dm)(["'`]?)\s*:\s*(.*)$/i.exec(text);
   if (match === null) {
-    const alone = unquote(text);
-    problems.push({
-      line: lineNumber,
-      message: isModelPath(alone)
-        ? `${alone} under "printed parts" has no material. Write it as "${alone}: pla", with ${MATERIAL_WORDS}.`
-        : `"${text}" under "printed parts" is not a part with its material. Write each one as "<part>.3dm: <material>", with ${MATERIAL_WORDS}.`,
-    });
+    problems.push({ line: lineNumber, message: `"${text}" under "output" is not a part with its list file. Write each one as "<part>.3dm: <list file>.md".` });
     return;
   }
-
-  const part = unquote(`${match[1]}${match[2]}`);
-  const word = (/^[A-Za-z]+/.exec(unquote(match[3]))?.[0] ?? '').toLowerCase();
-  if (word === '') {
-    problems.push({ line: lineNumber, message: `${part} under "printed parts" has no material. Write ${MATERIAL_WORDS} after the colon.` });
+  const written = unquote(`${match[1]}${match[2]}`);
+  const list = unquote(match[3]);
+  if (list === '') {
+    problems.push({ line: lineNumber, message: `${written} under "output" has no list file. Write its name after the colon, ending in .md.` });
     return;
   }
-  if (!MATERIALS.includes(word)) {
-    problems.push({ line: lineNumber, message: `the material "${word}" of ${part} is not known. Write ${MATERIAL_WORDS}.` });
+  if (!/\.md$/i.test(list)) {
+    problems.push({ line: lineNumber, message: `the list file "${list}" of ${written} under "output" does not end in .md.` });
     return;
   }
-
-  const same = printed.parts.findIndex((earlier) => earlier.written.toLowerCase() === part.toLowerCase());
+  output.parts ??= [];
+  const same = output.parts.findIndex((earlier) => earlier.written.toLowerCase() === written.toLowerCase());
   if (same !== -1) {
-    notes.push(`line ${lineNumber}: ${part} is named again under "printed parts"; this later one is used.`);
-    printed.parts.splice(same, 1);
+    notes.push(`line ${lineNumber}: ${written} is named again under "output"; this later one is used.`);
+    output.parts.splice(same, 1);
   }
-  printed.parts.push({ written: part, material: word, line: lineNumber });
+  output.parts.push({ written, list, line: lineNumber });
 }
 
 /**
@@ -961,6 +1513,34 @@ export function linkedFile(stored, assemblyFolder, { isFile, paths }) {
  *   adds: Array<{ words: string, line: number, list: ListLine | null }> }} affected
  * @property {{ text: string, line: number } | null} resolved
  * @property {string} text the entry as written, with its notes taken out
+ */
+
+/**
+ * @typedef {object} Sizing what do: 3d-printing sizes
+ * @property {'all' | 'named'} form all: no part is named, so every part of the assembly is
+ *   sized; named: only the parts named under the goal or under printed parts
+ * @property {string} defaultMaterial the material of a part that names none
+ * @property {SizedPart[]} parts the parts named, in the order of the report
+ * @property {Array<{ text: string, line: number }>} notes the NOTE lines right under printed
+ *   parts, which apply to every part
+ * @property {Array<{ text: string, line: number }>} postProcess the Post Process lines right
+ *   under printed parts
+ * @property {Array<{ key: string, text: string, line: number }>} lines the other lines right
+ *   under printed parts
+ */
+
+/**
+ * @typedef {object} SizedPart a part to size, as the report names it
+ * @property {string} written
+ * @property {string} material
+ * @property {boolean} materialGiven false when the report names no material for it
+ * @property {number} line
+ * @property {string | null} parent the part it fits inside, by Fits, as written
+ * @property {Array<{ text: string, line: number }>} notes its NOTE lines
+ * @property {Array<{ text: string, line: number }>} postProcess its Post Process lines
+ * @property {Array<{ key: string, text: string, line: number }>} lines its other lines; `key`
+ *   is empty for words without a key
+ * @property {ListLine | null} list
  */
 
 /**
