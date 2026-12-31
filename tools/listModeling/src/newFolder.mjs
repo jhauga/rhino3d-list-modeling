@@ -106,7 +106,9 @@ export function newFolder(flags, saved, io) {
     warn('--process has no place in a new prompt.md and is left out. Add a line such as "- process: fdm" by hand when the parts must fit.');
   }
 
-  const values = { aiTool, model, effort, timeout, images, output, prompt };
+  // Whether the list also makes render materials: the line is always written, and says
+  // true only when --create-materials is given.
+  const values = { aiTool, model, effort, timeout, images, output, prompt, createMaterials: flags.createMaterials === true };
   const text = promptFileText(titleOf(paths.basename(folder)), values);
   for (const key of keysThatReadBackDifferently(text, values)) {
     warn(`The ${key} line of the prompt.md does not read back the way it was given. Look at it before you use the folder.`);
@@ -168,13 +170,15 @@ export function titleOf(folderName) {
  * The line `timeout` comes after `effort`, empty unless --timeout gave a value, so that
  * the key can be seen. The line `assemble: false` is always there: a new folder is for a
  * list from pictures until its owner says otherwise. The lines `sketch` and `type` belong
- * to an assembly and are not written.
+ * to an assembly and are not written. The line `create-materials` follows, for the same
+ * reason: `false` unless --create-materials is given.
  *
  * @param {string} title
- * @param {{ aiTool: string, model: string, effort: string, timeout?: string, images: string[], output: string, prompt: string }} values
+ * @param {{ aiTool: string, model: string, effort: string, timeout?: string, images: string[], output: string, prompt: string,
+ *   createMaterials?: boolean }} values
  * @returns {string}
  */
-export function promptFileText(title, { aiTool, model, effort, timeout = '', images, output, prompt }) {
+export function promptFileText(title, { aiTool, model, effort, timeout = '', images, output, prompt, createMaterials = false }) {
   const line = (key, value) => (value === '' ? `- ${key}:` : `- ${key}: ${value}`);
   const quoted = (value) => (value === '' ? '' : `"${value}"`);
 
@@ -186,6 +190,7 @@ export function promptFileText(title, { aiTool, model, effort, timeout = '', ima
     line('effort', effort),
     line('timeout', timeout),
     '- assemble: false',
+    `- create-materials: ${createMaterials === true}`,
     '- image:',
   ];
   for (const image of images) lines.push(`  - "${image}"`);
@@ -211,6 +216,7 @@ function keysThatReadBackDifferently(text, values) {
   if (!same(read.effort, values.effort)) keys.push('effort');
   if (!same(read.timeout, values.timeout)) keys.push('timeout');
   if (read.assemble !== 'false') keys.push('assemble');
+  if (read.createMaterials !== String(values.createMaterials === true)) keys.push('create-materials');
   const images = read.images ?? [];
   if (images.length !== values.images.length || images.some((image, index) => image !== values.images[index])) keys.push('image');
   if (!same(read.output, values.output)) keys.push('output');

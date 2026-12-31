@@ -1,6 +1,7 @@
 // Decides what one run uses. Value by value, the first of these wins: a flag on the command
-// line, the config folder's prompt.md, the saved settings, the default. The time limit and
-// the process are never saved, so they come from the first two or the default.
+// line, the config folder's prompt.md, the saved settings, the default. The time limit, the
+// process and create-materials are never saved, so they come from the first two or the
+// default.
 
 import path from 'node:path';
 
@@ -245,6 +246,7 @@ export function resolvePath(text, base, { homedir, platform }) {
  * @returns {object} the request: aiTool, model, effort (each `{ value, source }`), images,
  *   imageSources, listFile (null for standard output), prompt, timeoutSeconds
  *   (NO_TIME_LIMIT for none), timeoutSource, process (fdm, resin or none), processSource,
+ *   createMaterials (whether the list also makes render materials), createMaterialsSource,
  *   repairRounds, check, dryRun, notes. `images` are the paths as written, made complete; `imageSources`
  *   holds each as written with the folder it starts at, which is what `expandImages` reads
  *   to turn a pattern or a folder into files. An assembly run (--assemble, or
@@ -354,6 +356,20 @@ export function resolveRequest({
     processChoice = { value: name, source: 'config' };
   }
 
+  // Whether the list also makes render materials: --create-materials, then the prompt.md,
+  // then no. The option only turns it on. It is never saved, and the line of the prompt.md
+  // is read only when it is the one used.
+  let createMaterials = { value: false, source: 'default' };
+  if (flags.createMaterials === true) {
+    createMaterials = { value: true, source: 'flag' };
+  } else if (config.createMaterials) {
+    const wanted = readSwitch(config.createMaterials);
+    if (wanted === null) {
+      throw usageError(`create-materials ${places.config} is "${config.createMaterials}". Write true or false.`);
+    }
+    createMaterials = { value: wanted, source: 'config' };
+  }
+
   let listFile = null;
   if (flags.listFile !== undefined) {
     if (!meansStandardOutput(flags.listFile)) listFile = resolvePath(flags.listFile, cwd, machine);
@@ -373,6 +389,8 @@ export function resolveRequest({
     timeoutSource: timeout.source,
     process: processChoice.value,
     processSource: processChoice.source,
+    createMaterials: createMaterials.value,
+    createMaterialsSource: createMaterials.source,
     repairRounds: flags.repairRounds ?? DEFAULTS.repairRounds,
     check: flags.check,
     dryRun: flags.dryRun,

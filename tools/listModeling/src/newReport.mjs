@@ -179,6 +179,7 @@ function refuseOtherOptions(flags) {
   if (flags.listFile !== undefined) others.push('--list-file');
   if (flags.prompt !== undefined) others.push('--prompt');
   if (flags.process !== undefined) others.push('--process');
+  if (flags.createMaterials) others.push('--create-materials');
   if (!flags.check) others.push('--no-check');
   if (flags.repairRounds !== undefined) others.push('--repair-rounds');
   if (flags.run !== undefined) others.push('--run');

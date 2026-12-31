@@ -4,7 +4,9 @@
 // copy of that version, with _LIST_MODELING_WRITE_FIXTURE naming the folder to write).
 //
 // Only what changes from one machine or one moment to the next is written alike: the folder of
-// the run, and the seconds an AI call took.
+// the run, and the seconds an AI call took. Two things later versions changed on purpose are
+// written alike as well before a text is compared: the syntax reference inside a prompt, which
+// grows with the syntax, and the one line of a prompt that asks for no render materials.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +14,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { checkerPath } from '../src/check.mjs';
+import { MATERIALS_LINES } from '../src/prompt.mjs';
 import { findProgram } from '../src/spawn.mjs';
 import { TOOL_DIR, runWithFake, tempDir, writeSample } from './helpers.mjs';
 
@@ -66,6 +69,14 @@ function written(folder, tmpdir) {
   return found;
 }
 
+// A text of this version or of the fixture, with the syntax reference of a prompt and the line
+// that asks for no render materials written alike. Everything else stays as it is.
+function alike(text) {
+  return text
+    .replace(/<syntax_reference>\n[\s\S]*?\n<\/syntax_reference>/g, '<syntax_reference>\n(the syntax reference)\n</syntax_reference>')
+    .split(`\n\n${MATERIALS_LINES.none}\n`).join('\n');
+}
+
 test('a report with entries only gives the prompts, the record, the report and the lists that 3.5.1 gave, byte for byte', withChecker, async (t) => {
   const folder = tempDir(t);
   for (const file of ['assembly.3dm', 'parts/mount.3dm', 'parts/housing.3dm']) writeSample(folder, file);
@@ -115,5 +126,5 @@ test('a report with entries only gives the prompts, the record, the report and t
   };
   walk(FIXTURE, '');
   assert.deepEqual(Object.keys(found).sort(), Object.keys(kept).sort());
-  for (const name of Object.keys(kept)) assert.equal(found[name], kept[name], name);
+  for (const name of Object.keys(kept)) assert.equal(alike(found[name]), alike(kept[name]), name);
 });

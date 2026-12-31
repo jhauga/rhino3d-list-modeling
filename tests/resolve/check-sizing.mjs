@@ -1,6 +1,6 @@
 // Checks what a resolve run of one size kit (tests/resolve/sizing/<kit>) left behind: the order
 // Rhino measured, the steps and their tries, the lists, the leave-outs, the fits, the timing
-// lines, and that no model changed. Each check prints one line, PASS or FAIL; the exit code is
+// lines, lines a kit wants in a list or in a prompt, and that no model changed. Each check prints one line, PASS or FAIL; the exit code is
 // 1 when a check failed.
 //
 // Usage:
@@ -88,6 +88,10 @@ setup.steps.forEach((wanted, index) => {
 for (const [name, file, part] of setup.lists ?? []) {
   check(`${name} is the list ${file} gives for ${part}`, written(name) === `${listIn(file, part)}\n` || written(name) === listIn(file, part), written(name) === null ? 'not written' : 'it differs');
 }
+// Lines a kit wants in a list the run wrote, and in the prompt of a call by its number from 1.
+const firstLine = (text) => text.trim().split('\n')[0];
+for (const [name, line] of setup.listLines ?? []) check(`${name} holds "${firstLine(line)}"`, (written(name) ?? '').includes(line), written(name) === null ? 'not written' : 'it does not');
+for (const [call, line] of setup.promptLines ?? []) check(`the prompt of call ${call} holds "${firstLine(line)}"`, (calls[call - 1]?.stdin ?? '').includes(line));
 for (const line of setup.recordLines ?? []) check(`the record says "${line.trim()}"`, record.includes(line));
 if (setup.report !== undefined) {
   const report = fs.readFileSync(path.join(reportFolder, 'assembly-report.md'), 'utf8');

@@ -125,6 +125,39 @@ the model on the place the list names. It is a block: one object that shows
 the file. [Import](syntax.md#import) lists the kinds of file and how to turn
 them.
 
+## Give the plate a material
+
+A list can also say how a part looks. A render material (a named look in
+Rhino: a color, and how shiny or how clear it is) is declared in the
+`# Document` block and given to a layer. It says nothing about what the part
+is made of. This block declares one material, a brushed steel:
+
+```markdown
+# Document
+
+- units: mm
+- materials:
+  - Brushed Steel
+    - color: #b0b5b9
+    - metallic: 1
+    - roughness: 0.35
+```
+
+1. Press `Ctrl+Z` once in Rhino. What the last run built is gone.
+2. Change the block at the top of `plate.md` so that it reads as the block
+   above.
+3. Under `- LayerName: Plate`, add the line `- LayerMaterial: Brushed Steel`.
+4. Save the file.
+5. Select **Load List** and pick `plate.md` again.
+6. Select the small arrow beside the name of the viewport.
+7. Select **Rendered**.
+
+The popup now also says `Materials made: 1`. You should see the plate in gray
+metal. The name after `LayerMaterial` must be spelled as it is in the block at
+the top. To give one part a look of its own, write `- set-material:` and a
+material's name on that part. [Materials](syntax.md#materials) has every value
+a material can take.
+
 ## If something goes wrong
 
 The popup lists warnings and errors, each with the line of the list it

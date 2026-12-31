@@ -22,6 +22,7 @@ const OPTIONS = {
   effort: { type: 'string', short: 'e' },
   timeout: { type: 'string' },
   process: { type: 'string' },
+  'create-materials': { type: 'boolean' },
   'no-check': { type: 'boolean' },
   'repair-rounds': { type: 'string' },
   'dry-run': { type: 'boolean' },
@@ -72,7 +73,7 @@ export const USAGE = Object.freeze({
  *   timeoutSeconds?: number (NO_TIME_LIMIT for none), repairRounds?: number,
  *   run?: string, close: boolean, newFolders: string[], assemble?: string,
  *   assemblyReport?: string, resolve?: string,
- *   process?: 'fdm' | 'resin' | 'none',
+ *   process?: 'fdm' | 'resin' | 'none', createMaterials?: true,
  *   problems: Array<{ option: string, message: string }>,
  * }}
  */
@@ -138,6 +139,8 @@ export function parseCommandLine(argv) {
     ...(values.resolve === undefined ? {} : { resolve: values.resolve.trim() }),
     // The same for --process: fdm, resin or none, in lower case.
     ...(how.value === undefined ? {} : { process: how.value }),
+    // And for --create-materials, which is on or not given.
+    ...(values['create-materials'] === true ? { createMaterials: true } : {}),
     problems,
   };
 }
@@ -227,6 +230,9 @@ Usage: listModeling [options] [image ...]
                            the AI also gets the text on fits and fasteners, which an
                            assembly run whose type is model or both, and every resolve
                            run, always gets
+      --create-materials   the list also makes render materials and sets them on its
+                           layers and parts, so the model looks like the thing; with
+                           --resolve, every list the run writes does
       --no-check           do not check the list with the parser
       --repair-rounds <n>  how often a list with errors goes back to the AI (default ${DEFAULTS.repairRounds});
                            with --resolve, how often lists that failed their checks do (default ${DEFAULTS.resolveRepairRounds})
@@ -261,6 +267,12 @@ prompt.md. The line "assemble: true" of a prompt.md says the same. At least one 
 is a 3D model: a Rhino model, a mesh, a STEP file or a list. In the prompt.md, "type"
 says what the list is (model: a new part that fits the parts; assembly: the parts put
 together; both), and "sketch" names pictures of the idea.
+
+--create-materials has the AI declare render materials in the "# Document" block of
+the list and set them on its layers and parts. The line "create-materials: true" of a
+prompt.md says the same; the option turns it on for one run and is never saved. With
+--resolve the line goes in the assembly-report.md, and the AI is also told the render
+materials each part has now.
 
 --new makes the folder, an empty folder img in it for the pictures, and a prompt.md.
 The prompt.md is filled in from the saved settings and from -i, -a, -m, -e, -p and -l

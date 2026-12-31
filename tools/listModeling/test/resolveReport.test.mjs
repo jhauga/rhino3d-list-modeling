@@ -191,7 +191,7 @@ test('options of other jobs are refused by name before the report is looked for'
     assert.equal(
       result.err,
       `listModeling: --resolve does not go with ${named}.\n` +
-        'It takes a folder or a report file, and beside it only --ai-tool, --model, --effort, --timeout, --process, --repair-rounds, --close and --dry-run.\n' +
+        'It takes a folder or a report file, and beside it only --ai-tool, --model, --effort, --timeout, --process, --create-materials, --repair-rounds, --close and --dry-run.\n' +
         USAGE,
       given.join(' '),
     );

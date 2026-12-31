@@ -830,7 +830,7 @@ test('the settings of the report reach the run: the AI tool is told the model, a
   assert.equal(result.code, 0, result.err);
   const args = result.calls[0].args;
   assert.deepEqual(args.slice(args.indexOf('--model'), args.indexOf('--model') + 4), ['--model', 'sonnet', '--effort', 'medium']);
-  assert.match(result.calls[0].stdin, /\n\nMade by: FDM printing\n\nAnswer with the tags of the guide/);
+  assert.match(result.calls[0].stdin, /\n\nMade by: FDM printing\n\nMaterials: none\. Do not declare or set a material\.\n\nAnswer with the tags of the guide/);
   assert.match(result.resolution(), /\n- ai-tool: claude\n- model: sonnet\n- effort: medium\n- timeout: 600 seconds\n- repair rounds: 3\n- process: fdm\n- rhino: 8\.0\.0-fake\n- lists go to: the folder of the report\n/);
 });
 
@@ -950,6 +950,7 @@ test('--dry-run starts nothing, asks nothing and writes nothing, and shows what 
       'Repair:   3 rounds (the default of a resolve run): lists that fail a check go back to the AI that often; an answer that gave up, once, for another way',
       'Process:  none (the default of a resolve run)',
       'Fit text: yes, prompts/fit.md is sent with every entry',
+      'Materials: no',
       'Checker:  <checker>',
       'Checks:   each list is built in Rhino, compared with the part it replaces, and placed among the other parts;',
       '          in a real run Rhino also builds the list each part starts from, which a dry run cannot',
@@ -1479,4 +1480,138 @@ test('with a path line, a part outside the folder of path is offered no frozen c
   const result = await resolve(t, { folder, words: 'survey-not-built' });
   assert.equal(result.code, 0, result.err);
   assert.doesNotMatch(result.calls[0].stdin, /its frozen copy, if you cannot rebuild/);
+});
+
+// ---- create-materials ------------------------------------------------------------------------------
+
+// A list of one box that declares a render material and gives it to its layer.
+const SHINY = (name) =>
+  `# Document\n\n- units: in\n- materials:\n  - Brushed Steel\n    - color: #b0b5b9\n    - metallic: 1\n\n# Element: Boolean\n\n## ${name}\n\n- LayerName: Parts\n- LayerMaterial: Brushed Steel\n- width: 1.03\n- height: 1\n- depth: 1\n`;
+// The same list without the tree: the material is set and not declared.
+const NOT_DECLARED = (name) => SHINY(name).replace(/- materials:\n(?: {2,}.*\n)+/, '');
+const WANTED_LINE = 'Materials: wanted. Declare them in the # Document block and set them, as the materials guide says.';
+const NONE_LINE = 'Materials: none. Do not declare or set a material.';
+
+// What the stand-in Rhino tells of the render materials of every part.
+function materialsOf(t) {
+  const file = path.join(tempDir(t), 'materials.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      list: [{ name: 'Brushed Steel', type: 'Physically Based', values: { color: '#b0b5b9', metallic: 1, roughness: 0.35 } }],
+      layers: [{ path: 'Parts', material: 'Brushed Steel' }],
+      objects: [],
+    }),
+  );
+  return file;
+}
+
+test('a dry run says whether render materials are made and where that was set, and tells a word it cannot read', async (t) => {
+  const off = await resolve(t, { argv: ['--dry-run'] });
+  assert.equal(off.code, 0, off.err);
+  assert.match(off.out, /\nFit text: yes, prompts\/fit\.md is sent with every entry\nMaterials: no\n/);
+  assert.ok(off.out.includes(`\n\n${NONE_LINE}\n\nAnswer with the tags of the guide`));
+  assert.doesNotMatch(off.out, /<materials_guide>/);
+
+  const report = await resolve(t, { settings: ['- create-materials: true'], argv: ['--dry-run'] });
+  assert.equal(report.code, 0, report.err);
+  assert.match(report.out, /\nMaterials: yes, prompts\/materials\.md is sent with every entry \(from the report\)\n/);
+  assert.match(report.out, /\n<materials_guide>\n# Materials\n/);
+  assert.match(report.out, /\n<example_list file="lamp-base\.md">\n/);
+  assert.ok(report.out.includes(`\n\n${WANTED_LINE}\n\nAnswer with the tags of the guide`));
+
+  // The option turns it on for the run, whatever the report says.
+  const option = await resolve(t, { settings: ['- create-materials: false'], argv: ['--dry-run', '--create-materials'] });
+  assert.equal(option.code, 0, option.err);
+  assert.match(option.out, /\nMaterials: yes, prompts\/materials\.md is sent with every entry \(from the command line\)\n/);
+  const written = await resolve(t, { settings: ['- create-materials: no'], argv: ['--dry-run'] });
+  assert.match(written.out, /\nMaterials: no\n/);
+
+  const wrong = await resolve(t, { settings: ['- create-materials: maybe'], argv: ['--dry-run'] });
+  assert.equal(wrong.code, EXIT.usage);
+  assert.match(wrong.out, /\n {2}line 4: "create-materials" takes true or false \(also yes or no\), not "maybe"\.\n/);
+  assert.match(wrong.out, /\nMaterials: no\n/);
+  assert.deepEqual([off, report, option, written, wrong].map((one) => [one.calls.length, one.kinds().length]), [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]]);
+});
+
+test('a run stops on a create-materials line it cannot read, before anything is started', async (t) => {
+  const result = await resolve(t, { settings: ['- create-materials: maybe'] });
+  assert.equal(result.code, EXIT.usage);
+  assert.match(result.err, /line 4: "create-materials" takes true or false \(also yes or no\), not "maybe"\./);
+  assert.equal(result.calls.length, 0);
+  assert.deepEqual(result.kinds(), []);
+});
+
+test('create-materials: the survey asks for the materials of each part, the prompt tells them, and a list that sets a material it does not declare goes back', withChecker, async (t) => {
+  const result = await resolve(t, {
+    settings: ['- create-materials: true'],
+    env: { _LIST_MODELING_FAKE_RHINO_MATERIALS: materialsOf(t) },
+    answers: [answer({ list: NOT_DECLARED('mount') }), answer({ said: ['Grew the mount, in its brushed steel.'], list: SHINY('mount') })],
+  });
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.calls.length, 2);
+
+  // Rhino is asked for the materials in the survey that measures the parts.
+  const surveys = result.rhino().requests.map((one) => one.request).filter((request) => request.kind === 'survey');
+  assert.deepEqual(surveys.map((request) => request.materials), [true]);
+
+  const [first, repair] = result.calls.map((call) => call.stdin);
+  assert.match(first, /\n<materials_guide>\n# Materials\n/);
+  assert.match(first, /\n<example_list file="lamp-base\.md">\n/);
+  assert.ok(first.indexOf('<fit_guide>') < first.indexOf('<materials_guide>') && first.indexOf('<materials_guide>') < first.indexOf('<report '));
+  assert.match(first, /\nLayers: "Parts" \(1\)\nRender materials: 1, as the model has them now\.\n- "Brushed Steel": color #b0b5b9, metallic 1, roughness 0\.35\n- the layer "Parts" has "Brushed Steel"\nObjects: 1,/);
+  assert.ok(first.endsWith(`\n\n${WANTED_LINE}\n\nAnswer with the tags of the guide: <said>, one <list part="..."> for each part you change, <fits> and <hand_steps>; or <cannot>why</cannot>. Nothing outside the tags is read.\n`));
+  assert.equal(first.includes(NONE_LINE), false);
+
+  // The repair round is told both findings, the one of the whole list without a line number.
+  assert.match(
+    repair,
+    /\nThe parser found 2 errors in the list of parts\/mount\.3dm:\n- The list declares no material\. Declare each material under 'materials' in the '# Document' block, and set it with LayerMaterial or set-material\.\n- line \d+: Material 'Brushed Steel' is set and not declared\. Declare it under 'materials' in the '# Document' block\.\n/,
+  );
+  assert.ok(repair.includes(WANTED_LINE));
+
+  // The list that passed is written with its materials, and the record keeps what Rhino told.
+  assert.match(fs.readFileSync(path.join(result.folder, 'mount.md'), 'utf8'), /\n- materials:\n {2}- Brushed Steel\n/);
+  const kept = readJson(path.join(result.record, 'entry-1.try-1.survey.json'));
+  assert.equal(kept.parts['parts/mount.3dm'].materials.list[0].name, 'Brushed Steel');
+});
+
+test('without create-materials the survey asks for no materials and a list needs none; --create-materials asks for them in a run whose report does not', withChecker, async (t) => {
+  const plain = await resolve(t);
+  assert.equal(plain.code, 0, plain.err);
+  assert.equal(plain.calls.length, 1);
+  const asked = plain.rhino().requests.map((one) => one.request).filter((request) => request.kind === 'survey');
+  assert.deepEqual(asked.map((request) => 'materials' in request), [false]);
+  // The syntax reference names the example among the others; the list itself is not sent.
+  assert.doesNotMatch(plain.calls[0].stdin, /Render materials|<materials_guide>|<example_list file="lamp-base\.md">/);
+  assert.ok(plain.calls[0].stdin.includes(`\n\n${NONE_LINE}\n\nAnswer with the tags of the guide`));
+
+  // The same report with the option: the list without a material now fails, and the next one passes.
+  const option = await resolve(t, { argv: ['--create-materials'], answers: [GOOD, answer({ list: SHINY('mount') })] });
+  assert.equal(option.code, 0, option.err);
+  assert.equal(option.calls.length, 2);
+  assert.deepEqual(option.rhino().requests.map((one) => one.request).filter((request) => request.kind === 'survey').map((request) => request.materials), [true]);
+  // No file names the materials, so each part tells that it has none.
+  assert.match(option.calls[0].stdin, /\nRender materials: none\.\n/);
+  assert.match(option.calls[1].stdin, /\nThe parser found an error in the list of parts\/mount\.3dm:\n- The list declares no material\. /);
+});
+
+test('create-materials in a size loop: every step gets the text on render materials beside the size guide', withChecker, async (t) => {
+  const folder = job(t, [], [...SIZING, '- create-materials: yes']);
+  const result = await resolve(t, {
+    folder,
+    env: { _LIST_MODELING_FAKE_RHINO_ORDER: orderOf(t, folder), _LIST_MODELING_FAKE_RHINO_MATERIALS: materialsOf(t) },
+    answers: [
+      answer({ part: 'parts/mount.3dm', said: ['The mount grips the housing by 0.1 mm a side; the mount carries the fit.'], list: SHINY('mount') }),
+      answer({ part: 'parts/housing.3dm', said: ['Made room for the switch.'], list: SHINY('housing') }),
+    ],
+  });
+  assert.equal(result.code, 0, result.err);
+  assert.equal(result.calls.length, 2);
+  for (const prompt of result.calls.map((call) => call.stdin)) {
+    assert.ok(prompt.indexOf('<materials_guide>') > 0 && prompt.indexOf('<materials_guide>') < prompt.indexOf('<size_guide>'));
+    assert.match(prompt, /\nRender materials: 1, as the model has them now\.\n/);
+    assert.ok(prompt.includes(`\n\n${WANTED_LINE}\n\nAnswer with the tags of the guide`));
+  }
+  assert.match(fs.readFileSync(path.join(folder, 'housing.md'), 'utf8'), /\n- LayerMaterial: Brushed Steel\n/);
 });

@@ -12,6 +12,7 @@ node tools/listModeling C:\Projects\sample\sketches\bracket.png -p "A steel brac
 node tools/listModeling -i "C:\Projects\sample\sketches\*.png" -l C:\Projects\sample\lists\bracket.md
 node tools/listModeling --config C:\Projects\sample\bracket
 node tools/listModeling C:\Projects\sample\sketches\bracket.png --dry-run
+node tools/listModeling C:\Projects\sample\sketches\bracket.png --create-materials -p "A brushed steel bracket."
 node tools/listModeling -a claude -m opus5.5 -e extra
 ```
 
@@ -73,8 +74,13 @@ Every file is a view of one part. Files that are different parts, and a list
 - `process` is `fdm`, `resin` or `none`: how the part is made. With `fdm` or
   `resin` the AI also gets the text on fits and fasteners. `--process` does
   the same for one run. See [Parts that must fit](list-from-image.md#parts-that-must-fit).
+- `create-materials` is `true` or `false`: whether the list also declares
+  render materials and sets them on its layers and parts. `--create-materials`
+  does the same for one run. See [Materials](list-from-image.md#materials).
 - The `prompt.md` of `--new` also holds `- assemble: false`. It can stay or
   go. `true` makes the folder one of an assembly.
+- It also holds `- create-materials: false`, or `true` when
+  `--create-materials` is given with `--new`.
 - A path that does not start at a drive is taken from the config folder.
 - `output` left out, or written as `stdout`, prints the list.
 
@@ -96,6 +102,7 @@ Every file is a view of one part. Files that are different parts, and a list
 | `--repair-rounds 0` | Turns the repair off. A higher number allows more rounds. |
 | `--no-check` | Turns the check off. |
 | `--dry-run` | Prints everything that would be sent, and calls nothing. |
+| `--create-materials` | The check also asks that a material is declared, and that every material that is set is declared. |
 
 Exit code 3 means the list was written and the check still finds errors in
 it. All four codes are in [Exit codes](command-line.md#exit-codes).

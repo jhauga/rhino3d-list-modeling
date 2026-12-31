@@ -26,6 +26,7 @@ folder of this repository. It always starts with `node tools/listModeling`.
 | `--resolve <folder>` | Carries out every entry of the folder's report that is not done yet, and writes the new lists. |
 | `--dry-run` | Shows what would happen. Nothing is started, sent or written, so it costs nothing. |
 | `--close` | Closes Rhino when the last entry is done. |
+| `--create-materials` | With `--resolve`: the new lists also say how each part looks in Rhino. See [Render materials](resolve.md#render-materials). |
 | `--run <list>` | Builds one list into a new Rhino model. |
 | `--help` | Shows every option and your saved settings. |
 

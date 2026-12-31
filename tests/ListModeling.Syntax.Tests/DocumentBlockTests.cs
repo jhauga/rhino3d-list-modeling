@@ -374,5 +374,24 @@ namespace ListModeling.Syntax.Tests
       Assert.Empty(doc.Diagnostics);
       Assert.Equal("# Document\n\n- layers:\n  - Shop: red\n", ListWriter.Write(doc).Replace("\r\n", "\n"));
     }
+
+    [Fact]
+    public void AListWithoutMaterialsHasNone()
+    {
+      Assert.Empty(ListParser.Parse(Part).Settings.Materials);
+      Assert.Empty(Parse("# Document\n\n- units: mm\n").Settings.Materials);
+    }
+
+    [Fact]
+    public void TheWriterPutsTheMaterialsAfterTheLayers()
+    {
+      var doc = Parse(
+        "# Document\n\n- materials:\n  - Brushed Steel\n    - roughness: 0.35\n    - color: #b0b5b9\n  - Oak: finishes/oak.rmtl\n" +
+        "- layers:\n  - Shop: red\n- units: mm\n");
+      Assert.StartsWith(
+        "# Document\n\n- units: mm\n- layers:\n  - Shop: red\n- materials:\n  - Brushed Steel\n    - color: #b0b5b9\n" +
+        "    - roughness: 0.35\n  - Oak\n    - file: finishes/oak.rmtl\n\n# Element: Boolean\n",
+        ListWriter.Write(doc).Replace("\r\n", "\n"));
+    }
   }
 }

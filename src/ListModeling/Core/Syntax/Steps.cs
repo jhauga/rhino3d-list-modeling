@@ -10,7 +10,7 @@ namespace ListModeling.Core.Syntax
   /// One action a sequence runs on what is selected, in the order written. Steps are
   /// read from a header's own lines; see ListParser for when a header is a sequence.
   /// </summary>
-  public enum StepKind { Select, Deselect, DeselectAll, Offset, Extrude, BooleanDifference, Copy, Paste, ChangeLayer, Delete }
+  public enum StepKind { Select, Deselect, DeselectAll, Offset, Extrude, BooleanDifference, Copy, Paste, ChangeLayer, Delete, SetMaterial }
 
   /// <summary>
   /// Names objects for select, deselect and the value of booleanDifference.
@@ -136,6 +136,9 @@ namespace ListModeling.Core.Syntax
     /// <summary>changeLayer: the layer, as a "Parent::Child" path.</summary>
     public string LayerPath { get; internal set; }
 
+    /// <summary>setMaterial: the material's name, without quotes around it.</summary>
+    public string Material { get; internal set; }
+
     /// <summary>The parse error for this step, or null. Any problem means none of the header's steps run.</summary>
     public string Problem { get; internal set; }
 
@@ -145,6 +148,7 @@ namespace ListModeling.Core.Syntax
       if (Target != null) return spelling + ": " + Target.Text;
       if (Distance.HasValue) return spelling + ": " + Distance.Value;
       if (LayerPath != null) return spelling + ": " + LayerPath;
+      if (Material != null) return spelling + ": " + Material;
       return spelling;
     }
   }
@@ -170,6 +174,7 @@ namespace ListModeling.Core.Syntax
       ["changelayer"] = StepKind.ChangeLayer,
       ["setlayer"] = StepKind.ChangeLayer,
       ["delete"] = StepKind.Delete,
+      ["setmaterial"] = StepKind.SetMaterial,
     };
 
     /// <summary>Words that build a part where they are written, so they cannot be steps.</summary>
@@ -185,7 +190,7 @@ namespace ListModeling.Core.Syntax
       "extrude", "solid", "subtract", "cut", "difference", "union", "add", "join",
       "curve", "profile", "outline", "pipe", "tube", "select", "surface", "revolve", "inlay",
       "deselect", "deselectAll", "selNone", "offset", "booleanDifference",
-      "copy", "paste", "changeLayer", "setLayer", "delete",
+      "copy", "paste", "changeLayer", "setLayer", "delete", "setMaterial",
     };
 
     /// <summary>The form words are compared in: lower case, without spaces, hyphens and underscores.</summary>
@@ -220,6 +225,7 @@ namespace ListModeling.Core.Syntax
         case StepKind.Copy: return "copy";
         case StepKind.Paste: return "paste";
         case StepKind.ChangeLayer: return "changeLayer";
+        case StepKind.SetMaterial: return "setMaterial";
         default: return "delete";
       }
     }

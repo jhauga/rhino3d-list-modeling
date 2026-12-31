@@ -288,6 +288,7 @@ test('the dry run shows what was resolved and where each value came from', async
       'Check:    on, 1 repair round',
       'Process:  none (the default)',
       'Fit text: no',
+      'Materials: no',
       'Description from the person:',
       '  An "L-shaped" plate, 5 thick.',
       '',

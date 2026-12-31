@@ -17,6 +17,7 @@ namespace ListModeling.Core.Runtime
   ///   booleanDifference               selected solids are cut by a target's solids
   ///   copy, paste                     remember the selection, then copy it in place
   ///   changeLayer                     move the selection to a layer
+  ///   setMaterial                     give the selection a material (see ListRunner.Materials.cs)
   ///   delete                          remove the selection
   ///
   /// A step that reports an error stops its header; steps already done stay done and the
@@ -301,6 +302,10 @@ namespace ListModeling.Core.Runtime
       if (part.HasError)
         return;
 
+      // A sequence builds no layer of its own: its layer takes its material before the first step.
+      if (part.LayerMaterial != null)
+        ResolveLayer(part, report);
+
       for (int i = 0; i < part.Steps.Count; i++)
       {
         var step = part.Steps[i];
@@ -361,6 +366,7 @@ namespace ListModeling.Core.Runtime
         case StepKind.Offset: return OffsetStep(part, step, report);
         case StepKind.Extrude: return ExtrudeStep(part, step, report);
         case StepKind.BooleanDifference: return BooleanDifferenceStep(part, step, report);
+        case StepKind.SetMaterial: return SetMaterialStep(step, report);
         default: return $"'{StepWords.Spelling(step.Kind)}' is not a step this release can run";
       }
     }

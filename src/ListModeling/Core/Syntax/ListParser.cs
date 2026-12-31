@@ -10,7 +10,7 @@ namespace ListModeling.Core.Syntax
   /// Reads the Markdown list format into a ListDocument.
   ///
   /// Structure:
-  ///   # Document               the document block: units, tolerance, FileName and layers (see ReadDocumentLine)
+  ///   # Document               the document block: units, tolerance, FileName, layers and materials (see ReadDocumentLine)
   ///   # Element: Type          starts an element (Type is Boolean, BooleanDifference, ...)
   ///   - key: value             before the first header: a default for every part in the element
   ///   ## Name                  a header; deeper headers ("###", "####", ...) nest under it
@@ -34,7 +34,9 @@ namespace ListModeling.Core.Syntax
   /// A header with no deeper header under it is a sequence when its own lines hold steps
   /// (see ReadSteps): actions that run in order on what is selected, with select,
   /// deselect and value lines among them. Steps are never passed down from a container,
-  /// the element defaults or a group reference.
+  /// the element defaults or a group reference. A "set-material" line is a step under a
+  /// header that is a sequence or selects, and a value like LayerName anywhere else (see
+  /// ScanHeader).
   ///
   /// A header whose lines hold "Import" places a file as a block instead of building a
   /// shape (see ReadImport). Import is an ordinary value, so a container passes it down.
@@ -351,7 +353,7 @@ namespace ListModeling.Core.Syntax
                   Commit(place);
                   // Value lines are checked once here, where the header is written,
                   // however many times its part is built.
-                  doc.Diagnostics.AddRange(ScanSteps(place.Definition.Lines, null).Warnings);
+                  doc.Diagnostics.AddRange(ScanHeader(place.Definition.Lines, null, out _, out _).Warnings);
                   Build(place.Definition, place, false, null);
                 }
                 break;
@@ -767,9 +769,9 @@ namespace ListModeling.Core.Syntax
     // ---- Document block -------------------------------------------------------------
 
     /// <summary>
-    /// One top level line of a "# Document" block: units, tolerance, the model's file name
-    /// or the layer tree. A later line wins over an earlier one; an empty value drops what
-    /// was said before.
+    /// One top level line of a "# Document" block: units, tolerance, the model's file name,
+    /// the layer tree or the materials. A later line wins over an earlier one; an empty
+    /// value drops what was said before.
     /// </summary>
     static void ReadDocumentLine(DocumentSettings settings, Node node, List<Diagnostic> diagnostics)
     {
@@ -821,6 +823,17 @@ namespace ListModeling.Core.Syntax
           if (node.Children.Count == 0)
             diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line, "'layers' has no layers nested under it."));
           ReadLayerTree(settings.Layers, node.Children, diagnostics);
+          return;
+
+        case "materials":
+        case "material":
+          if (value.Length > 0)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+              $"'materials' takes one nested line per material; '{value}' is ignored."));
+          if (node.Children.Count == 0)
+            diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line, "'materials' has no materials nested under it."));
+          foreach (var child in node.Children)
+            ReadMaterial(settings, child, diagnostics);
           return;
 
         default:
@@ -938,6 +951,148 @@ namespace ListModeling.Core.Syntax
       }
     }
 
+    // ---- Materials ------------------------------------------------------------------
+
+    /// <summary>
+    /// One nested line of "materials": a name, optionally followed by a colon and a color or
+    /// the path of a ".rmtl" file, with the material's values nested under it (see
+    /// MaterialValue.Table). A material named twice is one material, and later values win.
+    /// </summary>
+    static void ReadMaterial(DocumentSettings settings, Node node, List<Diagnostic> diagnostics)
+    {
+      SplitMaterialLine(node, out var name, out var value);
+      name = ImportFiles.Clean(name);
+      if (name.Length == 0)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+          $"Material line '{Truncate(DescribeNode(node), 40)}' has no name; it and the lines under it are ignored."));
+        return;
+      }
+
+      var material = settings.FindMaterial(name);
+      if (material == null)
+        settings.Materials.Add(material = new DocumentMaterial(name, node.Line));
+      else
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line,
+          $"Material '{material.Name}' is declared on line {material.Line} already; this is the same material, and the later values win."));
+
+      if (value != null)
+      {
+        if (DocumentMaterial.IsFile(value))
+        {
+          material.File = ImportFiles.Clean(value);
+          material.FileLine = node.Line;
+        }
+        else if (ColorParser.TryParse(value, out _))
+          material.Colors["color"] = value;
+        else
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+            $"'{value}' for material '{material.Name}' is not a color and not a .rmtl file; it is not used."));
+      }
+
+      foreach (var child in node.Children)
+        ReadMaterialValue(material, child, diagnostics);
+    }
+
+    /// <summary>
+    /// A material line's name and value, read the way a layer line is (see SplitLayerLine),
+    /// with the path of a ".rmtl" file accepted where a color is. A path may hold a colon of
+    /// its own (a drive), so before a path the name ends at the first colon outside its quotes.
+    /// </summary>
+    static void SplitMaterialLine(Node node, out string name, out string value)
+    {
+      SplitLayerLine(node, out name, out value);
+      if (value == null && DocumentMaterial.IsFile(name))
+      {
+        int from = name.StartsWith("\"", StringComparison.Ordinal) ? Math.Max(0, name.IndexOf('"', 1)) : 0;
+        int colon = name.IndexOf(':', from);
+        if (colon > 0)
+        {
+          value = name.Substring(colon + 1).Trim();
+          name = name.Substring(0, colon).Trim();
+        }
+      }
+      if (name.StartsWith(":", StringComparison.Ordinal))
+        name = string.Empty;
+    }
+
+    /// <summary>
+    /// One nested line of a material: a value of MaterialValue.Table, or the file it is
+    /// loaded from. An empty value drops what was said before. A number outside its range
+    /// is moved to the nearest end: Rhino stores whatever it is given.
+    /// </summary>
+    static void ReadMaterialValue(DocumentMaterial material, Node node, List<Diagnostic> diagnostics)
+    {
+      IgnoreNested(node, diagnostics);
+      if (node.Key == null)
+      {
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, node.Line, "Ignored: " + Truncate(node.Value, 60)));
+        return;
+      }
+
+      var key = NormalizeKey(node.Key);
+      var value = node.Value;
+      if (key == "file")
+      {
+        var path = ImportFiles.Clean(value);
+        if (path.Length == 0)
+        {
+          material.File = null;
+          material.FileLine = 0;
+        }
+        else if (DocumentMaterial.IsFile(path))
+        {
+          material.File = path;
+          material.FileLine = node.Line;
+        }
+        else
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Error, node.Line,
+            $"Material '{material.Name}': \"{path}\" is not a material file. A material file ends in .rmtl."));
+        return;
+      }
+
+      var known = MaterialValue.Table.FirstOrDefault(v => v.Key == key);
+      if (known == null)
+      {
+        material.Extra.Add(new KeyValuePair<string, string>(node.Key.Trim(), value));
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+          $"Unknown value '{node.Key.Trim()}' for material '{material.Name}' kept but not used. A material takes {string.Join(", ", MaterialValue.Table.Select(v => v.Key))} or file."));
+        return;
+      }
+
+      if (value.Length == 0)
+      {
+        material.Colors.Remove(key);
+        material.Numbers.Remove(key);
+      }
+      else if (known.IsColor)
+      {
+        if (ColorParser.TryParse(value, out _))
+          material.Colors[key] = value;
+        else
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+            $"Color '{value}' for {key} of material '{material.Name}' not recognized; it is not used."));
+      }
+      else if (!Units.TryParse(value, out var number, out var unknownUnit, out _) || unknownUnit != null || number.Unit != LengthUnit.Model)
+        diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+          $"Cannot read {key} '{value}' of material '{material.Name}' as a plain number; it is not used."));
+      else
+      {
+        double inside = Math.Min(known.Max, Math.Max(known.Min, number.Value));
+        if (inside != number.Value)
+        {
+          string range = double.IsPositiveInfinity(known.Max)
+            ? $"is {NumberText(known.Min)} or more"
+            : $"runs from {NumberText(known.Min)} to {NumberText(known.Max)}";
+          diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, node.Line,
+            $"{key} of material '{material.Name}' {range}; '{value}' is read as {NumberText(inside)}."));
+        }
+        material.Numbers[key] = inside;
+      }
+    }
+
+    static string NumberText(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
     // ---- Properties ---------------------------------------------------------------
 
     /// <summary>
@@ -1029,6 +1184,28 @@ namespace ListModeling.Core.Syntax
         case "colour":
           part.LayerColor = value.Length == 0 ? null : value;
           break;
+
+        case "layermaterial":
+        case "setmaterial":
+        {
+          // One pair of quotes around the name is dropped; empty quotes say what an empty
+          // value says. Under a header that is a sequence or selects, its own
+          // "set-material" line is a step, and ReadSteps takes this value away again.
+          var material = ImportFiles.Clean(value);
+          if (material.Length == 0)
+            ResetProperty(part, key, baseline);
+          else if (key == "layermaterial")
+          {
+            part.LayerMaterial = material;
+            part.LayerMaterialLine = line;
+          }
+          else
+          {
+            part.Material = material;
+            part.MaterialLine = line;
+          }
+          break;
+        }
 
         case "orientation":
           if (TryParseOrientation(value, out var orientation))
@@ -1170,6 +1347,14 @@ namespace ListModeling.Core.Syntax
         case "color":
         case "colour":
           part.LayerColor = from.LayerColor;
+          return true;
+        case "layermaterial":
+          part.LayerMaterial = from.LayerMaterial;
+          part.LayerMaterialLine = from.LayerMaterialLine;
+          return true;
+        case "setmaterial":
+          part.Material = from.Material;
+          part.MaterialLine = from.MaterialLine;
           return true;
         case "orientation":
           part.Orientation = from.Orientation;
@@ -2295,7 +2480,7 @@ namespace ListModeling.Core.Syntax
       "depth", "thickness", "distance", "length", "offset", "elevation", "position", "pos",
       "center", "centre", "xposition", "xpos", "yposition", "ypos", "zposition", "zpos",
       "actions", "action", "curve", "rail", "select", "deselect", "value", "cornerradius", "cornerradii",
-      "turns", "pitch", "import", "rotation", "thread", "threadclearance",
+      "turns", "pitch", "import", "rotation", "thread", "threadclearance", "layermaterial", "setmaterial",
     };
 
     /// <summary>Keys that give a part a shape, a size or a position, which steps do not use.</summary>
@@ -2420,6 +2605,8 @@ namespace ListModeling.Core.Syntax
       public int SelectLines { get; set; }
       public int DeselectLines { get; set; }
       public int ValueLines { get; set; }
+      /// <summary>set-material lines that have a value, whether or not the scan reads them as steps.</summary>
+      public int MaterialLines { get; set; }
       /// <summary>A value line under a step other than select.</summary>
       public bool ValueUnderOtherStep { get; set; }
       /// <summary>The first actions line with a word that could not be read; 0 for none.</summary>
@@ -2440,8 +2627,10 @@ namespace ListModeling.Core.Syntax
     /// <summary>
     /// Walks a header's own lines in the order ApplyProperty visits them and collects the
     /// steps, what decides how the header is read, and the warnings its value lines give.
+    /// A "set-material" line is a step only when materialSteps says so (see ScanHeader);
+    /// otherwise it is passed over, as the property of a part it is.
     /// </summary>
-    static StepScan ScanSteps(IEnumerable<Node> ownLines, string inheritedLayer)
+    static StepScan ScanSteps(IEnumerable<Node> ownLines, string inheritedLayer, bool materialSteps = false)
     {
       var scan = new StepScan();
       var muted = new List<Diagnostic>();
@@ -2522,12 +2711,52 @@ namespace ListModeling.Core.Syntax
             break;
           }
 
+          case "setmaterial":
+            // An empty value clears the property and is never a step.
+            if (node.Value.Length == 0)
+              break;
+            scan.MaterialLines++;
+            if (!materialSteps)
+              break;
+            last = new PendingStep(StepKind.SetMaterial, line, node.Key.Trim(), layer) { Value = node.Value };
+            scan.Steps.Add(last);
+            lastPartWord = null;
+            lastUnreadable = false;
+            break;
+
           case "value":
             scan.ValueLines++;
             scan.NoteStepLine(line);
             AttachValue(scan, node, last, lastPartWord, lastUnreadable);
             break;
         }
+      }
+      return scan;
+    }
+
+    /// <summary>
+    /// Scans a header's own lines and says what they make it (see ReadSteps). A
+    /// "set-material" line has no say in that: on a part it is a property. When the other
+    /// lines make the header a sequence or a select part, the line is a step of its own,
+    /// which makes the header a sequence, and the lines are scanned again with it.
+    /// </summary>
+    static StepScan ScanHeader(IEnumerable<Node> ownLines, string inheritedLayer, out bool sequence, out bool selectPart)
+    {
+      var scan = ScanSteps(ownLines, inheritedLayer);
+      sequence = scan.ActionLines >= 2
+        || scan.StepOnlyWord
+        || scan.DeselectLines > 0
+        || (scan.SelectLines > 0 && scan.ActionLines > 0)
+        || scan.SelectLines > 1
+        || scan.ValueUnderOtherStep;
+      selectPart = !sequence && ((scan.SelectLines == 1 && scan.ActionLines == 0)
+        || (scan.SelectLines == 0 && scan.ActionLines == 1 && scan.OnlySelectAction));
+
+      if (scan.MaterialLines > 0 && (sequence || selectPart))
+      {
+        scan = ScanSteps(ownLines, inheritedLayer, true);
+        sequence = true;
+        selectPart = false;
       }
       return scan;
     }
@@ -2598,28 +2827,27 @@ namespace ListModeling.Core.Syntax
     ///   a select part when it has one select line, or its one actions line is select;
     ///   a part        otherwise, exactly as before.
     ///
-    /// A sequence gets its steps and loses its actions. A select part gets its target: what
-    /// it names, its own name when it names nothing and has no LayerName, or null to read
-    /// its LayerName.
+    /// A "set-material" line is left out of that. Under a header the other lines make a
+    /// sequence or a select part it is one more step, so "select" and "set-material" are
+    /// two steps; anywhere else it is the part's material (see ScanHeader).
+    ///
+    /// A sequence gets its steps and loses its actions, and the material a header above
+    /// gave it. A select part gets its target: what it names, its own name when it names
+    /// nothing and has no LayerName, or null to read its LayerName.
     ///
     /// Returns true when the header's own lines make it a sequence or a select part.
     /// </summary>
     static bool ReadSteps(Part part, List<Node> ownLines, string inheritedLayer)
     {
-      var scan = ScanSteps(ownLines, inheritedLayer);
-
-      bool sequence = scan.ActionLines >= 2
-        || scan.StepOnlyWord
-        || scan.DeselectLines > 0
-        || (scan.SelectLines > 0 && scan.ActionLines > 0)
-        || scan.SelectLines > 1
-        || scan.ValueUnderOtherStep;
+      var scan = ScanHeader(ownLines, inheritedLayer, out bool sequence, out bool selectPart);
 
       if (sequence)
       {
         part.IsSequence = true;
         part.Actions.Clear();
         part.SelectTarget = null;
+        part.Material = null;
+        part.MaterialLine = 0;
         part.StepsIgnoreShape = scan.ShapeOrPosition;
         part.UnreadableActionLine = scan.UnreadableLine;
         part.Steps.Clear();
@@ -2630,8 +2858,6 @@ namespace ListModeling.Core.Syntax
         return true;
       }
 
-      bool selectPart = (scan.SelectLines == 1 && scan.ActionLines == 0)
-        || (scan.SelectLines == 0 && scan.ActionLines == 1 && scan.OnlySelectAction);
       if (selectPart)
       {
         var pending = scan.Steps.First(s => s.Kind == StepKind.Select);
@@ -2759,6 +2985,15 @@ namespace ListModeling.Core.Syntax
             step.Problem = $"'{spelling}' needs a value, the layer to move to.";
           break;
 
+        case StepKind.SetMaterial:
+          step.Material = value == null ? null : ImportFiles.Clean(value);
+          if (string.IsNullOrEmpty(step.Material))
+          {
+            step.Material = null;
+            step.Problem = $"'{spelling}' needs a value, the material to set.";
+          }
+          break;
+
         case StepKind.Offset:
           if (value == null)
             step.Problem = $"'{spelling}' needs a value, the distance to offset by.";
@@ -2828,6 +3063,51 @@ namespace ListModeling.Core.Syntax
         foreach (var part in element.Parts)
           ValidatePart(part, element.Family, doc.Settings.Units, doc.Diagnostics);
       }
+      ValidateMaterials(doc);
+    }
+
+    /// <summary>
+    /// What the list says about materials, once every part is read. A LayerMaterial with no
+    /// LayerName warns and is dropped: the current layer is never given a material. A
+    /// material with a file and values keeps the file. A material that is set and not
+    /// declared is an info line, because the model may hold it already, and so is one that
+    /// is declared and never set.
+    /// </summary>
+    static void ValidateMaterials(ListDocument doc)
+    {
+      // One line on a container reaches every part under it; each line is told once.
+      var told = new HashSet<string>(StringComparer.Ordinal);
+      foreach (var part in doc.AllParts)
+      {
+        if (part.LayerMaterial == null || !string.IsNullOrWhiteSpace(part.LayerName))
+          continue;
+        if (told.Add("layer|" + part.LayerMaterialLine))
+          doc.Diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, part.LayerMaterialLine,
+            $"LayerMaterial '{part.LayerMaterial}' has no LayerName to say which layer; it is not used."));
+        part.LayerMaterial = null;
+        part.LayerMaterialLine = 0;
+      }
+
+      foreach (var material in doc.Settings.Materials)
+      {
+        if (material.File == null || !material.HasValues)
+          continue;
+        doc.Diagnostics.Add(new Diagnostic(DiagnosticLevel.Warning, material.FileLine,
+          $"Material '{material.Name}' is loaded from \"{material.File}\"; the values written for it are ignored."));
+        material.Colors.Clear();
+        material.Numbers.Clear();
+      }
+
+      var uses = MaterialCheck.Uses(doc);
+      foreach (var use in uses)
+        if (!use.Declared && told.Add("use|" + use.Line + "|" + use.Name.ToLowerInvariant()))
+          doc.Diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, use.Line,
+            $"Material '{use.Name}' is not declared under 'materials' in the '# Document' block; it must be in the model when the list runs."));
+
+      foreach (var material in doc.Settings.Materials)
+        if (!uses.Any(use => DocumentMaterial.SameName(use.Name, material.Name)))
+          doc.Diagnostics.Add(new Diagnostic(DiagnosticLevel.Info, material.Line,
+            $"Material '{material.Name}' is declared and never set. The run makes it, and a saved model does not keep a material that nothing uses."));
     }
 
     static void ValidatePart(Part part, ElementFamily family, LengthUnit documentUnits, List<Diagnostic> diagnostics)

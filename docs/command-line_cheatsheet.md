@@ -55,6 +55,7 @@ node tools/listModeling --help
 | `--timeout <seconds>` | One AI call: 900 by default. Rhino with `--run`: 300 by default. `none`: no limit, which is the default with `--resolve`. |
 | `--repair-rounds <n>` | How often a list with errors goes back to the AI: 1 by default. With `--resolve`, a script that failed: 2 by default. |
 | `--process <how>` | `fdm`, `resin` or `none`: how the parts are made. `fdm` and `resin` send the text on fits and fasteners. A `prompt.md` sets it with `process`. |
+| `--create-materials` | The list also declares render materials and sets them on its layers and parts. A `prompt.md` or a report sets it with `create-materials: true`. |
 | `--dry-run` | Print what would happen. Call nothing. |
 
 ## The name of the model
@@ -97,6 +98,7 @@ name of the list file, and a model that exists stops the call.
 | `-l` | `output` |
 | `-p` | `prompt` |
 | nothing: it is always written | `assemble: false` |
+| `--create-materials` | `create-materials: true`; without it, `create-materials: false` |
 
 `--assemble` beside `--new` gives a warning, and the line stays `false`.
 `--process` beside `--new` gives a warning, and no `process` line is written.

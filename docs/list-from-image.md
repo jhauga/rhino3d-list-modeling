@@ -49,7 +49,9 @@ Read this before the first run, because your files leave your computer.
 - With them go the syntax reference, three example lists from this
   repository, and your description. When the part must fit something, a
   short text on fits and fasteners goes too (see
-  [Parts that must fit](#parts-that-must-fit)).
+  [Parts that must fit](#parts-that-must-fit)). When you ask for materials,
+  a short text on them and a fourth example list go too (see
+  [Materials](#materials)).
 - For a Rhino model, a mesh, a STEP file or a G-code file, the file itself
   stays on your computer. What is sent is a written summary of it and, for a
   model or a mesh, four pictures drawn from it.
@@ -67,8 +69,9 @@ Read this before the first run, because your files leave your computer.
 Every call uses your own plan or credit with the AI service. The tool adds
 nothing to that and has no account of its own.
 
-- Each call sends about 75,000 characters of reference text, plus your files.
-  The text on fits and fasteners adds about 3,000.
+- Each call sends about 90,000 characters of reference text, plus your files.
+  The text on fits and fasteners adds about 9,000, and the text on materials
+  with its example list about 4,500.
 - A small, quick model answers in seconds. A large model at a high effort can
   take five to ten minutes for a part with several features.
 - When the check finds an error, the list goes back to the AI once. That is a
@@ -333,11 +336,15 @@ It says that the files of `image` are views of one part, which is what this
 page is about. Leave it as it is. Changed to `assemble: true`, it makes the
 folder one of an [assembly](assemble.md).
 
+It also holds the line `- create-materials: false`. Changed to `true`, it
+asks for a list that also gives the part its look: see
+[Materials](#materials).
+
 How the file is read:
 
 - Every setting is a bullet of the form `key: value`. The keys are
-  `ai-tool`, `model`, `effort`, `timeout`, `process`, `image`, `output` and
-  `prompt`. Each one can be left out.
+  `ai-tool`, `model`, `effort`, `timeout`, `process`, `create-materials`,
+  `image`, `output` and `prompt`. Each one can be left out.
 - Three more keys belong to [Assemble](assemble.md): `assemble`, `type` and
   `sketch`. Without `assemble: true`, the lines `type` and `sketch` are
   skipped, with a note.
@@ -353,6 +360,8 @@ How the file is read:
 - `process` says how the part is made: `fdm`, `resin` or `none`. See
   [Parts that must fit](#parts-that-must-fit). `--new` does not write this
   line; add it by hand.
+- `create-materials` says whether the list also gives the part its look:
+  `true` or `false`. See [Materials](#materials).
 - A path that does not start at a drive is taken **from the config folder**,
   not from the folder you are in. So the folder can be moved or shared with
   its drawings inside. A full path is used as it is, and `~` stands for your
@@ -431,6 +440,71 @@ Good to know:
   repository.
 - A list never changes the units of the model. Before you export a part for
   the printer, check that the model is in millimeters.
+
+## Materials
+
+A list can also say how the part looks in Rhino: steel that shines, red
+plastic, clear glass. Such a look is a render material (a named color with a
+few values, such as how shiny and how clear it is). Ask for it with one line
+in `prompt.md`:
+
+```text
+- create-materials: true
+```
+
+A whole `prompt.md` with the line:
+
+```text
+# Lamp Base
+
+- ai-tool: claude
+- create-materials: true
+- image:
+  - img/lamp-base.png
+- output: lamp-base.md
+- prompt: A desk lamp base, 80 mm across. Brushed steel foot, red knob, clear lens.
+```
+
+- `--create-materials` on the command line does the same for one run, and
+  wins over the line. Nothing is saved.
+- `yes` and `no` mean `true` and `false`. Without the line it is `false`.
+  Any other word stops the run with exit code 2.
+- With `true`, the AI gets a short text on render materials and one more
+  example list,
+  [examples/lamp-base.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/lamp-base.md).
+  The list it writes declares each material in its `# Document` block and
+  gives it to a layer or to a part. [Materials](syntax.md#materials) on the
+  Syntax page explains those lines.
+- With `false`, or without the line, the AI is told in one line to write no
+  material.
+- `--dry-run` shows `Materials: yes, prompts/materials.md is sent` or
+  `Materials: no`.
+- `--new` writes `- create-materials: false` into a new `prompt.md`, and
+  `true` when you give `--create-materials` with it.
+
+When you ask for materials, the check looks at them too:
+
+| What the list does | The check says |
+| --- | --- |
+| Builds a part and declares no material | An error. |
+| Sets a material it does not declare | An error, on that line. |
+| Declares a material and never sets it | A warning. |
+
+An error sends the list back to the AI, as any other error does (see
+[The check and the repair](#the-check-and-the-repair)).
+
+Good to know:
+
+- Say the finish of each part in your description: "brushed steel foot, red
+  knob". The description wins over the color a picture shows.
+- A pencil sketch or a line drawing shows no color. The AI then chooses the
+  color the thing usually has, and says so in the comment at the top of the
+  list.
+- A render material is not a print material. `process` says how the part is
+  made. `create-materials` says how it looks.
+- To see the materials in Rhino, set the viewport to **Rendered**.
+- This setting has been tried with prepared answers only, not yet with a real
+  AI tool. Read the materials of a first list before you rely on them.
 
 ## What can be given as an image
 
@@ -622,6 +696,8 @@ Two more things help when a run fails outright:
 - It does not know your printer. The fit sizes it gives the AI are starting
   points; [Parts that must fit](#parts-that-must-fit) shows how to find your
   own.
+- It does not give a material a picture, such as a wood grain, and it names
+  no material file. A material it writes is a color with a few values.
 
 ## Options
 
@@ -669,6 +745,7 @@ tools/
     prompts/guide.md        what the AI is told about writing a list
     prompts/assemble*.md    what the AI is told in an assembly run, by its type
     prompts/fit.md          what the AI is told about fits and fasteners
+    prompts/materials.md    what the AI is told about render materials
     prompts/resolve.md      what the AI is told about writing a script for a resolve run
     test/                   node --test files, a fake AI tool, two fake Rhinos, the live runner
   listCheck/                console program that compiles Core/Syntax
@@ -684,9 +761,9 @@ the AI tool with the prompt on standard input, take the list out of the
 answer, check, repair, write.
 
 The prompt is `prompts/guide.md`, then `prompts/fit.md` when the run sends
-it, then `docs/syntax.md` whole, then `examples/bracket.md`,
-`examples/plate-with-feet.md` and `examples/knob-and-spring.md`, then the
-inputs and the description. With `process` `fdm` or `resin`, the line
+it, then `prompts/materials.md` when the run sends it, then `docs/syntax.md`
+whole, then `examples/bracket.md`, `examples/plate-with-feet.md` and
+`examples/knob-and-spring.md`, then the inputs and the description. With `process` `fdm` or `resin`, the line
 `Made by: FDM printing` or `Made by: resin printing` follows the
 description, in a repair round too. The reference and the examples are read
 from the repository at run time, found from the script's own location. The
@@ -705,6 +782,27 @@ is never saved. The two tables of `fit.md` come from the modeling skill's
 skill's, and `test/prompt.test.mjs` checks the terms of `fit.md` in backticks
 as it does the guide's.
 
+`createMaterials` is settled by `resolveRequest` in `src/resolve.mjs`, from
+`--create-materials` first and then from the `create-materials` line of the
+`prompt.md`, and is never saved. When it is true:
+
+- `loadReference` reads `prompts/materials.md`, which `buildPrompt` sends in
+  the tag `materials_guide` between the fit text and the syntax reference,
+  and `examples/lamp-base.md` follows the other example lists.
+- The line `Materials: wanted. Declare them in the # Document block and set
+  them, as the materials guide says.` follows the description and the
+  `Made by` line, in a repair round too.
+- `judgeMaterials` in `src/check.mjs` adds its findings to the checker's
+  report, from the report's `materials` and `materialUses`: no material
+  declared, a material set and not declared (both errors), and a material
+  declared and never set (a warning). A list that holds nothing but `Import`
+  parts owes no material.
+
+When it is false, the one line `Materials: none. Do not declare or set a
+material.` stands in the same place, because the syntax reference describes
+materials in every prompt. `test/materials.test.mjs` covers the setting, and
+checks the terms of `materials.md` in backticks against `docs/syntax.md`.
+
 An assembly run ([Assemble](assemble.md)) is the same run with these
 differences, all of them in `src/assemble.mjs` and `src/prompt.mjs`:
 
@@ -719,6 +817,7 @@ differences, all of them in `src/assemble.mjs` and `src/prompt.mjs`:
   and `assemble-placing.md` for `assembly` and `both`. `prompts/fit.md`,
   which `model` and `both` always send, follows them.
 - `examples/assembly.md` is a fourth example for `assembly` and `both`.
+  `examples/lamp-base.md`, when the run asks for materials, follows it.
 - The summary of a model or a mesh has one more line, `Whole model:`, with
   the box around everything the plugin would place and its center.
 - The AI writes the file name of a part after `Import`. After the check the
@@ -768,8 +867,10 @@ dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll --file-name <text>
 It prints one line for each diagnostic and one summary line, and exits with
 0 without errors, 1 with errors and 2 when the list cannot be read. With
 `--json` the report also holds `fileName`, the model the list names with
-`FileName`, or `null`; `elements` and `parts`, two counts; and `imports`, one
-entry for each part that imports a file. `--base` names the folder where the
+`FileName`, or `null`; `elements` and `parts`, two counts; `imports`, one
+entry for each part that imports a file; `materials`, one entry for each
+declared material; and `materialUses`, one entry for each place a material
+is set. `--base` names the folder where the
 relative `Import` paths of the list start. `--file-name` reads no list: it
 prints `{"fileName":"bracket.3dm"}` for a name, or `{"problem":"..."}` with
 exit code 1 for one that cannot be a file name.

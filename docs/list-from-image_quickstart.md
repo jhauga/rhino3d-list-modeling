@@ -18,6 +18,7 @@ folder of this repository. It always starts with `node tools/listModeling`.
 | `-p "<text>"` | What the picture shows, and its sizes. |
 | `-a <name>` | The AI tool to ask: `claude`, `copilot`, `codex` or `gemini`. |
 | `--process fdm` | Says the part is 3D printed, so the AI also gets the sizes for parts that fit and for screws. `resin` works too. See [Parts that must fit](list-from-image.md#parts-that-must-fit). |
+| `--create-materials` | Asks for a list that also gives the part its look in Rhino, such as brushed steel or red plastic. See [Materials](list-from-image.md#materials). |
 | `--dry-run` | Shows what would be sent. Nothing is sent, so it costs nothing. |
 | `--help` | Shows every option and your saved settings. |
 

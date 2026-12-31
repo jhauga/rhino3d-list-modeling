@@ -629,7 +629,7 @@ test('a new prompt.md holds assemble: false after effort and before image, and i
   const result = await runTool(t, ['--new', 'shelf', '-a', 'claude', '-e', 'medium'], { cwd: work });
   assert.equal(result.code, 0, result.err);
   const text = fs.readFileSync(path.join(work, 'shelf', 'prompt.md'), 'utf8');
-  assert.equal(text, '# Shelf\n\n- ai-tool: claude\n- model:\n- effort: medium\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
+  assert.equal(text, '# Shelf\n\n- ai-tool: claude\n- model:\n- effort: medium\n- timeout:\n- assemble: false\n- create-materials: false\n- image:\n- output:\n- prompt:\n');
 
   const read = parsePromptFile(text);
   assert.deepEqual(read.notes, []);

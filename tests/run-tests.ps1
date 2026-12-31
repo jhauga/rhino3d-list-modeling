@@ -23,11 +23,12 @@
     report.
 
     The run suite calls the command line tool for real: node tools/listModeling
-    --run <list> --close, three times. Each call starts a Rhino of its own, has
+    --run <list> --close, four times. Each call starts a Rhino of its own, has
     the plugin build a list in a new model, saves the model under
     tests/artifacts/list-modeling/run and closes that Rhino again. Two of the
-    lists are an example list; the third imports a mesh by a relative path. It
-    needs Node.js, the built checker and the built plugin, and no AI tool.
+    lists are an example list; the third imports a mesh by a relative path; the
+    fourth is the example with render materials. It needs Node.js, the built
+    checker and the built plugin, and no AI tool.
 
     The progress suite runs only when it is named. Its model is edited by hand
     between releases, so a moved model should not fail the everyday run.
@@ -399,9 +400,10 @@ if (Wants "run") {
         if (-not (Test-Path $runDir)) { New-Item -ItemType Directory -Path $runDir | Out-Null }
         $example = Get-Content (Join-Path $root "examples\circuit-board.md") -Raw
 
-        # Three lists: the example as it is, whose model is named after the list file, the
-        # example with a line that names its model, and a list that imports a mesh by a path
-        # that starts at the folder of the list file.
+        # Four lists: the example as it is, whose model is named after the list file, the
+        # example with a line that names its model, a list that imports a mesh by a path
+        # that starts at the folder of the list file, and the example that declares render
+        # materials, whose run says how many it made.
         $cases = @(
             @{ Title = "a list without FileName is saved under the name of the list file"
                List = "circuit-board.md"; Model = "circuit-board.3dm"; Text = $example }
@@ -413,6 +415,10 @@ if (Wants "run") {
                Text = "# Document`n`n- units: mm`n`n# Element: Boolean`n`n## Plate`n`n" +
                       "- Import: ../../../listModeling/images/plate.stl`n- position: 0, 0`n- z-position: 2.5`n"
                Says = "Objects added: 1" }
+            @{ Title = "a list with materials says how many it made and saves the model"
+               List = "lamp-base.md"; Model = "lamp-base.3dm"
+               Text = (Get-Content (Join-Path $root "examples\lamp-base.md") -Raw)
+               Says = "Materials made: 3" }
         )
         $nodeExe = (Get-Command node).Source
 

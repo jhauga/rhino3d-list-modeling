@@ -108,6 +108,17 @@ spacers):
   as ordinary subtract parts.
 - Assemble writes these lists from the parts you have (section 6).
 
+**How a part looks** (render materials, not print materials):
+
+- Rhino: a render material on a layer, or on an object for the exception.
+  It shows in the Rendered display mode.
+- List: declare each material once under `materials` in the `# Document`
+  block (a name with `color`, `metallic`, `roughness` and, for a clear
+  part, `opacity` and `ior`), give a body's layer its material with
+  `LayerMaterial` beside `LayerName`, and use `set-material` on a part of
+  another finish. After a `select`, `set-material` is a step that sets what
+  is selected.
+
 ## 4. Parts that fit together
 
 The words first, because they cause most fit mistakes:
@@ -213,6 +224,12 @@ size; the walls and what must be flush; and the unit of any mesh file.
 Add `- process: fdm` (or `resin`; `--process` for one run): the AI then also
 gets `tools/listModeling/prompts/fit.md`, this skill's clearance and fastener
 tables, which Assemble `type: model` and `both` send in any case.
+Add `- create-materials: true` (`--create-materials` for one run; the same
+line in an `assembly-report.md` for Resolve) when the list should also
+declare render materials and set them: the AI then gets
+`tools/listModeling/prompts/materials.md`, and a list that sets a material
+it does not declare goes back for repair. Say each part's finish in the
+description.
 
 When reviewing a list the AI wrote: read its opening comment (it names every
 estimate), then check units, one element and layer per body, each joint's

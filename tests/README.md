@@ -128,6 +128,16 @@ its units, layers and objects. The mesh files come from
 `tests/fixtures/imports/`. `box.step` is a box from 10, 5, 0 to 40, 25, 10
 millimeters.
 
+The material cases of the regression suite have no fixture: each runs a list
+of its own on a document of its own, and reads the materials, the layers and
+the objects back. They cover a material made from values and run again, one
+that is in the model already, material files, `set-material` on parts and as
+a step, `LayerMaterial`, and a model saved and opened again. A material file
+saved by Rhino is not checked in either: the case that loads one saves it to
+`tests/artifacts/materials/` first, and writes there the broken files Rhino
+must never be handed. The unit suite's `MaterialTests.cs` covers the same
+lines without Rhino.
+
 No import case may open a window, because nobody is there to close it and the
 suite would wait for good. A model of a newer Rhino, a file that is no model
 and a mesh that cannot be read are each tested as an error line of the report.
@@ -265,6 +275,8 @@ How it stays offline and harmless:
   without an answer, or an answer that cannot be read. For a script that
   worked it copies each part to its backup name and writes the part again,
   so the tests see what a real run leaves.
+  `_LIST_MODELING_FAKE_RHINO_MATERIALS` names a JSON file with the render
+  materials each part tells in a survey that asks for them.
 - The questions `--run` asks at the terminal are answered by the tests
   through `overrides.ask`, with `overrides.interactive` saying whether a
   person is there.
@@ -282,6 +294,10 @@ What else it guards:
   ASCII, names no file, drive or home folder, and every term it puts in
   backticks is found in `docs/syntax.md`, so the guide cannot teach a key
   that does not exist.
+- `prompts/materials.md`, the text on render materials, by the same rules
+  (`test/materials.test.mjs`). The same file covers `create-materials` from
+  the line of a `prompt.md` to the repair round of a list that sets a
+  material it does not declare.
 - The tool's entry point is not ignored by git, although it sits in a folder
   named `bin`.
 - The option table of `docs/command-line.md`: a test fails when an option of
@@ -315,10 +331,11 @@ and it calls no AI tool. It does this:
 2. points the Rhino that will be started at the freshly built plugin through
    `RHINO_PACKAGE_DIRS`, as the in-Rhino suites do, and names the Rhino to
    start through `_LIST_MODELING_RHINO`;
-3. writes three lists to `tests/artifacts/list-modeling/run/`: the example
+3. writes four lists to `tests/artifacts/list-modeling/run/`: the example
    `examples/circuit-board.md` as it is, the same list with a `FileName`
-   line in a document block, and a list of one part that imports
-   `tests/listModeling/images/plate.stl` by a relative path;
+   line in a document block, a list of one part that imports
+   `tests/listModeling/images/plate.stl` by a relative path, and the example
+   `examples/lamp-base.md`, which declares render materials;
 4. removes the models an earlier run left there, with their lock files;
 5. runs `node tools/listModeling --run <list> --close` for each list, with
    nothing piped in, so no question is asked.
@@ -329,7 +346,9 @@ list without `FileName` is saved under the name of the list file, the second
 that a list with `FileName` is saved under that name, one with a space in it.
 The third also has to say `Objects added: 1`. It proves that the checker and
 the plugin both start a relative `Import` path at the folder of the list file,
-and that a model with a block in it is saved without a question.
+and that a model with a block in it is saved without a question. The fourth
+has to say `Materials made: 3`: the plugin makes the materials a list
+declares in a Rhino the command starts.
 
 Each call starts a Rhino of its own and closes it again. With `--close` the
 script inside Rhino ends Rhino after the save; a Rhino that does not end in
@@ -538,12 +557,14 @@ run with `do: 3d-printing` and the kit's prepared answers, which
 `check-sizing.mjs` reads: the exit code, one record, no model changed, the
 number of AI calls, the time lines, the size order and the surround shares,
 each step's heading, outcome, tries and record lines, each list word for word
-as its answer gave it, and the files there or moved.
+as its answer gave it, and the files there or moved. A kit can also name
+lines its written lists must hold (`listLines`) and lines the prompt of a
+step must hold (`promptLines`).
 
 | Kit | What it is | What it adds |
 | --- | --- | --- |
 | `nested` | A TPU sleeve over a PLA shell whose back plate sticks out past it, a PLA tray in the shell, a bought board with a cable and screws; inches; the nested report form | The sleeve measured around the shell, a leave-out allowed by a note and one refused then repaired, a grip measured, a step that changes the shell again |
-| `side-by-side` | A resin base, a lid on it with a lip in its pocket, a knob in a hole of the lid; millimetres; the simplest form, `script-name: rebuild.sh` | Neither base nor lid around the other, a slide fit measured; the `.sh` script run in `sh` |
+| `side-by-side` | A resin base, a lid on it with a lip in its pocket, a knob in a hole of the lid; millimetres; the simplest form, `script-name: rebuild.sh`; `create-materials: true`, and a knob that has a render material | Neither base nor lid around the other, a slide fit measured; the `.sh` script run in `sh`; the knob's material told to the AI as Rhino reads it, and each written list declaring its material and giving it to its layer |
 | `named` | A PETG panel in a bought frame, a PLA bracket holding a bought sensor; parts in `model/`, the report in `notes/` with `path: ../model`; goal bullets, an `output` bullet, `script: true` | An earlier run, then `status: reset` moving its record, lists and script into `.archive` and leaving `panel-kept/`; the `.bat` script run in cmd |
 
 For the two kits with a script, the suite runs it with a stand-in

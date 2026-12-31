@@ -1,6 +1,6 @@
 {
  "name": "side-by-side",
- "about": "A resin lid on a base, side by side, its lip in the pocket of the base, and a knob in a hole of the lid; millimetres. The report has only goal and do, so every part is sized, in resin, the default of the process. script-name: rebuild.sh writes a shell script on Windows too, with a note.",
+ "about": "A resin lid on a base, side by side, its lip in the pocket of the base, and a knob in a hole of the lid; millimetres. The report has only goal and do, so every part is sized, in resin, the default of the process. script-name: rebuild.sh writes a shell script on Windows too, with a note. create-materials: true: the knob has a render material, which Rhino tells the AI, and every list the run writes declares its material and gives it to its layer.",
  "code": 0,
  "calls": 3,
  "order": "1. parts/base.3dm (resin), 2. parts/lid.3dm (resin), 3. parts/knob.3dm (resin)",
@@ -21,9 +21,23 @@
   ["knob.md", "3-knob.md", "parts/knob.3dm"]
  ],
  "recordLines": ["\n- script: rebuild.sh\n"],
+ "listLines": [
+  ["base.md", "\n- materials:\n  - Resin\n    - color: #4a6fa5\n"],
+  ["base.md", "\n- LayerMaterial: Resin\n"],
+  ["lid.md", "\n- LayerMaterial: Resin\n"],
+  ["knob.md", "\n- materials:\n  - Red Resin\n    - color: #c04040\n"],
+  ["knob.md", "\n- LayerMaterial: Red Resin\n"]
+ ],
+ "promptLines": [
+  [1, "\n<materials_guide>\n# Materials\n"],
+  [1, "\nRender materials: none.\n"],
+  [3, "\nRender materials: 1, as the model has them now.\n- \"Red Resin\": color #c04040, metallic 0, roughness 0.6, opacity 1, ior 1.52, clearcoat 0, emission #000000\n- the layer \"Knob\" has \"Red Resin\"\n"],
+  [3, "\n\nMaterials: wanted. Declare them in the # Document block and set them, as the materials guide says.\n\nAnswer with the tags of the guide"]
+ ],
  "there": ["rebuild.sh"],
  "dryLines": [
   "Sized:    every part of assembly.3dm (3 placed parts), each in resin (the default of resin),",
+  "Materials: yes, prompts/materials.md is sent with every entry (from the report)",
   "Script:   <built>/rebuild.sh (from the report, line 8): a shell script for sh",
   "It is written anyway, though this machine runs batch files."
  ],

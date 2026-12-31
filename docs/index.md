@@ -12,7 +12,9 @@ on a header reach every part below it. Write the list in a file or in the
 plugin's dockable panel, run it, and the parts appear on their layers. Select
 existing objects and the plugin writes the list for you. A part can also be a
 file you already have: an `Import` line brings a Rhino model, a mesh, a STEP
-file or another list into the model as a block and places it.
+file or another list into the model as a block and places it. A list can also
+declare render materials and set them on its layers and parts, so the model
+looks like the thing it shows.
 
 ## Getting Started
 

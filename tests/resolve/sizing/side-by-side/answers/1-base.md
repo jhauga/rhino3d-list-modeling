@@ -11,12 +11,17 @@ The base is the outer part the lid sits on; the lid carries the fit of its lip, 
 - FileName: base
 - layers:
   - Base: #4a6fa5
+- materials:
+  - Resin
+    - color: #4a6fa5
+    - roughness: 0.6
 
 # Element: BooleanDifference
 
 ## Base
 
 - LayerName: Base
+- LayerMaterial: Resin
 - width: 60
 - height: 40
 - depth: 20

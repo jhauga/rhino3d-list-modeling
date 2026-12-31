@@ -10,6 +10,9 @@ import {
   EXAMPLE_FILES,
   FIT_TEXT_FILE,
   MADE_BY_LINES,
+  MATERIALS_EXAMPLE_FILE,
+  MATERIALS_LINES,
+  MATERIALS_TEXT_FILE,
   TOOL_DIR,
   buildPrompt,
   buildRepairPrompt,
@@ -316,6 +319,7 @@ test('the description of the person is in the prompt word for word, with the rul
     prompt.endsWith(
       `<description_from_the_person>\nDescription from the person\n\n${description}\n</description_from_the_person>\n\n` +
         'The sizes and facts in that description win over what a picture seems to show.\n\n' +
+        `${MATERIALS_LINES.none}\n\n` +
         `${CLOSING_LINE}\n`,
     ),
   );
@@ -329,6 +333,7 @@ test('without a description the prompt says so and leaves the rule out', (t) => 
     assert.ok(
       prompt.endsWith(
         '<description_from_the_person>\nDescription from the person\n\nThe person gave no description. Work from the inputs alone.\n</description_from_the_person>\n\n' +
+          `${MATERIALS_LINES.none}\n\n` +
           `${CLOSING_LINE}\n`,
       ),
     );
@@ -501,14 +506,14 @@ test('a printed run says how after the description, in the first prompt and in a
   for (const [process, line] of [['fdm', 'Made by: FDM printing'], ['resin', 'Made by: resin printing']]) {
     assert.equal(MADE_BY_LINES[process], line);
     const prompt = buildPrompt({ reference, staging, description: 'A plate.', process });
-    assert.ok(prompt.includes(`</description_from_the_person>\n\nThe sizes and facts in that description win over what a picture seems to show.\n\n${line}\n\n${CLOSING_LINE}\n`), process);
+    assert.ok(prompt.includes(`</description_from_the_person>\n\nThe sizes and facts in that description win over what a picture seems to show.\n\n${line}\n\n${MATERIALS_LINES.none}\n\n${CLOSING_LINE}\n`), process);
 
     const repair = buildRepairPrompt({ reference, staging, description: 'A plate.', process, list: '# Element: Plate\n', report: ['error, line 1: Cannot read it.'] });
-    assert.ok(repair.includes(`win over what a picture seems to show.\n\n${line}\n\n<list_to_correct>\n`), `${process}, repair`);
+    assert.ok(repair.includes(`win over what a picture seems to show.\n\n${line}\n\n${MATERIALS_LINES.none}\n\n<list_to_correct>\n`), `${process}, repair`);
 
     // Without a description the line still follows.
     const bare = buildPrompt({ reference, staging, description: '', process });
-    assert.ok(bare.includes(`Work from the inputs alone.\n</description_from_the_person>\n\n${line}\n\n${CLOSING_LINE}\n`), `${process}, no description`);
+    assert.ok(bare.includes(`Work from the inputs alone.\n</description_from_the_person>\n\n${line}\n\n${MATERIALS_LINES.none}\n\n${CLOSING_LINE}\n`), `${process}, no description`);
   }
   for (const process of [undefined, 'none']) {
     assert.doesNotMatch(buildPrompt({ reference, staging, description: 'A plate.', process }), /Made by:/, String(process));
@@ -518,7 +523,9 @@ test('a printed run says how after the description, in the first prompt and in a
 test('a run without a process and without Assemble builds the prompt it built before, byte for byte', (t) => {
   const { toolDir } = sampleRepository(t);
   const { staging } = stageSamples(t, ['top.png']);
-  // What 0.0.0-alpha.3.1.0 built from this sample repository, for a file that is attached.
+  // What 0.0.0-alpha.3.1.0 built from this sample repository, for a file that is attached,
+  // with the one line every prompt has had since 0.0.0-alpha.3.7.0: the reference describes
+  // render materials, so a run that asks for none says so.
   const before = [
     '<guide>', '# Guide', '', 'Write a list.', '</guide>', '',
     '<syntax_reference>', '# List Syntax', '', '- key: value', '</syntax_reference>', '',
@@ -530,6 +537,7 @@ test('a run without a process and without Assemble builds the prompt it built be
     'Input 1: "top.png", a PNG picture.', '  File: input-1.png', '</inputs>', '',
     '<description_from_the_person>', 'Description from the person', '', 'A plate, 5 thick.', '</description_from_the_person>', '',
     'The sizes and facts in that description win over what a picture seems to show.', '',
+    'Materials: none. Do not declare or set a material.', '',
     'Return the list and nothing else: no sentence before it, no sentence after it, no code fence around it.', '',
   ].join('\n');
 

@@ -47,6 +47,10 @@ namespace ListModeling.Syntax.Tests
     [InlineData("set_layer", StepKind.ChangeLayer)]
     [InlineData("delete", StepKind.Delete)]
     [InlineData("Delete", StepKind.Delete)]
+    [InlineData("setMaterial", StepKind.SetMaterial)]
+    [InlineData("set material", StepKind.SetMaterial)]
+    [InlineData("Set-Material", StepKind.SetMaterial)]
+    [InlineData("SET_MATERIAL", StepKind.SetMaterial)]
     public void EveryStepWordReadsInAnySpelling(string word, StepKind kind)
     {
       // Two actions lines make the header a sequence whatever the word is.
@@ -346,6 +350,7 @@ namespace ListModeling.Syntax.Tests
     [InlineData("- actions: deselectAll\n- deselect:\n", "'deselect' needs a value, the objects to deselect.")]
     [InlineData("- actions: booleanDifference\n", "'booleanDifference' needs a value, the solids to cut with.")]
     [InlineData("- actions: changeLayer\n", "'changeLayer' needs a value, the layer to move to.")]
+    [InlineData("- actions: setMaterial\n", "'setMaterial' needs a value, the material to set.")]
     [InlineData("- actions: deselectAll\n- actions: extrude\n", "'extrude' needs a value or a depth, the distance to extrude.")]
     [InlineData("- actions: offset\n- value: wide\n", "cannot read the distance 'wide' for 'offset'")]
     [InlineData("- actions: offset\n- value: 2 - 2\n", "'offset' needs a distance other than zero.")]
@@ -392,6 +397,7 @@ namespace ListModeling.Syntax.Tests
     [InlineData("booleandiference", "booleanDifference")]
     [InlineData("extrud", "extrude")]
     [InlineData("chnageLayer", "changeLayer")]
+    [InlineData("setMatrial", "setMaterial")]
     public void AMisspelledActionGetsTheClosestWord(string word, string suggestion)
     {
       Assert.Equal(suggestion, StepWords.Closest(word));

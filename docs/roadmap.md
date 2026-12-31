@@ -9,7 +9,7 @@ Until then, the plugin is developed against one complete model, the
 electronics module in `tests/progress.3dm`. Each release adds the syntax that
 the module's next parts need.
 
-## Current state: 0.0.0-alpha.3.6.0
+## Current state: 0.0.0-alpha.3.7.0
 
 The simple use case works end to end: a list of rectangular, round, elliptic
 or polygonal parts with an orientation, dimensions, a position and an action
@@ -176,6 +176,22 @@ dated `.backup` folder. Three test kits in the resolve suite run the loop in
 Rhino, run the script and open the assembly again; on a real assembly of seven
 parts the loop took Rhino about eight minutes. See
 [resolve.md](resolve.md#getting-printed-parts-ready).
+
+The fourteenth alpha gives a model its look. A list declares render materials
+in its `# Document` block, each by a color and a few values or as a Rhino
+material file, and the plugin makes them when the list runs, with or without
+a window. `LayerMaterial` beside `LayerName` gives a layer its material, and
+`set-material` gives one to what a part builds, or as a step to what is
+selected. The list checker reports the materials a list declares and where
+it sets them, and looks for material files on the disk. With
+`create-materials: true` in a `prompt.md` or in an assembly report, or
+`--create-materials`, the three AI jobs write lists that declare and set
+their materials: the AI gets one more text and one more example,
+`examples/lamp-base.md`, the check asks that every material that is set is
+declared, and a resolve run tells the AI the materials each part has now.
+Without the setting the AI is told to write no material. The text has not
+been tried with a real AI tool yet. See [syntax.md](syntax.md#materials) and
+[list-from-image.md](list-from-image.md#materials).
 
 The Assembly Report feature (`--assembly-report` and `--resolve`) is a work in
 progress (WIP). It does not yet work well enough to rely on: a run on a real

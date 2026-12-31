@@ -13,7 +13,7 @@
 import path from 'node:path';
 
 import { REPORT_FILE_NAME, checkOutputs, checkWrites, findBase, findPaths, parseReport, problemLines, scriptPath } from './assemblyReport.mjs';
-import { checkList, locateChecker } from './check.mjs';
+import { checkList, judgeMaterials, locateChecker } from './check.mjs';
 import { USAGE } from './cli.mjs';
 import { EXIT, ToolError, runError, usageError } from './errors.mjs';
 import { loadRhino3dm, readAssemblyLinks } from './prepare/model3dm.mjs';
@@ -186,7 +186,7 @@ A resolve run reads every list with the parser before Rhino builds it.`);
   if (signIn.known && !signIn.signedIn) {
     throw runError(`${adapter.name} is not signed in, so it cannot write the lists. Nothing was started.\n${signIn.help}`);
   }
-  run.reference = loadResolveReference({ fs: io.fs, toolDir: io.toolDir });
+  run.reference = loadResolveReference({ fs: io.fs, toolDir: io.toolDir, materials: settings.createMaterials });
   // A size loop stages the 3d-printing skill for the AI; a copy without it stops here.
   if (sizing) skillTexts(run);
 
@@ -810,7 +810,11 @@ async function resolveEntry(entry, record, done, run) {
     const measured = plan.surveyParts.filter((file) => exists(file, io.fs));
     say(`Rhino measures the assembly and ${measured.length === 1 ? '1 part' : `${measured.length} parts`}, and builds the list each part starts from.`);
     const survey = await sendToRhino(
-      { kind: 'survey', assembly, parts: measured, lists, coverage: true, coverageFolder: paths.join(builtFolder, 'coverage'), views: { folder: staging, master: exists(entry.masterPath, io.fs) ? entry.masterPath : null } },
+      {
+        kind: 'survey', assembly, parts: measured, lists, coverage: true, coverageFolder: paths.join(builtFolder, 'coverage'), views: { folder: staging, master: exists(entry.masterPath, io.fs) ? entry.masterPath : null },
+        // Only a run that makes render materials asks which ones each part has.
+        ...(settings.createMaterials ? { materials: true } : {}),
+      },
       'measure the models and build their lists',
       run,
     );
@@ -1056,14 +1060,17 @@ async function checkAnswer(taken, { entry, attempt, plan, builtFolder, staging, 
   const notFound = /^Import: "(.+)" was not found\.$/;
   for (const list of taken.lists) {
     const base = importBase(list.part, run);
-    const check = await checkList(list.text, run.checker, { startProgram: io.startProgram, env: io.env, platform: io.platform }, { baseFolder: base });
-    if (!check.ok) throw new Halt(`${check.note} A resolve run cannot go on without the checker.`);
+    const read = await checkList(list.text, run.checker, { startProgram: io.startProgram, env: io.env, platform: io.platform }, { baseFolder: base });
+    if (!read.ok) throw new Halt(`${read.note} A resolve run cannot go on without the checker.`);
+    // With create-materials, a list also owes the materials it sets, as in a List From Image run.
+    const check = run.settings.createMaterials ? judgeMaterials(read) : read;
     const errors = check.errors.filter((error) => {
       const missing = notFound.exec(error.message);
       return !(missing && drawn.has(fileKey(missing[1], run)));
     });
     if (errors.length > 0) {
-      const described = errors.map((error) => `- line ${error.line}: ${error.message}${missingFileHint(notFound.exec(error.message)?.[1], list.part, { survey, plan }, run)}`);
+      // A finding of the whole list, such as one that declares no material, has no line.
+      const described = errors.map((error) => `- ${error.line > 0 ? `line ${error.line}: ` : ''}${error.message}${missingFileHint(notFound.exec(error.message)?.[1], list.part, { survey, plan }, run)}`);
       problems.push(`The parser found ${errors.length === 1 ? 'an error' : `${errors.length} errors`} in the list of ${show(list.part)}:\n${described.join('\n')}`);
     }
   }
@@ -1677,7 +1684,8 @@ function unique(files, { io, paths }) {
  * @param {string} sources.reportFile for messages
  * @param {(name: string) => string | null} sources.findProgram
  * @returns {{ aiTool: object, model: object, effort: object, timeoutSeconds: number, timeoutSource: string,
- *   process: string, processSource: string, repairRounds: number, repairRoundsSource: string, notes: string[] }}
+ *   process: string, processSource: string, createMaterials: boolean, createMaterialsSource: string,
+ *   repairRounds: number, repairRoundsSource: string, notes: string[] }}
  *   `aiTool`, `model` and `effort` are each `{ value, source }`; a source is flag, report, saved or default
  */
 export function settle({ flags, report, saved, reportFile, findProgram }) {
@@ -1734,6 +1742,12 @@ export function settle({ flags, report, saved, reportFile, findProgram }) {
     how = { value: name, source: 'report' };
   }
 
+  // The option turns render materials on for one run and wins over the report's line, whose
+  // word `parseReport` read (a word it cannot read is a problem of the report).
+  let createMaterials = { value: false, source: 'default' };
+  if (flags.createMaterials === true) createMaterials = { value: true, source: 'flag' };
+  else if (report.createMaterials?.on !== undefined) createMaterials = { value: report.createMaterials.on, source: 'report' };
+
   return {
     aiTool,
     model,
@@ -1742,6 +1756,8 @@ export function settle({ flags, report, saved, reportFile, findProgram }) {
     timeoutSource: timeout.source,
     process: how.value,
     processSource: how.source,
+    createMaterials: createMaterials.value,
+    createMaterialsSource: createMaterials.source,
     repairRounds: flags.repairRounds ?? DEFAULTS.resolveRepairRounds,
     repairRoundsSource: flags.repairRounds === undefined ? 'default' : 'flag',
     notes,
@@ -1869,6 +1885,7 @@ function dryRunText(run) {
     `Repair:   ${settings.repairRounds} ${settings.repairRounds === 1 ? 'round' : 'rounds'} (${sourceWords(settings.repairRoundsSource)}): lists that fail a check go back to the AI that often; an answer that gave up, once, for another way`,
     `Process:  ${settings.process} (${sourceWords(settings.processSource)})`,
     'Fit text: yes, prompts/fit.md is sent with every entry',
+    `Materials: ${settings.createMaterials ? `yes, prompts/materials.md is sent with every entry (${sourceWords(settings.createMaterialsSource)})` : 'no'}`,
     run.checker.ok
       ? `Checker:  ${run.checker.dll}, reads every list before Rhino builds it`
       : `Checker:  not ready: ${run.checker.reason}. A real run stops before anything is started. Build it with: ${run.checker.build}`,
@@ -1922,7 +1939,7 @@ function dryRunText(run) {
     const retry = fate.fate === 'retry' ? retryContext(fate.found, { reportFolder: baseOf(read), fs: io.fs, paths }) : null;
     const prompt = buildResolvePrompt({
       retry: retry && { ...retry, pictureFiles: retry.pictures.map((picture) => ({ file: show(picture.source), words: picture.words })), changes: undefined },
-      reference: loadResolveReference({ fs: io.fs, toolDir: io.toolDir }),
+      reference: loadResolveReference({ fs: io.fs, toolDir: io.toolDir, materials: settings.createMaterials }),
       reportFolder: baseOf(read),
       report: { fileName: paths.basename(read.file), text: read.text },
       entry: firstLeft,
@@ -2251,7 +2268,7 @@ function locateReport(written, io, paths) {
 
 const HOW_TO_MAKE_ONE = `Make one with: ${USAGE.assemblyReport}`;
 
-// Everything but the choice of the AI, the limits, --close and --dry-run belongs to another job.
+// Everything but the choice of the AI, the limits, --create-materials, --close and --dry-run belongs to another job.
 function refuseOtherOptions(flags) {
   const others = [];
   if (flags.images.length > 0) others.push(flags.images.length === 1 ? 'an image' : 'images');
@@ -2265,7 +2282,7 @@ function refuseOtherOptions(flags) {
   const named = others.length === 1 ? others[0] : `${others.slice(0, -1).join(', ')} and ${others.at(-1)}`;
   throw usageError(
     `--resolve does not go with ${named}.\n` +
-      'It takes a folder or a report file, and beside it only --ai-tool, --model, --effort, --timeout, --process, --repair-rounds, --close and --dry-run.\n' +
+      'It takes a folder or a report file, and beside it only --ai-tool, --model, --effort, --timeout, --process, --create-materials, --repair-rounds, --close and --dry-run.\n' +
       `Usage: ${USAGE.resolve}`,
   );
 }

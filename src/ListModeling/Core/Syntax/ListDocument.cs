@@ -167,10 +167,87 @@ namespace ListModeling.Core.Syntax
     public List<DocumentLayer> Children { get; } = new List<DocumentLayer>();
   }
 
+  /// <summary>One value a list can give a material: its key, and what a value of it may be.</summary>
+  public sealed class MaterialValue
+  {
+    internal MaterialValue(string key, bool isColor, double min, double max)
+    {
+      Key = key;
+      IsColor = isColor;
+      Min = min;
+      Max = max;
+    }
+
+    /// <summary>The key as a list writes it, which is also its normalized form.</summary>
+    public string Key { get; }
+    /// <summary>True for a color, in any form LayerColor accepts; false for a number.</summary>
+    public bool IsColor { get; }
+    /// <summary>A number's range, ends included. A number outside it is moved to the nearest end.</summary>
+    public double Min { get; }
+    public double Max { get; }
+
+    /// <summary>
+    /// Every value of a material, in the order the writer writes them. This table alone says
+    /// what a key under a material means; the runner gives each key its name in Rhino.
+    /// </summary>
+    public static readonly IReadOnlyList<MaterialValue> Table = new[]
+    {
+      new MaterialValue("color", true, 0, 0),
+      new MaterialValue("metallic", false, 0, 1),
+      new MaterialValue("roughness", false, 0, 1),
+      new MaterialValue("opacity", false, 0, 1),
+      new MaterialValue("ior", false, 1, double.PositiveInfinity),
+      new MaterialValue("clearcoat", false, 0, 1),
+      new MaterialValue("emission", true, 0, 0),
+    };
+  }
+
+  /// <summary>
+  /// One material of a document block's materials tree: a name, and either the values that
+  /// describe it or the file it is loaded from. A value that is not written keeps Rhino's
+  /// default.
+  /// </summary>
+  public sealed class DocumentMaterial
+  {
+    public DocumentMaterial(string name, int line)
+    {
+      Name = name;
+      Line = line;
+    }
+
+    /// <summary>The name as written, trimmed and without quotes around it. Names are compared without regard to case.</summary>
+    public string Name { get; }
+    /// <summary>The line that first declared the material.</summary>
+    public int Line { get; }
+
+    /// <summary>The colors written, by MaterialValue key, as text in any form LayerColor accepts.</summary>
+    public Dictionary<string, string> Colors { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    /// <summary>The numbers written, by MaterialValue key, each inside its range.</summary>
+    public Dictionary<string, double> Numbers { get; } = new Dictionary<string, double>(StringComparer.Ordinal);
+
+    /// <summary>The ".rmtl" file the material is loaded from, as written and without quotes; null when it is described by values.</summary>
+    public string File { get; set; }
+    /// <summary>The line that names the file; 0 when there is none.</summary>
+    public int FileLine { get; set; }
+
+    /// <summary>Lines under the material the parser did not recognize, kept so the writer can round-trip them.</summary>
+    public List<KeyValuePair<string, string>> Extra { get; } = new List<KeyValuePair<string, string>>();
+
+    public bool HasValues => Colors.Count > 0 || Numbers.Count > 0;
+
+    /// <summary>True for a path that names a material file: it ends in ".rmtl", in any letter case.</summary>
+    public static bool IsFile(string path)
+      => ImportFiles.FileName(path).EndsWith(".rmtl", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>How material names are compared: without regard to case and to spaces around them.</summary>
+    public static bool SameName(string a, string b)
+      => string.Equals((a ?? string.Empty).Trim(), (b ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
+  }
+
   /// <summary>
   /// What a "# Document" block says about the whole list: the unit of numbers written
   /// without one, the absolute tolerance the run works at, the name of the model the list
-  /// builds, and the layers to make first.
+  /// builds, the layers to make first, and the materials to make.
   /// </summary>
   public sealed class DocumentSettings
   {
@@ -191,6 +268,13 @@ namespace ListModeling.Core.Syntax
 
     /// <summary>The layer tree, top level first, in the order written.</summary>
     public List<DocumentLayer> Layers { get; } = new List<DocumentLayer>();
+
+    /// <summary>The materials the list declares, in the order written, each name once.</summary>
+    public List<DocumentMaterial> Materials { get; } = new List<DocumentMaterial>();
+
+    /// <summary>The declared material of a name; null when the list declares none of that name.</summary>
+    public DocumentMaterial FindMaterial(string name)
+      => Materials.FirstOrDefault(m => DocumentMaterial.SameName(m.Name, name));
 
     /// <summary>Lines of the block the parser did not recognize, kept so the writer can round-trip them.</summary>
     public List<KeyValuePair<string, string>> Extra { get; } = new List<KeyValuePair<string, string>>();
@@ -416,6 +500,23 @@ namespace ListModeling.Core.Syntax
     /// <summary>Layer name, or a nested layer path joined with "::" (Rhino's separator).</summary>
     public string LayerName { get; set; }
     public string LayerColor { get; set; }
+
+    /// <summary>
+    /// The material a "LayerMaterial" line gives the layer LayerName names; null when not
+    /// written, and when there is no LayerName for it.
+    /// </summary>
+    public string LayerMaterial { get; set; }
+    /// <summary>The line of the "LayerMaterial" line that gave LayerMaterial; 0 for none.</summary>
+    public int LayerMaterialLine { get; set; }
+
+    /// <summary>
+    /// The material a "set-material" line gives every object the part adds to the model;
+    /// null when not written. Always null for a sequence, where the line is a step.
+    /// </summary>
+    public string Material { get; set; }
+    /// <summary>The line of the "set-material" line that gave Material; 0 for none.</summary>
+    public int MaterialLine { get; set; }
+
     public Orientation Orientation { get; set; } = Orientation.Top;
     public PartShape Shape { get; set; } = PartShape.Rectangle;
     /// <summary>True when the list named the shape; a bare "radius" then does not imply a circle.</summary>
@@ -674,6 +775,10 @@ namespace ListModeling.Core.Syntax
         GroupIndex = GroupIndex,
         LayerName = LayerName,
         LayerColor = LayerColor,
+        LayerMaterial = LayerMaterial,
+        LayerMaterialLine = LayerMaterialLine,
+        Material = Material,
+        MaterialLine = MaterialLine,
         Orientation = Orientation,
         Shape = Shape,
         ShapeSet = ShapeSet,

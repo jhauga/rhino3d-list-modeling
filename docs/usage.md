@@ -317,6 +317,13 @@ so construction curves and cutters that steps used up are left out. It counts
 as changed only objects that were in the model before the run and that the
 run edited, moved to another layer or removed.
 
+A list that declares or sets a material (see [Materials](syntax.md#materials))
+adds a line to the summary, `Materials made: 2`, with the number of materials
+the run made, and a line `Materials already in the model: 1` when it used any
+that were there. The summary of every other list has neither line. A material
+is looked up by its name before it is made, so running a list again makes no
+second one. A saved model keeps only the materials a layer or an object uses.
+
 A run keeps its own selection and starts with it empty. When a list uses
 `select`, `deselect` or `deselectAll`, the viewport shows what the list left
 selected when the run ends; a list without them leaves the viewport's
@@ -344,14 +351,18 @@ selection alone.
   arithmetic are a file feature.
 - The Steps route does not prompt for fillets, chamfers, pipes, squares,
   outlines from points, rounded corners, revolves, helixes, inlays, several
-  positions, world coordinates, through cuts, `select` or the document block;
-  write those in a list and run it from a file or the panel.
+  positions, world coordinates, through cuts, `select`, materials or the
+  document block; write those in a list and run it from a file or the panel.
 - Lists the plugin writes, from GenerateFromSelection or the Steps route,
   spell every part out in full: containers, repeated headers and group
   references are not kept, and positions are written as `position` and
   `offset`. GenerateFromSelection writes rectangles even when the sides are
   equal, and describes outer extents only: it does not recognize outlines,
-  revolved solids, helixes, chamfers or inlays, and writes no document block.
+  revolved solids, helixes, chamfers or inlays, and writes no document block
+  and no material.
+- A material a list makes from values is a Physically Based material without
+  textures. A material file brings whatever Rhino saved in it. A layer of the
+  `layers` tree takes no material there.
 - GenerateFromSelection writes numbers in the document's units. Appending its
   output to a list whose document block names other `units` reads them in those
   units, so keep generated parts in a list without a `units` line.

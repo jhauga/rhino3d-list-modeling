@@ -112,8 +112,7 @@ namespace ListModeling.Core.Runtime
       foreach (var copy in CopiesOf(part))
       {
         var transform = ImportTransform(copy, block.Box.Center, out place);
-        var attributes = new ObjectAttributes { LayerIndex = layer, Name = part.Name };
-        var id = _doc.Objects.AddInstanceObject(block.Index, transform, attributes);
+        var id = _doc.Objects.AddInstanceObject(block.Index, transform, Attributes(part, layer, report));
         if (id == Guid.Empty)
         {
           report.Errors.Add($"{label}: Rhino refused the block instance of \"{fileName}\".");

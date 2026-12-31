@@ -171,8 +171,8 @@ namespace ListModeling.Core.Runtime
       report.AddDiagnostics(list.Diagnostics);
       ApplySettings(list.Settings, report);
 
-      // A list may only declare layers; anything else without an element builds nothing.
-      if (list.Elements.Count == 0 && list.Settings.Layers.Count == 0)
+      // A list may only declare layers or materials; anything else without an element builds nothing.
+      if (list.Elements.Count == 0 && list.Settings.Layers.Count == 0 && list.Settings.Materials.Count == 0)
       {
         report.Errors.Add("No '# Element:' headers found; nothing to build.");
         return false;
@@ -180,10 +180,12 @@ namespace ListModeling.Core.Runtime
       return true;
     }
 
-    /// <summary>What every run builds: the declared layers, the curves pipes may follow, then each element.</summary>
+    /// <summary>What every run builds: the declared layers and materials, the curves pipes may follow, then each element.</summary>
     void Build(ListDocument list, RunReport report, Dictionary<string, List<Guid>> groups)
     {
+      report.HasMaterials = list.Settings.Materials.Count > 0 || MaterialCheck.Uses(list).Count > 0;
       BuildDeclaredLayers(list.Settings, report);
+      BuildDeclaredMaterials(list.Settings, report);
       BuildCurvesFirst(list, report);
       foreach (var element in list.Elements)
         RunElement(element, report, groups);
@@ -772,6 +774,10 @@ namespace ListModeling.Core.Runtime
       }
 
       _usedSelection = true;
+      // A select part builds no layer of its own: its layer takes its material here.
+      if (part.LayerMaterial != null)
+        ResolveLayer(part, report);
+      var material = PartMaterial(part, report);
       bool readBefore = false;
       foreach (var id in found)
       {
@@ -786,6 +792,15 @@ namespace ListModeling.Core.Runtime
         {
           readBefore = true;
           continue;
+        }
+
+        // The material a header above gives goes onto the solid as it is read, so the
+        // pieces of a cut carry it with the rest of its attributes.
+        if (material != null)
+        {
+          if (!GiveMaterial(id, material, report))
+            report.Errors.Add($"Part '{part.DisplayName}' (line {part.Line}): Rhino refused to set the material of '{ObjectLabel(id)}'.");
+          obj = _doc.Objects.FindId(id);
         }
 
         // Edge blocks act on the solid as it stands, before the element's booleans; this
@@ -1202,7 +1217,7 @@ namespace ListModeling.Core.Runtime
         return;
       }
 
-      var id = _doc.Objects.AddBrep(brep, Attributes(built));
+      var id = _doc.Objects.AddBrep(brep, Attributes(built.Part, built.LayerIndex, report));
       if (id == Guid.Empty)
       {
         report.Errors.Add($"Part '{built.Part.DisplayName}' (line {built.Part.Line}): Rhino refused the solid.");
@@ -1247,7 +1262,7 @@ namespace ListModeling.Core.Runtime
 
     void AddCurve(Built built, RunReport report, Dictionary<string, List<Guid>> groups)
     {
-      var id = _doc.Objects.AddCurve(built.Profile, Attributes(built));
+      var id = _doc.Objects.AddCurve(built.Profile, Attributes(built.Part, built.LayerIndex, report));
       if (id == Guid.Empty)
       {
         report.Errors.Add($"Part '{built.Part.DisplayName}' (line {built.Part.Line}): Rhino refused the curve.");
@@ -1257,9 +1272,6 @@ namespace ListModeling.Core.Runtime
       Own(built.Part, id);
       Remember(groups, built.Part, id);
     }
-
-    static ObjectAttributes Attributes(Built built)
-      => new ObjectAttributes { LayerIndex = built.LayerIndex, Name = built.Part.Name };
 
     static void Remember(Dictionary<string, List<Guid>> groups, Part part, Guid id)
     {
@@ -1293,10 +1305,14 @@ namespace ListModeling.Core.Runtime
     /// Layer by name, created on demand with the part's color. A missing or empty name
     /// means the current layer. A "Parent::Child" path finds or creates every level, and
     /// only the last level takes the color. An unreadable color falls back to the layer
-    /// default.
+    /// default. The layer takes the part's LayerMaterial, whether or not it was there.
     /// </summary>
     int ResolveLayer(Part part, RunReport report)
-      => ResolveLayer(part.LayerName, part.LayerColor, part, report);
+    {
+      int index = ResolveLayer(part.LayerName, part.LayerColor, part, report);
+      SetLayerMaterial(part, report);
+      return index;
+    }
 
     /// <summary>The same for a layer a step names, colored with the header's LayerColor when it is created.</summary>
     int ResolveLayer(string layerName, string layerColor, Part part, RunReport report)

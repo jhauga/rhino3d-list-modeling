@@ -13,12 +13,17 @@ The lid's lip is the pocket's exact size; in resin a sliding fit needs about 0.1
 - FileName: lid
 - layers:
   - Lid: #a5a5a5
+- materials:
+  - Resin
+    - color: #a5a5a5
+    - roughness: 0.6
 
 # Element: BooleanDifference
 
 ## Plate
 
 - LayerName: Lid
+- LayerMaterial: Resin
 - width: 60
 - height: 40
 - depth: 8
@@ -39,6 +44,7 @@ The lid's lip is the pocket's exact size; in resin a sliding fit needs about 0.1
 ## Lip
 
 - LayerName: Lid
+- LayerMaterial: Resin
 - width: 39.8
 - height: 19.8
 - depth: 2

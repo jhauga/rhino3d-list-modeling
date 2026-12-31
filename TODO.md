@@ -65,7 +65,7 @@ pickers cannot be scripted.
   - From: Packaging and Release
 - [ ] Coordinate the sibling `rhino3d-markdown-notes` export feature against docs/compatibility.md
   - From: Packaging and Release
-- [ ] Try the build of 0.0.0-alpha.3.6.0 on the branch `main`, then commit, push and release it
+- [ ] Try the build of 0.0.0-alpha.3.7.0 on the branch `main`, then commit, push and release it
 - [ ] Run `listModeling --resolve` in your own example folder with its new report (`do: 3d-printing`, `status: reset`: nothing earlier is there to archive; three size steps), then run the script it writes and check the printed fits by hand
 - [ ] Try the `.sh` script a resolve run writes on Linux or macOS; only Git Bash on Windows has run one
 - [ ] At the end of a resolve run, double-click a linked part of the assembly in the new Rhino and check that it opens with no "File type not supported" window
@@ -93,6 +93,14 @@ pickers cannot be scripted.
 - [ ] Mark an entry user-resolved: true in a record and check that the report marks it resolved by hand
 - [ ] Read the ported 3d-printing skill and the new changing-solids reference, and correct anything that does not match your way of working
 - [ ] Change the line of your own report that names a thread plug-in, now that runs follow the 3d-printing skill
+- [ ] Look at a model built from `examples/lamp-base.md` in the Rendered view: the steel, the red plastic and the clear lens
+- [ ] Verify by hand that one undo after a run takes the materials the run made away with everything else
+- [ ] Try `create-materials: true` with a real AI tool on a picture of your own, and say whether the materials it chooses are the ones you would choose
+- [ ] Try `create-materials: true` in an assembly report with a real AI tool, on a part that has render materials and on one that has none, and check that the lists keep the first and give the second one that suits it
+- [ ] Look at a part placed with `Import` beside its file: the placed part shows the materials of its file, and a `set-material` on the `Import` changes nothing you can see
+- [ ] Save a model with a material that nothing uses from Rhino's own window and open it again: a scripted save drops such a material, and a save by hand was not tried
+- [ ] Load a `.rmtl` file that carries a picture (a texture) through a list's `materials` tree; only files without one were tried
+- [ ] Decide after a try: whether a prompt without `create-materials` should carry the line "Materials: none", and whether a resolve run should leave it out when a starting list has materials (it does now, so those materials are kept)
 
 ## Found Issues
 
@@ -123,6 +131,9 @@ Next version: patch.
 - [ ] A resolve prompt gives each placed part the box of everything in its file, while an `Import` centers a part on the box of its solids and surfaces, so the AI cannot work out the exact center: in a run of the electronics example the assembly list put the LCD 0.05 in to the right of where it was, and an earlier try put the buck converter into the ESP32. Give the center an `Import` uses in the assembly section
 - [ ] Pasting an assembly list into the assembly after deleting everything leaves the old linked block definitions, so the new ones are named `lcd.3dm (2)` and so on (the docs say to run `Purge`); have the list replace a definition of the same file
 - [ ] A resolve run offers no frozen copy for an object that the starting list does not build when the part has many of it under one layer and name, such as the 96 connectors of a prototype board or the four BoltGen screws of the example's mount, so the AI has to draw every one again or name them as left out
+- [ ] A material file that is well formed and of a known kind, and that Rhino still cannot load, opens Rhino's error box, which waits for a person; the runner reads a `.rmtl` first and refuses what is not a material file, and no call was found that loads one without that box
+- [ ] A written list drops a `set-material` that a header above gives to a select part or to an `Import` read as solids: written under the part's own header the line would be read as a step
+- [ ] In an element with a `union` part, every kept solid takes the first part's material, as it takes that part's layer and name
 - [ ] A peg in a through hole counts as only partly inside the part around it (lid around knob 0.36 in the `side-by-side` size kit): of the rays from its side, those along its axis miss. The size order still comes out right there, by volume; a deep peg in a shallow plate could be sized before the plate
 
 ## Improvements
@@ -166,6 +177,9 @@ Next version: minor.
 - [ ] Pick layers or named objects of an imported model, instead of the whole file
 - [ ] `scale` and `mirror` for an import
 - [ ] `GenerateFromSelection` writes `Import` for a block instance that a list placed
+- [ ] GenerateFromSelection writes the render materials of its objects and layers: a `materials` tree, `LayerMaterial` and `set-material`
+- [ ] Steps route: a prompt for a layer's material
+- [ ] A material for a layer of the `layers` tree of the document block
 
 ## New Ideas
 
@@ -196,6 +210,8 @@ Next version: minor.
 - [ ] `position` of an import measured from another import (`on: Shelf`, `beside: Bracket`), so an assembly needs fewer typed numbers
 - [ ] A `clearance` property that grows a cutter by a gap on each side, so a fit is written once (`clearance: 0.2mm`)
 - [ ] A teardrop shape for holes that run along the width or height axis
+- [ ] Textures in a material that a list makes from values (a picture for the color, a bump)
+- [ ] Material kinds other than Physically Based made from values (Plastic, Metal, Glass, Paint)
 
 ## List From Image
 
@@ -247,6 +263,9 @@ Next version: minor.
 - [ ] Resolve: change a part that was built from a list by changing its list, so the list and the model stay one
 - [ ] Resolve: one command that copies an assembly and its linked parts into a folder and points the links at the copies
 - [ ] Resolve: try the texts the AI gets with a real AI tool and teach them from what its scripts get wrong; they were written without one
+- [ ] Assemble: tell the AI the render materials of each part that is a Rhino model; the summary of a model names layers and colors today
+- [ ] Resolve: compare the render materials of a built list with those of its part; with `create-materials` the checks still measure shapes only
+- [ ] Teach `prompts/materials.md` from real runs; it was written without one
 
 ## Documentation
 
@@ -294,6 +313,8 @@ each one is queued with `- From: version.control = null`.
 - [ ] A millimeter run of the progress list
 - [ ] Verify `GenerateFromSelection` on meshes and on rotated geometry
 - [ ] The Save As window driven by UI automation, so the name in its box is tested and not only seen
+- [ ] The on-request `image` suite with `create-materials: true`: a live case whose list is checked for its materials and built
+- [ ] A resolve survey, in a real Rhino, of a part with a render material that is not Physically Based; only the stand-in for Rhino answers one today
 - [ ] A linked model that changes on disk between two runs of a list
 - [ ] An import in a millimeter model and in an inch model, for every kind of file
 - [ ] The on-request `image` suite for an assembly: the three live cases, checked and built

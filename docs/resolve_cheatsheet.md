@@ -61,6 +61,7 @@ The last line builds the list checker once; a run needs it.
 | `ai-tool`, `model`, `effort` | left edge | as for every job |
 | `timeout` | left edge | seconds, or `none` (the default) |
 | `process` | left edge | `fdm`, `resin`, `none` |
+| `create-materials` | left edge | `true` has every list declare and set its render materials (how a part looks, not what it is printed from); default `false` |
 | `output` | left edge | the folder for the lists, from `path`; not a file; bullets `<part>.3dm: <list>.md` name a part's list file |
 | `goal` | left edge | what every change keeps true; lines set in under it go on with it; with `do`, bullets `<part>.3dm[: <material>]` are the parts to size |
 | `printed parts` | left edge | bullets `<part>.3dm: <material>`, or on the line with commas, or `none`; under a part: `NOTE:`, `Fits:` (nested parts), `Post Process:` |
@@ -223,12 +224,15 @@ No model is written: no part, no assembly, no backup.
 | Time limit | `--timeout <seconds>` or `none` | `timeout` | `none` |
 | Repair rounds | `--repair-rounds <n>` | none | 3, so four tries |
 | Process | `--process <how>` | `process` | `none`; a new report says `fdm`; threads are chosen as for `fdm` without the line |
+| Render materials | `--create-materials` | `create-materials` | `false`: the AI is told to write no material, and a starting list keeps the ones it has |
 | Output, goal, printed parts | none | `output`, `goal`, `printed parts` | the folder the command is run in; no goal; the AI decides |
 | Close Rhino at the end | `--close` | none | the run's Rhino closes, and a new Rhino opens the assembly or the preview |
 
 A `prompt.md` in the folder is not read. The syntax reference, three example
 lists and the text on fits and fasteners are always sent; the text on
-placing parts when the assembly may change.
+placing parts when the assembly may change. With `create-materials: true`,
+the text on render materials and a fourth example list are sent too, and each
+part's render materials are told with its measurements.
 
 ## How an entry ends
 

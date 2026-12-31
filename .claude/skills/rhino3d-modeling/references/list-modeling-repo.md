@@ -52,13 +52,14 @@ do the same inside Rhino.
 | `tools/listModeling/prompts/assemble*.md` | What the AI is told in an assembly run, by `type` |
 | `tools/listModeling/prompts/fit.md` | What the AI is told about fits and fasteners; its two tables come from this skill's `scripts/fit-calc.mjs` |
 | `tools/listModeling/test/fit.test.mjs` | Fails when a number of `fit.md` differs from `scripts/fit-calc.mjs` |
+| `tools/listModeling/prompts/materials.md` | What the AI is told about render materials; sent only when a run asks for them (`create-materials`) |
 | `tools/listModeling/src/prompt.mjs` | Builds the prompt: which texts, in which order |
 | `tools/listModeling/src/configFolder.mjs` | Reads `prompt.md`; the table of known keys |
 | `tools/listModeling/src/assemble.mjs` | Parts and sketches, list parts, the paths after `Import` |
 | `tools/listModeling/src/prepare/` | Summaries of `.3dm`, mesh, STEP, G-code, SVG and PDF inputs |
 | `tools/listModeling/test/` | The `tool` suite (`node --test`), with a stand-in AI tool |
 | `tools/listCheck/` | The checker: the plugin's parser as a console program |
-| `examples/*.md` | Example lists; `bracket`, `plate-with-feet` and `knob-and-spring` are sent with every run, `assembly` with assembly runs; `fit-coupon` (the coupon of `references/3d-printing-fits.md` section 7) is never sent |
+| `examples/*.md` | Example lists; `bracket`, `plate-with-feet` and `knob-and-spring` are sent with every run, `assembly` with assembly runs, `lamp-base` with runs that ask for materials; `fit-coupon` (the coupon of `references/3d-printing-fits.md` section 7) is never sent |
 | `tests/listModeling/configFiles/` | The `image` suite's config folders, including `ideation` (a slide with 0.008 in per side) and `assemble-model`, `assemble-assembly`, `assemble-both` |
 
 ## 3. Running them
@@ -70,6 +71,7 @@ node tools/listModeling C:\Projects\sample\bracket.png -p "A 3 mm steel bracket,
 node tools/listModeling --config C:\Projects\sample\bracket --dry-run   (shows what would be sent; costs nothing)
 node tools/listModeling --config C:\Projects\sample\shelf --assemble
 node tools/listModeling --config C:\Projects\sample\bracket --process fdm --dry-run   (Fit text: yes)
+node tools/listModeling --config C:\Projects\sample\bracket --create-materials --dry-run   (Materials: yes)
 node tools/listModeling --run C:\Projects\sample\lists\bracket.md
 dotnet build tools/listCheck/ListCheck.csproj -c Release           (once, so lists get checked)
 dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll [--json] <list.md>
@@ -81,6 +83,7 @@ dotnet tools/listCheck/bin/Release/net8.0/ListCheck.dll [--json] <list.md>
 | --- | --- | --- |
 | `ai-tool`, `model`, `effort`, `timeout` | as on the command line | command line flags win over `prompt.md` |
 | `process` | `fdm`, `resin` or `none` (any case); also `--process` | never saved; `fdm` or `resin` sends `prompts/fit.md` and a `Made by:` line after the description; any other value is exit code 2; `--new` writes no `process` line |
+| `create-materials` | `true` or `false` (`yes`, `no`); also `--create-materials` | never saved; `true` sends `prompts/materials.md` and `examples/lamp-base.md`, and the list must declare and set its render materials; any other word is exit code 2; `--new` writes the line, `false` unless the option is given |
 | `image` | a file, a pattern (`img/*.png`) or a folder (`img/`); one per bullet for several | paths start at the config folder; 20 files at most |
 | `output` | a list file, or `stdout` | left out: printed |
 | `prompt` | the description; may continue on indented lines | where sizes, units and fits go |
@@ -98,10 +101,11 @@ The prompt is `prompts/guide.md`, then for an assembly run the
 `prompts/assemble*.md` texts of its `type` (`assemble.md`, then
 `assemble-type-<type>.md`, then `assemble-new-part.md` for `model` and
 `both`, `assemble-placing.md` for `assembly` and `both`), then
-`prompts/fit.md` when the run sends it, then `docs/syntax.md` whole, then
-the example lists, then the inputs and the description, then for `process`
-`fdm` or `resin` the line `Made by: FDM printing` or `Made by: resin
-printing`.
+`prompts/fit.md` when the run sends it, then `prompts/materials.md` when
+the run asks for materials, then `docs/syntax.md` whole, then the example
+lists, then the inputs and the description, then for `process` `fdm` or
+`resin` the line `Made by: FDM printing` or `Made by: resin printing`,
+then one line on materials (see "Render materials" below).
 
 `fit.md` is sent (`sendsFitText` in `src/prompt.mjs`):
 
@@ -150,11 +154,53 @@ Rules for changing these texts:
   `test/fit.test.mjs` fails on any that differs from `scripts/fit-calc.mjs`,
   so change a number in both together, and in the tables of
   `references/3d-printing-fits.md` and `references/fasteners.md`.
-- The prompt is long (about 75,000 characters, 85,000 for Assemble, about
-  3,000 more with `fit.md`). Add short, rule-like text; a table of numbers is
-  better than a paragraph.
+- The prompt is long (about 90,000 characters, 95,000 for Assemble, about
+  9,000 more with `fit.md`, about 4,500 more with `materials.md` and its
+  example). Add short, rule-like text; a table of numbers is better than a
+  paragraph.
 - The AI writes plain ASCII: no plus-minus, degree or multiplication signs,
   no dash but the hyphen. The same holds for every text in this repository.
+
+### Render materials (`create-materials`)
+
+A list can make Rhino render materials and set them (`docs/syntax.md`,
+"Materials"). A render material is how a part looks. It is not a print
+material such as PLA, which `process` and `printed parts` are about.
+
+| Line | Where | What it does |
+| --- | --- | --- |
+| `- materials:` with one nested line for each material | the `# Document` block only | Declares them. A line is a name with nested values (`color`, `metallic`, `roughness`, `opacity`, `ior`, `clearcoat`, `emission`), a name and a color, or a name and a `.rmtl` file. |
+| `- LayerMaterial: <name>` | beside `LayerName`, a shared value | The material of that layer, also when the layer is there already. |
+| `- set-material: <name>` | on a part, a shared value | The material of what the part builds. |
+| `- set-material: <name>` | in a sequence, after `select` | A step (`setMaterial`): the material of what is selected. |
+
+- A material in the model under that name is used and not made twice;
+  written values are set on it again. A material that is not there when it
+  is set is an error of the run, and the part is still built.
+- A saved model keeps only the materials a layer or an object uses.
+- The setting is `create-materials: true` in a `prompt.md` (List From Image
+  and Assemble) or in an `assembly-report.md` (Resolve), or
+  `--create-materials` for one run. It is false unless someone sets it.
+- When it is true: `prompts/materials.md` goes in the tag
+  `materials_guide` after the fit text, `examples/lamp-base.md` follows the
+  other examples, and the line `Materials: wanted. Declare them in the
+  # Document block and set them, as the materials guide says.` follows the
+  description. `judgeMaterials` in `src/check.mjs` adds to the checker's
+  report: no material declared (an error, unless the list holds nothing but
+  `Import` parts), a material set and not declared (an error), a material
+  declared and never set (a warning). Errors start a repair round.
+- When it is false: the one line `Materials: none. Do not declare or set a
+  material.` follows the description, because the syntax reference describes
+  materials in every prompt. A resolve prompt leaves it out when a starting
+  list already has materials, so they are kept.
+- What the text tells the AI: one material for each finish, from values and
+  never from a file; the color from the description, then the picture;
+  typical values by finish; `LayerMaterial` in the defaults of each body's
+  element, `set-material` only for a part of another finish; no material on
+  an `Import`; a printed part is one plastic.
+- `test/materials.test.mjs` fails when `materials.md` puts a term in
+  backticks that `docs/syntax.md` does not hold, or holds a character
+  outside plain ASCII. No real AI tool has read the text yet.
 
 ## 5. Descriptions that get fits right
 
@@ -600,8 +646,12 @@ Read the opening comment first: it names every estimate. Then:
       leads into it before the inner solid.
 - [ ] Fillets are smaller than half the shortest edge, the wall, and any
       `cornerRadius` they run along.
+- [ ] With `create-materials`: every material that is set is declared under
+      `materials` in `# Document`, every declared one is set, each body's
+      layer has a `LayerMaterial`, and no `Import` has a `set-material`.
 - [ ] Then run it (`--run`, or the panel) and look: the checker reads words,
-      only Rhino shows whether a cut worked.
+      only Rhino shows whether a cut worked. Materials show in the Rendered
+      display mode.
 
 A list that parses can still build wrong. The usual one: a hollow body that
 comes out solid because its inner solid was subtracted before the opening
@@ -624,6 +674,9 @@ that leads into it. Move the opening's cutter above the inner solid.
 - Parts that rest on each other meet to the number; parts that go into each
   other get the fit (0.2 mm per side by default, or what the description
   says).
+- A placed part is a block, and the objects in it keep the material settings
+  of their own file. With `create-materials`, only a new part gets
+  materials; a list that only places parts owes none.
 - Known gaps: a `.3dm` with blocks inside is measured too small; a STEP box is
   approximate; a list part's box is the AI's estimate; nothing checks that
   parts do not run into each other. Check the built model with `Intersect` or
@@ -658,7 +711,7 @@ that leads into it. Move the opening's cutter above the inner solid.
 
 ## 10. Resolve: lists for the changes of an assembly report
 
-Written for `0.0.0-alpha.3.6.0`. `listModeling --assembly-report <folder>`
+Written for `0.0.0-alpha.3.7.0`. `listModeling --assembly-report <folder>`
 writes `assembly-report.md` beside an assembly: a person lists, by section,
 each change (`master`, `issue`, `do`, `affected parts`), and for the whole
 report how the parts are made and what they must achieve.
@@ -688,7 +741,8 @@ dotnet build tools/listCheck/ListCheck.csproj -c Release   (once: without the ch
 
 Beside the folder (or the report file), `--resolve` takes only
 `--ai-tool`, `--model`, `--effort`, `--timeout`, `--process`,
-`--repair-rounds` (default 3), `--close` and `--dry-run`. A real run needs
+`--create-materials`, `--repair-rounds` (default 3), `--close` and
+`--dry-run`. A real run needs
 `dotnet` and the built checker, an AI tool that is signed in, and the
 plugin, which the run loads in the Rhino it starts.
 
@@ -699,6 +753,7 @@ plugin, which the run loads in the Rhino it starts.
 | `ai-tool`, `model`, `effort`, `timeout` | the top | as on the command line; a flag wins |
 | `assembly` | the top | the assembly's `.3dm` |
 | `process` | the top | `fdm`, `resin` or `none`; `fdm` and `resin` add a `Made by:` line to the prompt |
+| `create-materials` | the top | `true` or `false` (`yes`, `no`); the option wins; with `true` every list of the run declares and sets its render materials, and Rhino tells the AI the materials each part has now |
 | `output` | the top | the folder the lists go into, from `path`; without it, `path` when the report has a `path` line, else the folder the command is run in; bullets `- <part>.3dm: <list>.md` name a part's list file |
 | `path` | the top | the folder every relative path starts at and the only folder a run writes in (the report aside); default the report's folder |
 | `status` | the top | `reset` (move earlier runs' records, lists and script into `<path>/.archive/`, then `open`), `open` (default), `resolved` (start nothing) |
@@ -732,6 +787,7 @@ plugin, which the run loads in the Rhino it starts.
 | `tools/listModeling/prompts/size.md` | Sent with each size step: read the `3d-printing` skill, who carries a fit, leave-outs |
 | `tools/listModeling/prompts/resolve.md` | What the AI is told: the tags, the starting list, common changes, fits, when to give up |
 | `tools/listModeling/prompts/fit.md` | Sent too: clearances by process and by material (TPU included), fasteners, threads |
+| `tools/listModeling/prompts/materials.md` | Sent with `create-materials`: how to declare and set render materials, and to keep the ones a part has |
 | `tools/listModeling/prompts/assemble-placing.md` | Sent when the assembly may change |
 | `tests/resolve/` | The `resolve` suite: the stand-in parts' lists and report, the stand-in AI's answers in call order and a retry answer, `add-solid.py`, `add-notes.mjs`, `check.mjs`; the size kits in `sizing/` with `run-sizing.mjs`, `check-sizing.mjs` and `open-assembly.py` |
 
@@ -748,8 +804,20 @@ parts), `entry` (with the lists it may write and where a new part goes),
 `starting_lists`, `other_lists` (the lists of other parts, staged as files
 to open), `coverage`, `assembly`, `parts` (as Rhino measured them),
 `views`, `done_in_this_run`; for a retry `earlier_try`, `person_notes`,
-`named_entries` and `changed_since`; the `Made by:` line; and a closing line
-that asks for the tags. `prompts/guide.md` is not sent.
+`named_entries` and `changed_since`; the `Made by:` line; the line on
+materials; and a closing line that asks for the tags. `prompts/guide.md` is
+not sent.
+
+With `create-materials`, `materials_guide` (`materials.md`) follows
+`fit_guide`, `lamp-base` is a fourth `example_list`, the survey request
+carries `materials: true`, and each part of `parts` also tells its render
+materials as the model has them: each with its values when it is Physically
+Based, else its name and type; the layers that have one; and the objects
+that have one of their own. The AI keeps them, and gives a part that has
+none one that suits it (a printed part: one named after its print material).
+The checker's report of each list is judged with `judgeMaterials`. Nothing
+compares the materials of a built list with those of its part: compare and
+placement measure shapes.
 
 A repair round repeats all of it and adds `answer_that_failed` (the answer
 with line numbers) and `what_went_wrong`. After an answer that gave up,

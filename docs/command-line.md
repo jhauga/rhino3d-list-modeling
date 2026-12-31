@@ -110,7 +110,7 @@ What you see in the terminal:
 ```text
 The checker found nothing wrong with the list.
 Starting Rhino (C:\Program Files\Rhino 8\System\Rhino.exe). It builds the list in a new model, which can take a minute.
-Rhino built the list (List Modeling 0.0.0-alpha.3.6.0):
+Rhino built the list (List Modeling 0.0.0-alpha.3.7.0):
   Source: bracket.md
   Objects added: 2
 The model was saved as C:\Projects\sample\lists\bracket.3dm
@@ -334,6 +334,7 @@ command knows a value for are filled in:
 - effort: extra
 - timeout:
 - assemble: false
+- create-materials: false
 - image:
 - output:
 - prompt:
@@ -350,6 +351,10 @@ command knows a value for are filled in:
   hand, and add the lines `type` and `sketch` when you want them:
   [Assemble](assemble.md#the-config-folder-and-its-promptmd) explains the
   three.
+- `create-materials: false` is always written too. Changed to `true`, it
+  asks for a list that also declares render materials and sets them:
+  [Materials](list-from-image.md#materials) explains it. `--create-materials`
+  given with `--new` writes `true`.
 - There is no `process` line. When the parts must fit each other or a
   screw, add `- process: fdm` or `- process: resin` by hand:
   [Parts that must fit](list-from-image.md#parts-that-must-fit) explains it.
@@ -373,6 +378,7 @@ node tools/listModeling --new "steel bracket" -i drawings/bracket-top.png -i dra
 - effort: extra
 - timeout:
 - assemble: false
+- create-materials: false
 - image:
   - "drawings/bracket-top.png"
   - "drawings/bracket-side.png"
@@ -386,6 +392,7 @@ node tools/listModeling --new "steel bracket" -i drawings/bracket-top.png -i dra
 | `-m`, `--model` | `model` |
 | `-e`, `--effort` | `effort`, written as one of `low`, `medium`, `high`, `extra` or `max`. |
 | `--timeout` | `timeout`, as a number of seconds or `none`. |
+| `--create-materials` | `create-materials: true`. Without the option the line says `false`. |
 | `-i`, `--image`, and a path without a flag | One line under `image` for each, exactly as typed. |
 | `-l`, `--list-file` (or `-o`, `--output`) | `output`. `stdout` leaves the line empty, which means the list is printed. |
 | `-p`, `--prompt` | `prompt`. A description of several lines is written on the lines under the key. |
@@ -473,6 +480,7 @@ ones you want:
 | `goal` | What every change must keep true, such as `every printed part fits the parts it touches once printed`. Bullets nested under it go on with it. The AI gets it with each entry. |
 | `printed parts` | The parts that are printed, each in a bullet nested under it as `parts/cover.3dm: tpu`. The materials are `pla`, `petg`, `abs`, `asa`, `tpu`, `nylon` and `resin`. A part that is not named is bought and keeps its true size, and `printed parts: none` says every part is bought. Without the line, the AI decides which parts are bought, and a part a list changes counts as printed in PLA. |
 | `list` | Nested under a master, an affected part or an `add` line: the list that builds that part, as a path from the folder of the report. The part starts from it in place of the list its model carries. |
+| `create-materials` | `true` has every list of a run declare render materials and set them on its layers and parts. A render material is how a part looks in Rhino, not what it is printed from. Without the line it is `false`. See [Render materials](resolve.md#render-materials). |
 
 [The report](resolve.md#the-report) on the Resolve page says what an entry
 holds.
@@ -608,7 +616,7 @@ first entry left to do:
 | `Output` | The folder the lists go into, from the report's `output` line or the folder the command is run in, and the rule for their names. |
 | `Goal`, `Printed` | The goal of the report, and the printed parts with their materials. |
 | `lists:`, under each entry | The name each list of the entry would get, with its part. An entry whose affected parts are `unknown` adds a list for any other part the change reaches; a new part named in words gets a list named after the `.3dm` file the AI gives it. |
-| `AI tool`, `Model`, `Effort`, `Timeout`, `Repair`, `Process`, `Fit text` | What the run would use, and where each value comes from. |
+| `AI tool`, `Model`, `Effort`, `Timeout`, `Repair`, `Process`, `Fit text`, `Materials` | What the run would use, and where each value comes from. `Materials` says `yes, prompts/materials.md is sent with every entry`, or `no`. |
 | `Checker` | The checker that reads every list, or that it is not built, with the command that builds it. A real run then stops before anything is started. |
 | `Checks` | Each list is built in Rhino, compared with the part it replaces, and placed among the other parts. A real run also builds the list each part starts from, which a dry run cannot. |
 | `Rhino`, `Command` | The Rhino program, and the command that would start it. |
@@ -652,6 +660,7 @@ fails, and how to try it again.
 | `--close` | With `--run`: close Rhino when the model is saved. With `--resolve`: close Rhino when the last entry is done. |
 | `--timeout <seconds>` | How long one AI call may take. The default is 900, and `none` sets no limit. A `prompt.md` can set it with `timeout`. With `--run`: how long Rhino may take. The default is 300. With `--resolve`: how long each AI call and each wait on Rhino may take. The default is `none`, and a report can set it with `timeout`. |
 | `--process <how>` | How the parts are made: `fdm`, `resin` or `none`. With `fdm` or `resin` the AI also gets a text on fits and fasteners. A `prompt.md` or a report can set it with `process`. A resolve run always sends that text. |
+| `--create-materials` | The list also makes render materials and sets them on its layers and parts. A `prompt.md` or a report can set it with `create-materials: true`. The option turns it on for one run and is never saved. With `--resolve`: every list the run writes does, and the AI is told the render materials each part has now. A dry run shows `Materials: yes` or `Materials: no`. |
 | `--no-check` | Do not check the list with the parser. Not with `--resolve`, which checks every list. |
 | `--repair-rounds <n>` | How often a list with errors goes back to the AI. The default is 1. With `--resolve`: how often lists that failed their checks go back. The default is 3. |
 | `--dry-run` | Print what would be sent and the command that would run. Call nothing. With `--resolve`, Rhino is not started either. |
@@ -726,6 +735,15 @@ Whether the run sends `prompts/fit.md` is decided by `sendsFitText` of
 `src/prompt.mjs`; [For developers](list-from-image.md#for-developers) on the
 List From Image page has the prompt order.
 
+`--create-materials` takes no value; `flags.createMaterials` is there only
+when the option was given. `resolveRequest` puts it over the
+`create-materials` line of the `prompt.md` and returns `createMaterials`
+(`false` by default) with `createMaterialsSource`. A resolve run settles the
+same option against the line of the report in `settle` of
+`src/resolveReport.mjs`. `--new` writes it into the new `prompt.md`.
+Given with no image and no config folder, or beside `--run` or
+`--assembly-report`, it is a wrong call, as the other options of a run are.
+
 `--assemble` is no job of its own: it is the run that makes a list, with
 `src/assemble.mjs` deciding what each file is. The option names a folder or
 stands alone, and `parseArgs` has no option whose value may be left out. So a
@@ -756,12 +774,19 @@ names, and without `--base` at the folder of the list file. A list on standard
 input without `--base` has no folder: its relative paths are not looked for,
 and one info line says so.
 
+A material file (`.rmtl`) that a list names under `materials` is looked for
+the same way (`Core/Syntax/MaterialCheck.cs`), and a missing one is an error.
+The checker only looks for the file. Whether Rhino can load it shows when the
+list runs.
+
 With `--json` the report is one object:
 
 ```text
 { "file": "shelf-assembly.md", "errors": 0, "warnings": 0, "infos": 0, "fileName": null, "diagnostics": [],
   "elements": 1, "parts": 2,
-  "imports": [ { "line": 9, "header": "Shelf", "path": "parts/shelf.3dm", "kind": "model", "resolved": "<full path>", "found": true } ] }
+  "imports": [ { "line": 9, "header": "Shelf", "path": "parts/shelf.3dm", "kind": "model", "resolved": "<full path>", "found": true } ],
+  "materials": [ { "line": 5, "name": "Oak", "file": "finishes/oak.rmtl", "resolved": "<full path>", "found": true } ],
+  "materialUses": [ { "line": 10, "header": "Shelf", "name": "Oak", "on": "layer", "declared": true } ] }
 ```
 
 | Member | Holds |
@@ -770,6 +795,8 @@ With `--json` the report is one object:
 | `fileName` | The model the list names with `FileName`, ending in `.3dm`, or `null`. |
 | `elements`, `parts` | How many elements the list has, and how many parts they hold. Import parts and sequences are counted. |
 | `imports` | One entry for each part that imports a file: the `line` of its `Import` line, its `header`, the `path` as written, the `kind` (`model`, `mesh`, `step`, `list`, or `null` for an ending that cannot be imported), the full path as `resolved` (or `null`), and `found` (`true`, `false`, or `null` when the file was not looked for). |
+| `materials` | One entry for each material the list declares: the `line` of its line, its `name`, the `file` as written (or `null` for a material made from values), the full path as `resolved` (or `null`), and `found` (`true`, `false`, or `null` when there is no file or it was not looked for). |
+| `materialUses` | One entry for each place a material is set, for each part it reaches: the `line` of the `LayerMaterial` or `set-material` line, the `header` of the part, the `name` of the material, `on` (`layer` or `objects`), and `declared` (whether the list declares that material). |
 
 `--file-name` reads no list: it prints `{"fileName":"bracket.3dm"}` for a
 name, or `{"problem":"..."}` with exit code 1 for one that cannot be a file
@@ -784,6 +811,13 @@ Who calls it, in `src/check.mjs`:
 | An assembly run, for a part that is a list | `checkListFile` | The checker reads the file itself, so a list that imports itself is found. |
 | An assembly run, for the answer | `checkList` without a folder | The answer names parts by file name. The command judges those names itself (`judgeImports`), then writes the path of each part in their place (`resolveImports`): relative to the folder of the list file, or the full path when the list is printed or the part is on another drive. |
 | A resolve run, for each list of an answer | `checkList` with `baseFolder`, the output folder | The lists are written there, so their `Import` paths start there. An `Import` of a part that has no model yet, only a list of this run, is not counted as missing: the checks import the model built from that list in its place. |
+
+When a run asks for materials, `judgeMaterials` of `src/check.mjs` adds to
+what the checker says, from `materials` and `materialUses`: an error for a
+list that declares no material (unless it holds nothing but `Import` parts),
+an error for each material that is set and not declared, and a warning for
+each material that is declared and never set. The run that makes a list, an
+assembly run and a resolve run all use it.
 
 ### How `--run` starts Rhino
 
@@ -823,7 +857,7 @@ error. It writes the report beside its name and renames it, so the command
 never reads half a file:
 
 ```text
-{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.6.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
+{ "done": true, "pluginFound": true, "pluginVersion": "0.0.0-alpha.3.7.0", "ran": true, "summary": "...", "saved": true, "model": "<full path>", "problem": "" }
 ```
 
 The command looks for the report until it is there, until Rhino has ended
@@ -896,7 +930,7 @@ and renamed, so neither side reads half a file.
 
 | Request | Fields | What the script does | Reply |
 | --- | --- | --- | --- |
-| `survey` | `assembly`, `parts`, `lists` (the text and folder of each list the report names, by part), `coverage`, `coverageFolder`, `views` (`folder`, `master`) | Opens the assembly and each part with no window (`RhinoDoc.OpenHeadless`) and describes them. Each part gets the list it starts from: the one the request gives, else the one its model carries. With `coverage`, that list is built into a model of its own in `coverageFolder` and compared with the part, as `compare` does. For the views it opens the assembly and the master in the window, captures them shaded, and leaves an empty document behind. | `assembly` (`units`, `tolerance`, `placements` with `block`, `file`, `linked`, `layer`, `name`, `xform`, `box`, its own objects, and its `list`), `parts` (`units`, `tolerance`, `layers`, `objects` (at most 60), `count`, `solids`, `list` with its `source` (`report`, `embedded` or `none`) and `text`, and `coverage` with `build` and `compare`), `views`, `viewProblem`, `times` |
+| `survey` | `assembly`, `parts`, `lists` (the text and folder of each list the report names, by part), `coverage`, `coverageFolder`, `views` (`folder`, `master`), and `materials` (`true`, only in a run that asks for materials) | Opens the assembly and each part with no window (`RhinoDoc.OpenHeadless`) and describes them. Each part gets the list it starts from: the one the request gives, else the one its model carries. With `coverage`, that list is built into a model of its own in `coverageFolder` and compared with the part, as `compare` does. For the views it opens the assembly and the master in the window, captures them shaded, and leaves an empty document behind. | `assembly` (`units`, `tolerance`, `placements` with `block`, `file`, `linked`, `layer`, `name`, `xform`, `box`, its own objects, and its `list`), `parts` (`units`, `tolerance`, `layers`, `objects` (at most 60), `count`, `solids`, `list` with its `source` (`report`, `embedded` or `none`) and `text`, and `coverage` with `build` and `compare`; with `materials` in the request also `materials`: its `list` (each render material's `name` and `type`, and for a Physically Based one its `values`), its `layers` (`path`, `material`) and its `objects` that have a material of their own (`layer`, `name`, `material`)), `views`, `viewProblem`, `times` |
 | `build` | `items`, each with `name`, `text`, `baseFolder`, `out`, and `like` (a model whose units and tolerance it takes) or `units` | Builds each list in a new model with no window (`RhinoDoc.CreateHeadless`), gives that model the list, and writes it to `out`. | `built`, one for each item: `errors`, `warnings`, `messages`, `objects`, `otherObjects`, `units`, `tolerance`, `written`, `seconds` |
 | `compare` | `pairs`, each with `part`, `built`, and `limits` when they differ from the default | Pairs the objects of the two models by layer and name, then by the nearest center, and measures each pair: how far apart their boxes, their volumes and their surfaces are. By default an object is the same within 2 x the part's tolerance for its extents, 1 percent for its volume and 0.1 mm for its surfaces. | `compared`, one for each pair: `units`, `limits`, `counts`, and `objects`, each `same`, `different` (with `extents`, `volumeChange` and `surface`), `not built` or `extra` |
 | `place` | `assembly`, or `assemblyList` (`text`, `baseFolder`, `like`, `out`); `swap` (a part and the built model that takes its place), `add`, `measure`, `measureAll`, `pairs` (only these pairs of files are measured), `leaveOut` (a part and the names or layers of its objects to leave out), `fits` (`line`, `a`, `b`, `kind`, `amount`); `baseline` for the parts as they are before the change | Places the parts as the assembly or the built assembly list does, with the built models swapped in and new parts added where they were drawn. Measures each overlap between a part it measures and a part near it (or only the `pairs`), and the narrowest gap, or the deepest overlap, of each fit, without the objects left out. | `units`, `tolerance`, `margin`, `placed`, `overlaps` (`a`, `b`, `gap`, `at`, `overlap`), `fits` (with `gap`, `at`, `found`), `leftOut` (how many objects each word took out), `pairsMeasured`, `assemblyList` (what its build said), `times`, `timings` |
@@ -966,9 +1000,10 @@ stand-in that reads the request and writes a report. A variable of its own,
 `plugin-missing`, `old-plugin`, `run-errors`, `save-failed`, `script-failed`,
 `saved-no-file`, `bad-report`, `no-report` or `never`. The questions are
 answered through `overrides.ask`. `test/newFolder.test.mjs` covers `--new`,
-`test/expandImages.test.mjs` covers patterns and folders as images, and
+`test/expandImages.test.mjs` covers patterns and folders as images,
 `test/assemble.test.mjs` covers an assembly run, from the switch to the paths
-in the list.
+in the list, and `test/materials.test.mjs` covers `create-materials` in the
+run that makes a list and in an assembly run.
 
 `--resolve` has a stand-in of its own, `test/fakes/fake-rhino-resolve.mjs`,
 which reads the session, says it is ready and answers each request.
@@ -979,6 +1014,9 @@ request takes the first word left that is meant for its kind: `survey` or
 for the parts placed together; and for any kind `driver-error`, `no-reply`,
 `end` or `bad-reply`. As a first word, `not-ready` or `end-at-start`. A
 request with no word left gets the answer that passes.
+`_LIST_MODELING_FAKE_RHINO_MATERIALS` names a JSON file with the render
+materials every part tells in a survey that asks for them; without it a part
+tells none.
 `test/resolveRun.test.mjs` runs whole resolve runs against it and the
 stand-in AI, and `test/resolveRetry.test.mjs` runs whole runs over the
 record of an earlier run and the notes a person wrote in it.

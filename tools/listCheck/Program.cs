@@ -26,13 +26,21 @@ namespace ListModeling.ListCheck
   /// line, its header, the path as written, the kind of file ("model", "mesh", "step",
   /// "list", or null for an ending that cannot be imported), the full path ("resolved",
   /// or null) and whether the file is there ("found": true, false, or null when it was
-  /// not looked for).
+  /// not looked for). It holds "materials" too: one entry for each material the list
+  /// declares, with its line, its name, the material file as written ("file", or null for
+  /// a material described by values), the full path ("resolved", or null) and whether the
+  /// file is there ("found": true, false, or null when it was not looked for). And
+  /// "materialUses": one entry for each place a material is set, with its line, the
+  /// header, the name of the material, what it is set on ("on": "objects" or "layer") and
+  /// whether the list declares it ("declared").
   ///
   /// The files a list imports are looked for on the disk: a file that is missing is an
   /// error, and a list that is imported is read and checked too. A relative path starts
   /// at the folder --base names, and without --base at the folder of the list file. A
   /// list on standard input without --base has no folder, so its relative paths are not
-  /// checked, and one info line says so.
+  /// checked, and one info line says so. A material file is looked for the same way,
+  /// from the same folder; it is not opened, so whether Rhino can load it shows when the
+  /// list is run.
   ///
   /// Exit code: 0 the list has no error, 1 it has errors, 2 it could not be read or the
   /// call was wrong.
@@ -100,9 +108,11 @@ namespace ListModeling.ListCheck
 
       ListDocument document = ListParser.Parse(text);
       ImportCheckResult imports = ImportCheck.Check(document, baseFolder, new ImportDisk(), listPath);
+      MaterialCheckResult materials = MaterialCheck.Check(document, baseFolder, new ImportDisk());
 
-      // What the parser says, and what the look at the imported files adds, by line.
-      List<Diagnostic> diagnostics = document.Diagnostics.Concat(imports.Diagnostics).OrderBy(d => d.Line).ToList();
+      // What the parser says, and what the look at the imported and material files adds, by line.
+      List<Diagnostic> diagnostics = document.Diagnostics.Concat(imports.Diagnostics).Concat(materials.Diagnostics)
+        .OrderBy(d => d.Line).ToList();
       int errors = diagnostics.Count(d => d.Level == DiagnosticLevel.Error);
       int warnings = diagnostics.Count(d => d.Level == DiagnosticLevel.Warning);
       int infos = diagnostics.Count(d => d.Level == DiagnosticLevel.Info);
@@ -128,6 +138,22 @@ namespace ListModeling.ListCheck
             resolved = entry.Resolved,
             found = entry.Found,
           }),
+          materials = materials.Entries.Select(entry => new
+          {
+            line = Math.Max(entry.Line, 0),
+            name = entry.Name,
+            file = entry.File,
+            resolved = entry.Resolved,
+            found = entry.Found,
+          }),
+          materialUses = materials.Uses.Select(use => new
+          {
+            line = Math.Max(use.Line, 0),
+            header = use.Header,
+            name = use.Name,
+            on = use.On,
+            declared = use.Declared,
+          }),
         };
         Console.Out.WriteLine(JsonSerializer.Serialize(report));
       }
@@ -147,8 +173,8 @@ namespace ListModeling.ListCheck
       "ListCheck [--json] [--base <folder>] <file>   reads a list with the List Modeling parser and prints its diagnostics\n" +
       "ListCheck [--json] [--base <folder>] -        the same, with the list on standard input\n" +
       "ListCheck --file-name <text>                  prints the model a name stands for, as JSON; reads no list\n" +
-      "--base names the folder where the relative Import paths of the list start. Without it that is\n" +
-      "the folder of the list file, and a list on standard input has none.\n" +
+      "--base names the folder where the relative Import paths and material file paths of the list\n" +
+      "start. Without it that is the folder of the list file, and a list on standard input has none.\n" +
       "Exit code: 0 no error, 1 errors (or a name that cannot be used), 2 the list could not be read.";
 
     // What a name stands for under the rules of the FileName line, as one line of JSON.

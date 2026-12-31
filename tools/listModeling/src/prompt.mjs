@@ -1,5 +1,6 @@
 // Builds the text that is sent to the AI tool: the guide, the syntax reference, three
-// example lists, the inputs of this run and the person's description.
+// example lists, the inputs of this run and the person's description. A run that asks for
+// render materials adds the text on materials and an example list that has them.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,22 @@ export const ASSEMBLE_TEXTS = Object.freeze({
 
 /** The text on fits and fasteners. It follows the texts of an assembly run, or the guide. */
 export const FIT_TEXT_FILE = 'fit.md';
+
+/** The text on render materials. It follows the text on fits, in a run that asks for materials. */
+export const MATERIALS_TEXT_FILE = 'materials.md';
+
+/** The example list with materials. It follows the other examples in a run that asks for materials. */
+export const MATERIALS_EXAMPLE_FILE = 'lamp-base.md';
+
+/**
+ * The line after the description that says whether the list makes render materials. Every
+ * prompt has one of the two: the syntax reference describes materials in every run, so a
+ * run that wants none says so.
+ */
+export const MATERIALS_LINES = Object.freeze({
+  wanted: 'Materials: wanted. Declare them in the # Document block and set them, as the materials guide says.',
+  none: 'Materials: none. Do not declare or set a material.',
+});
 
 /** The line after the description that says how the parts are made, by `process`. */
 export const MADE_BY_LINES = Object.freeze({
@@ -94,17 +111,21 @@ export const HOW_FILES_ARRIVE = {
  *
  * An assembly run reads more: the texts of its `type`, which follow the guide, and for a
  * run that places parts the example list that imports. A run that sends the text on fits
- * and fasteners (see `sendsFitText`) reads it as `fit`. Any other run reads what it always
- * read, and its reference has neither `assemble` nor `fit`.
+ * and fasteners (see `sendsFitText`) reads it as `fit`. A run that asks for render materials
+ * reads the text on materials as `materials`, and the example list with materials after the
+ * other examples. Any other run reads what it always read, and its reference has none of
+ * `assemble`, `fit` and `materials`.
  *
  * @param {object} machine
  * @param {{ readFileSync: Function }} machine.fs
  * @param {string} [machine.toolDir] the tool's folder; the repository is two folders up
  * @param {'model' | 'assembly' | 'both'} [machine.assemble] the `type` of an assembly run
  * @param {boolean} [machine.fit] true to read the text on fits and fasteners
- * @returns {{ guide: string, syntax: string, examples: Array<{ name: string, text: string }>, assemble?: string, fit?: string }}
+ * @param {boolean} [machine.materials] true to read the text on render materials and its example
+ * @returns {{ guide: string, syntax: string, examples: Array<{ name: string, text: string }>, assemble?: string, fit?: string,
+ *   materials?: string }}
  */
-export function loadReference({ fs, toolDir = TOOL_DIR, assemble, fit = false }) {
+export function loadReference({ fs, toolDir = TOOL_DIR, assemble, fit = false, materials = false }) {
   const repository = path.resolve(toolDir, '..', '..');
   const read = (file, what) => {
     try {
@@ -116,7 +137,11 @@ export function loadReference({ fs, toolDir = TOOL_DIR, assemble, fit = false })
       );
     }
   };
-  const examples = assemble === 'assembly' || assemble === 'both' ? [...EXAMPLE_FILES, ASSEMBLY_EXAMPLE_FILE] : EXAMPLE_FILES;
+  const examples = [
+    ...EXAMPLE_FILES,
+    ...(assemble === 'assembly' || assemble === 'both' ? [ASSEMBLY_EXAMPLE_FILE] : []),
+    ...(materials ? [MATERIALS_EXAMPLE_FILE] : []),
+  ];
   return {
     guide: read(path.join(toolDir, 'prompts', 'guide.md'), 'The guide for the AI'),
     ...(assemble === undefined
@@ -127,6 +152,9 @@ export function loadReference({ fs, toolDir = TOOL_DIR, assemble, fit = false })
             .join('\n\n'),
         }),
     ...(fit ? { fit: read(path.join(toolDir, 'prompts', FIT_TEXT_FILE), 'The text on fits and fasteners').replace(/\s+$/, '') } : {}),
+    ...(materials
+      ? { materials: read(path.join(toolDir, 'prompts', MATERIALS_TEXT_FILE), 'The text on render materials').replace(/\s+$/, '') }
+      : {}),
     syntax: read(path.join(repository, 'docs', 'syntax.md'), 'The syntax reference'),
     examples: examples.map((name) => ({
       name,
@@ -140,8 +168,9 @@ export function loadReference({ fs, toolDir = TOOL_DIR, assemble, fit = false })
  *
  * Its parts, in order: the guide, the whole syntax reference, the example lists, the
  * inputs with the files to open and the text made from them, the person's description
- * word for word, the line that says how the parts are made when they are printed, and the
- * closing line.
+ * word for word, the line that says how the parts are made when they are printed, the line
+ * that says whether the list makes render materials, and the closing line. A reference that
+ * was read with the text on materials (see `loadReference`) makes it a run that wants them.
  *
  * @param {object} parts
  * @param {ReturnType<typeof loadReference>} parts.reference
@@ -159,7 +188,7 @@ export function buildPrompt({ reference, staging, description, files = 'open', p
   const sections = [
     referenceSections(reference),
     filesSection(reference, staging, files),
-    descriptionSection(description, process),
+    descriptionSection(description, process, reference.materials !== undefined),
     CLOSING_LINE,
   ];
   return `${sections.join('\n\n')}\n`;
@@ -189,7 +218,7 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
   const sections = [
     referenceSections(reference),
     filesSection(reference, staging, files),
-    descriptionSection(description, process),
+    descriptionSection(description, process, reference.materials !== undefined),
     wrap(
       'list_to_correct',
       'List to correct\n\n' +
@@ -206,7 +235,8 @@ export function buildRepairPrompt({ reference, staging, description, files = 'op
  * The parts of a prompt that are the same in every run: the guide, the reference and the
  * examples, each inside a tag of its own. In an assembly run the texts of its `type`
  * stand between the guide and the reference, and the text on fits and fasteners, when it
- * is sent, comes after them, so that its numbers are the last ones read.
+ * is sent, comes after them, so that its numbers are the last ones read. The text on
+ * render materials, when it is sent, follows the text on fits.
  *
  * @param {ReturnType<typeof loadReference>} reference
  * @returns {string}
@@ -216,6 +246,7 @@ export function referenceSections(reference) {
     wrap('guide', reference.guide),
     ...(reference.assemble === undefined ? [] : [wrap('assemble_guide', reference.assemble)]),
     ...(reference.fit === undefined ? [] : [wrap('fit_guide', reference.fit)]),
+    ...(reference.materials === undefined ? [] : [wrap('materials_guide', reference.materials)]),
     wrap('syntax_reference', reference.syntax),
     ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
   ].join('\n\n');
@@ -352,8 +383,8 @@ function describeInput(input) {
 }
 
 // The description, and after it the line that says how the parts are made when they are
-// printed. Without a process the section is what it always was.
-function descriptionSection(description, process) {
+// printed, and the line that says whether render materials are wanted.
+function descriptionSection(description, process, materials) {
   const madeBy = MADE_BY_LINES[process];
   const text = tidy(description).trim();
   const sections =
@@ -364,6 +395,7 @@ function descriptionSection(description, process) {
           'The sizes and facts in that description win over what a picture seems to show.',
         ];
   if (madeBy !== undefined) sections.push(madeBy);
+  sections.push(materials ? MATERIALS_LINES.wanted : MATERIALS_LINES.none);
   return sections.join('\n\n');
 }
 

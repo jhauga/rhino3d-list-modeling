@@ -32,6 +32,8 @@ const KEYS = new Map([
   ['sketch', 'sketches'],
   ['sketches', 'sketches'],
   ['type', 'type'],
+  // Whether the list also makes render materials and sets them: true or false.
+  ['creatematerials', 'createMaterials'],
 ]);
 
 /**
@@ -103,9 +105,10 @@ export function htmlComment(lineText) {
  *   value of nothing but quoted names and commas is several paths. `sketch` takes paths
  *   the same way.
  * - `prompt` goes on over the lines nested or indented under it.
- * - `assemble`, `type`, `timeout` and `process` are returned in lower case as written.
- *   Whether they can be used is decided where a run is put together. `timeout` is a number
- *   of seconds or the word none; `process` is fdm, resin or none.
+ * - `assemble`, `type`, `timeout`, `process` and `create-materials` are returned in lower
+ *   case as written. Whether they can be used is decided where a run is put together.
+ *   `timeout` is a number of seconds or the word none; `process` is fdm, resin or none;
+ *   `create-materials` is true or false.
  *
  * Paths are returned as written. `readConfigFolder` makes them complete. A key that is not
  * written is not among the values.
@@ -113,7 +116,7 @@ export function htmlComment(lineText) {
  * @param {string} text
  * @returns {{
  *   values: { aiTool?: string, model?: string, effort?: string, images?: string[], output?: string, prompt?: string,
- *     timeout?: string, assemble?: string, sketches?: string[], type?: string, process?: string },
+ *     timeout?: string, assemble?: string, sketches?: string[], type?: string, process?: string, createMaterials?: string },
  *   notes: string[],
  * }}
  */
@@ -209,8 +212,10 @@ export function parsePromptFile(text) {
  * @param {string} [option] the option that named the folder, for a message: --config or --assemble
  * @returns {{ file: string, folder: string, notes: string[],
  *   config: { aiTool?: string, model?: string, effort?: string, images: string[], imagesWritten: string[], output?: string, prompt?: string,
- *     timeout?: string, process?: string, assemble?: string, type?: string, sketches?: string[], sketchesWritten?: string[] } }}
- *   `timeout`, `process`, `assemble`, `type` and the two sketch lists are there only when the prompt.md has their lines
+ *     timeout?: string, process?: string, createMaterials?: string, assemble?: string, type?: string, sketches?: string[],
+ *     sketchesWritten?: string[] } }}
+ *   `timeout`, `process`, `createMaterials`, `assemble`, `type` and the two sketch lists are there only when the
+ *   prompt.md has their lines
  */
 export function readConfigFolder(written, { fs, cwd, homedir, platform }, option = '--config') {
   const paths = platform === 'win32' ? path.win32 : path.posix;
@@ -258,6 +263,7 @@ export function readConfigFolder(written, { fs, cwd, homedir, platform }, option
       prompt: values.prompt,
       ...(values.timeout === undefined ? {} : { timeout: values.timeout }),
       ...(values.process === undefined ? {} : { process: values.process }),
+      ...(values.createMaterials === undefined ? {} : { createMaterials: values.createMaterials }),
       // The lines of an assembly are passed on only when they are written.
       ...(values.assemble === undefined ? {} : { assemble: values.assemble }),
       ...(values.type === undefined ? {} : { type: values.type }),

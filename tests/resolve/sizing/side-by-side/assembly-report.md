@@ -6,3 +6,4 @@
 - goal: Fit 3d printed assembly
 - script: true
 - script-name: rebuild.sh
+- create-materials: true

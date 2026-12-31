@@ -53,7 +53,7 @@ namespace ListModeling.Core.Syntax
     {
       bool any = settings.Units != LengthUnit.Model || settings.Tolerance.HasValue
         || !string.IsNullOrEmpty(settings.FileName)
-        || settings.Layers.Count > 0 || settings.Extra.Count > 0;
+        || settings.Layers.Count > 0 || settings.Materials.Count > 0 || settings.Extra.Count > 0;
       if (!settings.HasBlock && !any)
         return;
 
@@ -75,8 +75,32 @@ namespace ListModeling.Core.Syntax
         Line(sb, 0, "layers:");
         WriteLayers(sb, settings.Layers, 1);
       }
+      if (settings.Materials.Count > 0)
+      {
+        Line(sb, 0, "materials:");
+        foreach (var material in settings.Materials)
+          WriteMaterial(sb, material);
+      }
       foreach (var extra in settings.Extra)
         Line(sb, 0, extra.Key + ": " + extra.Value);
+    }
+
+    /// <summary>A material: its name, then its file or its values in the table's order, then the lines kept for it.</summary>
+    static void WriteMaterial(StringBuilder sb, DocumentMaterial material)
+    {
+      // A name that holds a colon is quoted, so nothing after the colon reads as its value.
+      Line(sb, 1, material.Name.Contains(":") ? "\"" + material.Name + "\"" : material.Name);
+      if (material.File != null)
+        Line(sb, 2, "file: " + ImportFiles.Quoted(material.File));
+      foreach (var value in MaterialValue.Table)
+      {
+        if (material.Colors.TryGetValue(value.Key, out var color))
+          Line(sb, 2, value.Key + ": " + color);
+        else if (material.Numbers.TryGetValue(value.Key, out var number))
+          Line(sb, 2, value.Key + ": " + number.ToString("0.##########", CultureInfo.InvariantCulture));
+      }
+      foreach (var extra in material.Extra)
+        Line(sb, 2, extra.Key + ": " + extra.Value);
     }
 
     static void WriteLayers(StringBuilder sb, List<DocumentLayer> layers, int level)
@@ -111,6 +135,10 @@ namespace ListModeling.Core.Syntax
       {
         // A select part is the objects it names, those on its layer, or those of its own
         // name, and the edge blocks applied to them; nothing else about it is read.
+        // shortcut: its set-material, which only a header above can give it, is not
+        // written: under its own header the line would be a step and make it a sequence.
+        // Write the header above once the writer keeps containers.
+        WriteLayerMaterial(sb, part);
         var target = part.SelectTarget;
         if (target != null && !target.OwnName && part.Role == PartRole.Keep)
           Line(sb, 0, "select: " + target.Text);
@@ -123,6 +151,7 @@ namespace ListModeling.Core.Syntax
 
       if (!string.IsNullOrEmpty(part.LayerColor))
         Line(sb, 0, "LayerColor: " + part.LayerColor);
+      WriteLayerMaterial(sb, part);
       Line(sb, 0, "orientation: " + part.Orientation.ToString().ToLowerInvariant());
 
       if (part.Generator == PartGenerator.Pipe)
@@ -192,8 +221,16 @@ namespace ListModeling.Core.Syntax
 
       WriteEdgeBlocks(sb, part);
 
+      if (!string.IsNullOrEmpty(part.Material))
+        Line(sb, 0, "set-material: " + part.Material);
       Line(sb, 0, "actions: " + ActionsText(part));
       WriteExtra(sb, part);
+    }
+
+    static void WriteLayerMaterial(StringBuilder sb, Part part)
+    {
+      if (!string.IsNullOrEmpty(part.LayerMaterial))
+        Line(sb, 0, "LayerMaterial: " + part.LayerMaterial);
     }
 
     /// <summary>
@@ -208,6 +245,7 @@ namespace ListModeling.Core.Syntax
         Line(sb, 0, "LayerName: " + LayerText(part.LayerName));
       if (!string.IsNullOrEmpty(part.LayerColor))
         Line(sb, 0, "LayerColor: " + part.LayerColor);
+      WriteLayerMaterial(sb, part);
       if (part.Orientation != Orientation.Top)
         Line(sb, 0, "orientation: " + part.Orientation.ToString().ToLowerInvariant());
       if (part.Positions.Count > 0)
@@ -218,9 +256,12 @@ namespace ListModeling.Core.Syntax
         Line(sb, 0, "offset: " + part.Offset);
       if (part.Rotation.HasValue && part.Rotation.Value != 0)
         Line(sb, 0, "rotation: " + RotationText(part.Rotation.Value));
-      // An import read as solids selects what it brings in.
+      // An import read as solids selects what it brings in. Beside that select a
+      // set-material line would be a step (see the shortcut in WriteProperties).
       if (part.ImportsSolids)
         Line(sb, 0, "actions: select");
+      else if (!string.IsNullOrEmpty(part.Material))
+        Line(sb, 0, "set-material: " + part.Material);
       WriteExtra(sb, part);
     }
 
@@ -239,8 +280,13 @@ namespace ListModeling.Core.Syntax
         Line(sb, 0, "LayerName: " + LayerText(part.LayerName));
       if (!string.IsNullOrEmpty(part.LayerColor))
         Line(sb, 0, "LayerColor: " + part.LayerColor);
+      WriteLayerMaterial(sb, part);
       if (part.Orientation != Orientation.Top)
         Line(sb, 0, "orientation: " + part.Orientation.ToString().ToLowerInvariant());
+
+      // "set-material: name" is a step only beside lines that make the header a sequence
+      // or a select part by themselves; alone it would read back as a part's property.
+      bool besideSteps = part.Steps.Any(s => s.Kind != StepKind.SetMaterial && (s.Kind != StepKind.Extrude || s.Distance.HasValue));
 
       foreach (var step in part.Steps)
       {
@@ -273,6 +319,17 @@ namespace ListModeling.Core.Syntax
             Line(sb, 0, "actions: " + word);
             if (step.LayerPath != null)
               Line(sb, 0, "value: " + step.LayerPath);
+            break;
+
+          case StepKind.SetMaterial:
+            if (step.Material != null && besideSteps)
+              Line(sb, 0, "set-material: " + step.Material);
+            else
+            {
+              Line(sb, 0, "actions: " + word);
+              if (step.Material != null)
+                Line(sb, 0, "value: " + step.Material);
+            }
             break;
 
           case StepKind.Offset:

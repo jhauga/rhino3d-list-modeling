@@ -9,10 +9,12 @@ src/ListModeling/             Plugin source (RhinoCommon, Eto panel)
   Core/Syntax/                Parser, writer, units and colors (no Rhino dependency)
     ImportFiles.cs            Import: the kinds of file, and how a written path becomes a full one
     ImportCheck.cs            Import: looks for the files of a list on the disk, for the checker
+    MaterialCheck.cs          Materials: what a list declares and where it sets them, and its material files on the disk, for the checker
     MeshFile.cs               Reads an .stl or .obj file into plain numbers
     ThreadSizes.cs            The thread line: the ISO and inch sizes a list can name, and their pitches
   Core/Runtime/               Geometry builder and list runner
     ListRunner.Imports.cs     Import: makes the block of a file and places its instances, or reads a model's solids
+    ListRunner.Materials.cs   Materials: makes or finds the declared materials, and sets them on objects and layers
     ThreadBuilder.cs          The thread line: a thread as one closed solid, after the 3d-printing skill's script
   Core/Generate/              List generation from a selection
   Commands/                   ListModeling and ListModelingPanel commands
@@ -28,7 +30,7 @@ tools/listModeling/           Command line tool (Node.js): a list from a picture
   src/resolveSize.mjs         A resolve run with do: 3d-printing: the size order and the text of each size step
   src/resolveArchive.mjs      A resolve run with status: reset: what moves into .archive, and the report's status line
   src/resolveScript.mjs       A resolve run with script: true: the .bat or .sh that rebuilds each part with --run --into
-  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, and for a resolve run how to write the lists of an entry (resolve.md)
+  prompts/                    What the AI is told: the guide, the texts of an assembly run, the text on fits and fasteners, the text on render materials (materials.md), and for a resolve run how to write the lists of an entry (resolve.md)
   rhino/run_list.py           The script that builds a list inside Rhino for --run
   rhino/resolve_report.py     The script inside Rhino for --resolve: measures the parts, builds lists out of sight, compares and places them; changes no model
   rhino/into_list.py          The script inside Rhino for --run --into: builds a list as a model's own list and saves over the model
@@ -79,8 +81,8 @@ starts Rhino with the freshly built binary, and reads the report it writes. The
 UI suite drives the panel by control id, click and keystroke, the way a
 Playwright test drives a page. The run suite calls `listModeling --run` for
 real: the command starts a Rhino of its own, the plugin builds a list in a new
-model, and the model is saved under `tests/artifacts/`. It does so for three
-lists, one of which imports a mesh file.
+model, and the model is saved under `tests/artifacts/`. It does so for four
+lists: one imports a mesh file, and one declares render materials.
 
 Three more suites run only when they are named. `progress` grades the list in
 `tests/progress.md` against the model it is meant to build. `image` has a
@@ -103,6 +105,8 @@ run with `do: 3d-printing` that sizes the printed parts one step at a time,
 checked by `tests/resolve/check-sizing.mjs`, and for two kits the script the
 run wrote, after which `tests/resolve/open-assembly.py` opens the assembly in
 Rhino to see the rebuilt parts where they were, with no `(2)` definitions.
+The `side-by-side` kit runs with `create-materials: true`, and its lists
+and prompts are checked for their render materials.
 It calls no AI and starts Rhino about forty times.
 See
 [tests/README.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/tests/README.md)
@@ -286,3 +290,45 @@ Two more facts the code leans on:
   block. The hidden state of a single object does not come through a link.
 - `doc.Objects.Count` counts the members of block definitions too.
   Enumerating `doc.Objects` does not.
+
+## Materials in Rhino
+
+A list's `materials` tree, `set-material` and `LayerMaterial` are carried
+out in `Core/Runtime/ListRunner.Materials.cs` (see
+[Materials](syntax.md#materials)). As for an import, nothing there may open a
+window. These calls were tried in Rhino 8 and open none, and a model with no
+window takes them as the open model does:
+
+| For | Call |
+| --- | --- |
+| A new material | `RenderContent.Create(doc, ContentUuids.PhysicallyBasedMaterialType)`, cast to `RenderMaterial`. Its name and values are set between `BeginChange(RenderContent.ChangeContexts.Program)` and `EndChange()`. |
+| A value | `SetParameter(name, value)` with a constant of `ParameterNames.PhysicallyBased` (`BaseColor`, `Metallic`, `Roughness`, `Opacity`, `OpacityIor`, `Clearcoat`, `Emission`), a `Color4f` for a color and a `double` for a number. A name typed by hand, such as `"roughness"`, is refused: the real names start with `pbr-`. |
+| A value read back | `material.Fields.GetField(name).ValueAsObject()`, which gives a number or a `Color4f`, in IronPython 2.7 and in Python 3 alike. |
+| A material by its name | A loop over `doc.RenderMaterials`. Rhino allows several materials with one name, so the runner looks a name up itself (`FindMaterial`) before it makes one. |
+| Its kind | `material.TypeId == ContentUuids.PhysicallyBasedMaterialType`; `material.TypeName` for a word to show. |
+| A material from a file | `RenderContent.LoadFromFile(path)`, cast to `RenderMaterial`, then its name, then `doc.RenderMaterials.Add(material)`. The material comes named after the file, so the runner gives it the list's name. |
+| On a layer | `doc.Layers[index].RenderMaterial = material`. No commit call is needed. |
+| On an object | `attributes.RenderMaterial = material`, on new attributes before the object is added, or on a duplicate of an object's attributes given to `doc.Objects.ModifyAttributes`. The object's `MaterialSource` becomes `MaterialFromObject`. |
+
+These open a window, or wait on one, and are never called:
+
+- `RenderMaterial.ImportMaterialAndAssignToLayers`, which never returned in
+  a scripted Rhino.
+- `RenderContent.LoadFromFile` on a file Rhino cannot load: Rhino shows an
+  error box. So the runner reads a `.rmtl` file itself first
+  (`MaterialFileProblem`): it is XML whose `material` element names a type
+  this Rhino has. Only such a file is given to Rhino, and any other is an
+  error line of the run.
+
+Good to know:
+
+- **Rhino checks no value.** It stored a roughness of 5 and took text for a
+  number. The range check of the parser is the only one.
+- **A save keeps only materials that are in use.** A material set on no layer
+  and no object is gone when the saved model is opened again, which is why
+  the parser says so for a material that is declared and never set.
+- **A `.rmtl` file without textures** is XML that holds no user name and no
+  path. A test that needs one makes it in `tests/artifacts/` with
+  `material.SaveToFile(path, RenderContent.EmbedFilesChoice.NeverEmbed)`.
+- **The survey of a resolve run** reads a part's materials with the same
+  calls, in `materials_of` of `tools/listModeling/rhino/resolve_report.py`.

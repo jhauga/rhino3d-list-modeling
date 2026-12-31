@@ -14,7 +14,8 @@ Most needed first. Full version: [Syntax](syntax.md). First time here: the
 - key: value               a property of the header above it
 ```
 
-- Bullets may be `-`, `*` or `+`. Keys ignore case, spaces and underscores.
+- Bullets may be `-`, `*` or `+`. Keys ignore case, spaces, hyphens and
+  underscores.
 - A header with deeper headers under it is a container: it is never built,
   and its properties are defaults for the parts under it.
 - An empty value, `null` or `none` clears a value set by a header above.
@@ -26,6 +27,8 @@ Most needed first. Full version: [Syntax](syntax.md). First time here: the
 | --- | --- | --- |
 | `LayerName` | text, or a nested layer path | current layer |
 | `LayerColor` | a color name, `#hex`, or `r, g, b` | layer default |
+| `LayerMaterial` | the name of a material, for the layer `LayerName` names | none |
+| `set-material` | the name of a material, for what the part builds | none |
 | `orientation` | `top`, `bottom`, `front`, `back`, `right`, `left` | `top` |
 | `shape` | `rectangle`, `square`, `circle`, `ellipse`, `polygon:N`, `hexagon`, `octagon`, `points`, `helix` | `rectangle` |
 | `width`, `height` | number with optional unit | required unless `radius` is given |
@@ -99,6 +102,54 @@ other way.
 | `tolerance` | The absolute tolerance the run works at. The document's own setting is not changed. |
 | `FileName` | The name of the Rhino model the list builds. `bracket` and `bracket.3dm` both name `bracket.3dm`. |
 | `layers` | A tree of nested bullets, one layer each, made before anything is built. |
+| `materials` | A tree of nested bullets, one render material each, made after the layers. |
+
+## Materials
+
+```markdown
+# Document
+
+- materials:
+  - Brushed Steel
+    - color: #b0b5b9
+    - metallic: 1
+    - roughness: 0.35
+  - Red ABS: #c0392b
+
+# Element: Boolean
+
+- LayerName: Foot
+- LayerMaterial: Brushed Steel
+
+## Foot
+
+- radius: 40
+- depth: 12
+
+## Knob
+
+- radius: 8
+- z-position: 12
+- depth: 10
+- set-material: Red ABS
+```
+
+| Write | Does |
+| --- | --- |
+| `- materials:` in `# Document` | Declares render materials, one for each nested line. |
+| `- Red ABS: #c0392b` | A material of that color. |
+| `color`, `metallic`, `roughness`, `opacity`, `ior`, `clearcoat`, `emission` under a material | Its values. Numbers run from 0 to 1; `ior` is 1 or more. |
+| `- Oak: finishes/oak.rmtl` | A material loaded from a Rhino material file. |
+| `- LayerMaterial: <name>` beside `LayerName` | The material of that layer. |
+| `- set-material: <name>` on a part | The material of what the part builds. |
+| `- select: <target>`, then `- set-material: <name>` | A step: the material of what is selected. |
+
+- A material that is in the model under that name is used and not made again.
+  Written values are set on it again.
+- A material that is not in the model when it is set is an error. The part is
+  still built.
+- A saved model keeps only the materials a layer or an object uses.
+- A render material is how a part looks, not what it is printed from.
 
 ## Import
 
@@ -164,3 +215,6 @@ other way.
 | A hexagon | `- radius: 2` and `- shape: hexagon` |
 | A pocket cut down from a top face | `- z-position: 1` and `- depth: -.1` |
 | A layer inside a layer | `- LayerName: Shop::Plate` |
+| A layer in steel | `- LayerName: Foot` and `- LayerMaterial: Brushed Steel` |
+| One part in another material | `- set-material: Red ABS` |
+| A material on what is in the model | `- select: Shop::Feet`, then `- set-material: Black Rubber` |

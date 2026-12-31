@@ -9,7 +9,7 @@ import { test } from 'node:test';
 
 import { parseReport } from '../src/assemblyReport.mjs';
 import { EXIT, ToolError } from '../src/errors.mjs';
-import { EXAMPLE_FILES, FIT_TEXT_FILE } from '../src/prompt.mjs';
+import { EXAMPLE_FILES, FIT_TEXT_FILE, MATERIALS_EXAMPLE_FILE, MATERIALS_LINES, MATERIALS_TEXT_FILE } from '../src/prompt.mjs';
 import {
   FILLED_IN_BY_RHINO,
   IMPORT_PATH_RULE,
@@ -224,7 +224,7 @@ test('the sections of a prompt, each in a tag of its own, in their order', () =>
   assert.deepEqual(tags(prompt), [
     'resolve_guide', 'syntax_reference', 'example_list', 'fit_guide', 'report', 'goal', 'entry', 'starting_lists', 'starting_list', 'coverage', 'assembly', 'parts', 'views',
   ]);
-  assert.ok(prompt.endsWith(`</views>\n\n${RESOLVE_CLOSING_LINE}\n`));
+  assert.ok(prompt.endsWith(`</views>\n\n${MATERIALS_LINES.none}\n\n${RESOLVE_CLOSING_LINE}\n`));
   assert.equal(RESOLVE_CLOSING_LINE, 'Answer with the tags of the guide: <said>, one <list part="..."> for each part you change, <fits> and <hand_steps>; or <cannot>why</cannot>. Nothing outside the tags is read.');
   assert.equal(section(prompt, 'resolve_guide'), '# Resolve\n\nWrite the lists.');
   assert.equal(section(prompt, 'syntax_reference'), '# Syntax\n\nOne line, one value.');
@@ -257,7 +257,7 @@ test('what a run has done already, and how the parts are made, come when there i
     section(later, 'done_in_this_run'),
     'Done earlier in this run\n\nThese entries wrote their lists; the lists above start from them.\n\n- Entry 1 (parts/mount.3dm, "outside walls length"): mount.md, housing.md.',
   );
-  assert.ok(later.endsWith(`</done_in_this_run>\n\nMade by: resin printing\n\n${RESOLVE_CLOSING_LINE}\n`));
+  assert.ok(later.endsWith(`</done_in_this_run>\n\nMade by: resin printing\n\n${MATERIALS_LINES.none}\n\n${RESOLVE_CLOSING_LINE}\n`));
   assert.ok(buildResolvePrompt(partsFor(2, { process: 'fdm' })).includes('\n\nMade by: FDM printing\n\n'));
 });
 
@@ -699,4 +699,120 @@ test("the placing guide of a resolve prompt names a part by the path the assembl
   // A placing text whose rule has changed gets the resolve rule above it.
   assert.match(placingForResolve('# Placing\n\nImport each part.'), /^In this run, the rule for an Import line is:\n\n- `Import: <path>`/);
   assert.match(section(buildResolvePrompt(partsFor(2)), 'placing_guide'), /^In this run, the rule for an Import line is:/);
+});
+
+// ---- render materials --------------------------------------------------------------------------------
+
+const WITH_MATERIALS = { ...REFERENCE, size: '# Size\n\nSize the part.', materials: '# Materials\n\nDeclare them.' };
+
+// The first entry as a step of a size loop.
+function stepFor(more = {}) {
+  const parts = partsFor(1, more);
+  return { ...parts, entry: { ...parts.entry, kind: 'step', step: { number: 1, total: 2, part: { material: 'pla' } }, text: 'Size the mount.' } };
+}
+
+test('the text on render materials and its example list are read only for a run that makes materials', () => {
+  const opened = [];
+  const watching = { readFileSync: (file, encoding) => (opened.push(path.basename(file)), fs.readFileSync(file, encoding)) };
+
+  const plain = loadResolveReference({ fs: watching });
+  assert.equal(plain.materials, undefined);
+  assert.deepEqual(plain.examples.map((example) => example.name), EXAMPLE_FILES);
+  assert.equal(opened.includes(MATERIALS_TEXT_FILE), false);
+  assert.equal(opened.includes(MATERIALS_EXAMPLE_FILE), false);
+
+  const wanted = loadResolveReference({ fs: watching, materials: true });
+  assert.equal(wanted.materials, fs.readFileSync(path.join(TOOL_DIR, 'prompts', MATERIALS_TEXT_FILE), 'utf8').replace(/\r\n/g, '\n').trimEnd());
+  assert.deepEqual(wanted.examples.map((example) => example.name), [...EXAMPLE_FILES, MATERIALS_EXAMPLE_FILE]);
+
+  // A copy of the tool without the text stops a run that asks for it, and no other run.
+  const without = { readFileSync: (file, encoding) => (path.basename(file) === MATERIALS_TEXT_FILE ? fs.readFileSync(path.join(TOOL_DIR, 'no-such-file'), encoding) : fs.readFileSync(file, encoding)) };
+  assert.throws(() => loadResolveReference({ fs: without, materials: true }), (error) => error instanceof ToolError && error.exitCode === EXIT.failed && error.message.startsWith('The text on render materials was not found: '));
+  assert.equal(loadResolveReference({ fs: without }).materials, undefined);
+});
+
+test('a run that makes render materials: the guide stands after the fit guide and the line that asks for them before the closing line, for an entry, a size step and a repair round', () => {
+  const entry = buildResolvePrompt(partsFor(1, { reference: WITH_MATERIALS, process: 'fdm' }));
+  assert.deepEqual(tags(entry).slice(0, 6), ['resolve_guide', 'syntax_reference', 'example_list', 'fit_guide', 'materials_guide', 'report']);
+  assert.equal(section(entry, 'materials_guide'), '# Materials\n\nDeclare them.');
+  assert.ok(entry.endsWith(`</views>\n\nMade by: FDM printing\n\n${MATERIALS_LINES.wanted}\n\n${RESOLVE_CLOSING_LINE}\n`));
+  assert.equal(entry.includes(MATERIALS_LINES.none), false);
+
+  const step = buildResolvePrompt(stepFor({ reference: WITH_MATERIALS }));
+  assert.deepEqual(tags(step).slice(3, 8), ['fit_guide', 'materials_guide', 'size_guide', 'report', 'goal']);
+  assert.ok(step.endsWith(`</views>\n\n${MATERIALS_LINES.wanted}\n\n${RESOLVE_CLOSING_LINE}\n`));
+
+  const repair = buildResolveRepairPrompt({ ...partsFor(1, { reference: WITH_MATERIALS }), answer: ANSWER, wrong: ['The parser found an error.'] });
+  assert.ok(repair.includes('<materials_guide>'));
+  assert.ok(repair.indexOf(MATERIALS_LINES.wanted) < repair.indexOf('<answer_that_failed>'));
+});
+
+test('a run that makes no render materials asks for none in one line, in a size step and a repair round too, and sends no text on them', () => {
+  const step = buildResolvePrompt(stepFor({ reference: { ...REFERENCE, size: '# Size' } }));
+  assert.equal(tags(step).includes('materials_guide'), false);
+  assert.ok(step.endsWith(`</views>\n\n${MATERIALS_LINES.none}\n\n${RESOLVE_CLOSING_LINE}\n`));
+
+  const repair = buildResolveRepairPrompt({ ...partsFor(1), answer: ANSWER, wrong: ['The parser found an error.'] });
+  assert.ok(repair.indexOf(MATERIALS_LINES.none) < repair.indexOf('<answer_that_failed>'));
+  assert.equal(repair.includes(MATERIALS_LINES.wanted), false);
+});
+
+test('a list the answer starts from that has materials keeps them: the line that asks for none is left out', () => {
+  const mount = file('parts', 'mount.3dm');
+  const startingFrom = (text) => ({ starting: { [mount]: { source: 'embedded', text }, [file('parts', 'housing.3dm')]: { source: 'none', text: '' } } });
+  const lists = [
+    `${MOUNT_LIST}\n- LayerMaterial: Brushed Steel\n`,
+    `${MOUNT_LIST}\n* set material: Brushed Steel\n`,
+    `# Document\n\n- Materials:\n  - Brushed Steel\n\n${MOUNT_LIST}`,
+    `${MOUNT_LIST}\n\n## Finish\n\n- select: Back Shell\n- actions: setMaterial\n- value: Brushed Steel\n`,
+  ];
+  for (const text of lists) {
+    const prompt = buildResolvePrompt(partsFor(1, startingFrom(text)));
+    assert.ok(prompt.endsWith(`</views>\n\n${RESOLVE_CLOSING_LINE}\n`), text);
+    assert.equal(prompt.includes('Materials: '), false, text);
+  }
+  // A layer or a part that is only named after the word is no material line.
+  const named = buildResolvePrompt(partsFor(1, startingFrom(`${MOUNT_LIST}\n- LayerName: Materials\n\n## Material Sample\n\n- width: 1\n`)));
+  assert.ok(named.endsWith(`</views>\n\n${MATERIALS_LINES.none}\n\n${RESOLVE_CLOSING_LINE}\n`));
+  // A run that makes materials asks for them whatever the lists hold.
+  const wanted = buildResolvePrompt(partsFor(1, { reference: WITH_MATERIALS, ...startingFrom(lists[0]) }));
+  assert.ok(wanted.endsWith(`</views>\n\n${MATERIALS_LINES.wanted}\n\n${RESOLVE_CLOSING_LINE}\n`));
+});
+
+test('the render materials of a part: each with its values or its type, the layers that have one, and the objects with one of their own', () => {
+  const measured = survey();
+  const mount = file('parts', 'mount.3dm');
+  measured.parts[mount].materials = {
+    list: [
+      // The values come sorted by their key from Rhino; a list writes them in its own order.
+      { name: 'Brushed Steel', type: 'Physically Based', values: { clearcoat: 0, color: '#b0b5b9', emission: '#000000', ior: 1.52, metallic: 1, opacity: 1, roughness: 0.35 } },
+      { name: 'Old Paint', type: 'Paint' },
+    ],
+    layers: [{ path: 'Mount::back-shell', material: 'Brushed Steel' }],
+    objects: [
+      { layer: 'Mount::screws', name: 'Screw', material: 'Old Paint' },
+      { layer: 'Mount::screws', name: 'Screw', material: 'Old Paint' },
+      { layer: 'Mount::screws', name: '', material: 'Brushed Steel' },
+    ],
+  };
+  measured.parts[file('parts', 'housing.3dm')].materials = { list: [], layers: [], objects: [] };
+  const text = section(buildResolvePrompt(partsFor(1, { survey: measured })), 'parts');
+  assert.ok(
+    text.includes(
+      [
+        'Layers: "Mount::back-shell" (1), "Mount::screws" (1)',
+        'Render materials: 2, as the model has them now.',
+        '- "Brushed Steel": color #b0b5b9, metallic 1, roughness 0.35, opacity 1, ior 1.52, clearcoat 0, emission #000000',
+        '- "Old Paint": Paint, with no values to copy',
+        '- the layer "Mount::back-shell" has "Brushed Steel"',
+        '- an object on "Mount::screws" named "Screw" has "Old Paint" of its own (2 times)',
+        '- an object on "Mount::screws" has "Brushed Steel" of its own',
+        'Objects: 2, of which 2 are closed solids',
+      ].join('\n'),
+    ),
+    text,
+  );
+  assert.ok(text.includes('Layers: "Housing" (75)\nRender materials: none.\nObjects: 75, of which 1 is a closed solid'), text);
+  // A survey that was not asked for the materials tells none, and the prompt says nothing of them.
+  assert.equal(section(buildResolvePrompt(partsFor(1)), 'parts').includes('Render materials'), false);
 });

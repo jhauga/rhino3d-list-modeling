@@ -42,6 +42,15 @@ namespace ListModeling.Core.Runtime
     /// </summary>
     public List<Guid> ModifiedIds { get; } = new List<Guid>();
 
+    /// <summary>True for a list that declares or sets a material. Only then does the summary speak of materials.</summary>
+    public bool HasMaterials { get; set; }
+
+    /// <summary>Materials the run made, from values or from a file.</summary>
+    public int MaterialsMade { get; set; }
+
+    /// <summary>Materials the run used that were in the model already.</summary>
+    public int MaterialsFound { get; set; }
+
     public List<string> Messages { get; } = new List<string>();
     public List<string> Warnings { get; } = new List<string>();
     public List<string> Errors { get; } = new List<string>();
@@ -75,6 +84,12 @@ namespace ListModeling.Core.Runtime
       sb.AppendLine($"Objects added: {ObjectsAdded}");
       if (ObjectsModified > 0)
         sb.AppendLine($"Objects changed: {ObjectsModified}");
+      if (HasMaterials)
+      {
+        sb.AppendLine($"Materials made: {MaterialsMade}");
+        if (MaterialsFound > 0)
+          sb.AppendLine($"Materials already in the model: {MaterialsFound}");
+      }
       if (Warnings.Count > 0)
       {
         sb.AppendLine();

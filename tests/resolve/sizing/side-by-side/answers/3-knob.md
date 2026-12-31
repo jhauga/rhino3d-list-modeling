@@ -13,12 +13,17 @@ The knob sits in the hole of the lid; in resin it slides with 0.1 mm a side, so 
 - FileName: knob
 - layers:
   - Knob: #c04040
+- materials:
+  - Red Resin
+    - color: #c04040
+    - roughness: 0.6
 
 # Element: Boolean
 
 ## Knob
 
 - LayerName: Knob
+- LayerMaterial: Red Resin
 - shape: circle
 - radius: 4.9
 - depth: 9

@@ -66,10 +66,12 @@ your computer.
 
 [List From Image](list-from-image.md#what-is-sent-and-to-whom) has the rest:
 what the tool never lets the AI do, and what a call costs. An assembly run
-sends about 85,000 characters of reference text, a little more than a run of
+sends about 95,000 characters of reference text, a little more than a run of
 List From Image, because the AI is also told how to place parts. A run of
 `type: model` or `type: both` also sends the text on fits and fasteners,
-about 3,000 characters more (see [Parts that must fit](#parts-that-must-fit)).
+about 9,000 characters more (see [Parts that must fit](#parts-that-must-fit)).
+A run that asks for materials also sends a short text on render materials and
+one more example list (see [Materials](#materials)).
 
 ## Before you start
 
@@ -138,6 +140,8 @@ Three lines belong to Assemble. The others mean what they mean for
   `- timeout: none` sets no limit.
 - `process` says how the parts are made: `fdm`, `resin` or `none`. See
   [Parts that must fit](#parts-that-must-fit).
+- `create-materials` says whether the list also gives a new part its look:
+  `true` or `false`. See [Materials](#materials).
 
 ## Running it
 
@@ -306,6 +310,38 @@ fit around it. What helps most is in your description:
 From Image page says more: the kinds of fit, an example of a description,
 and a test print that shows the clearance your own printer needs.
 
+## Materials
+
+The line `- create-materials: true` in the `prompt.md` asks for a list that
+also says how a new part looks in Rhino. It does so with render materials
+(named looks: a color with a few values, such as how shiny it is).
+`--create-materials` on the command line does the same for one run. Both work
+as they do for [List From Image](list-from-image.md#materials).
+
+What gets a material depends on the `type`:
+
+| `type` | What gets a material |
+| --- | --- |
+| `model` | The new part. |
+| `both` | The new part. The parts you gave are left as they are. |
+| `assembly` | Nothing. The list only places the parts you gave. |
+
+- A part the list brings in is a block (one object that shows a file). The
+  objects in it keep the material settings of their own file. So a part gets
+  its materials in the file or the list that builds it, not in the list that
+  places it.
+- The AI is told to set no material on a part it brings in.
+- With `type: assembly`, the check asks for no material, because the list
+  builds nothing of its own.
+- A render material is not a print material. `process` says how the parts
+  are made. `create-materials` says how a new part looks.
+
+```text
+- type: both
+- create-materials: true
+- prompt: A wall plate, 3 mm thick, in white painted steel, that both brackets are screwed to.
+```
+
 ## Building the list in Rhino
 
 The list is an ordinary list. To build it and save the model from the
@@ -358,6 +394,8 @@ brings in although you asked for a new part only.
 - **`--new` makes a folder for List From Image.** Its `prompt.md` starts with
   `assemble: false`. Change that line, and add `type`, `sketch` and
   `process`, by hand.
+- **It gives no material to a part you gave.** With `create-materials: true`,
+  only a new part gets one. See [Materials](#materials).
 - **It runs nothing in Rhino.** `--run` does, as for any list.
 - **It does not change parts you have.** It writes a list. To change the
   parts of an assembly that is built, such as a wall that has to be thicker

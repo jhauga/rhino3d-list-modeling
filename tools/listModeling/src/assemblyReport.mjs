@@ -41,6 +41,7 @@ const SETTING_KEYS = new Map([
   ['do', 'do'],
   ['script', 'script'],
   ['scriptname', 'scriptName'],
+  ['creatematerials', 'createMaterials'],
 ]);
 
 // The settings whose value keeps its case: a path, or words for the AI.
@@ -80,6 +81,8 @@ const TEMPLATE_HINTS = [
     '"Post Process:" lines under a part. A part with no material is PLA, or resin with process: resin.',
   '()-> script: true writes a script at path that rebuilds each part from its list, after a copy of each part is kept. ' +
     'script-name names it; without it, it is assemblyReport.bat on Windows and assemblyReport.sh elsewhere.',
+  '()-> create-materials: true has the AI declare render materials in each list it writes and set them on its layers and parts. ' +
+    'A render material is how a part looks in Rhino, not what it is printed from.',
 ];
 
 // The ways to write the key of the parts that must follow.
@@ -104,12 +107,13 @@ const NOT_A_MODEL = 'is not a Rhino model (.3dm). A resolve run writes lists of 
  * - The first # header is the title. Any other header names a section, and an entry
  *   carries the names of the sections it sits under.
  * - A bullet at the outer level is a setting (assembly, ai-tool, model, effort, timeout,
- *   process, output, goal, printed parts, path, status, do, script, script-name), the
+ *   process, output, goal, printed parts, path, status, do, script, script-name,
+ *   create-materials), the
  *   start of an entry (master), or a note of the report that is passed on. A setting
  *   written again replaces the earlier one, with a note. The values of assembly, output,
  *   goal, path and script-name keep their case; the others are read in lower case.
  * - status takes reset, open or resolved; do takes 3d-printing (`readDo` has its other
- *   spellings); script takes true or false (also yes or no); script-name a name that ends
+ *   spellings); script and create-materials take true or false (also yes or no); script-name a name that ends
  *   in .bat, .cmd or .sh, or has no ending. Any other word is a problem.
  * - goal may go on in the bullets nested under it; they are part of its text. With
  *   do: 3d-printing, a bullet under it that is a part ("<part>.3dm", with ": <material>" or
@@ -140,7 +144,7 @@ const NOT_A_MODEL = 'is not a Rhino model (.3dm). A resolve run writes lists of 
  *   settings: Record<string, { value: string, line: number }>,
  *     `printedParts` also has `parts`, an array of `{ written, material, line }`, and `none`;
  *     `output` has `parts`, an array of `{ written, list, line }`, when bullets are nested
- *     under it; `script` has `on`, and `scriptName` has `kind` (cmd or sh)
+ *     under it; `script` and `createMaterials` have `on`, and `scriptName` has `kind` (cmd or sh)
  *   context: Array<{ line: number, text: string }>,
  *   entries: Entry[],
  *   sizing: Sizing | null,
@@ -362,10 +366,10 @@ export function parseReport(text) {
   };
 }
 
-// Reads the words of status, do, script and script-name into what they mean, and tells
-// what is wrong with them. Returns whether the report asks for do: 3d-printing.
+// Reads the words of status, do, script, script-name and create-materials into what they
+// mean, and tells what is wrong with them. Returns whether the report asks for do: 3d-printing.
 function readNewSettings(settings, problems, notes) {
-  const { status, do: doLine, script, scriptName } = settings;
+  const { status, do: doLine, script, scriptName, createMaterials } = settings;
   if (status !== undefined) {
     const word = readStatus(status.value);
     if (word === null) problems.push({ line: status.line, message: `"status" takes ${STATUS_WORDS.slice(0, -1).join(', ')} or ${STATUS_WORDS.at(-1)}, not "${status.value}".` });
@@ -399,6 +403,14 @@ function readNewSettings(settings, problems, notes) {
     else if (kind === null) problems.push({ line: scriptName.line, message: `"script-name" takes a name that ends in ${SCRIPT_ENDING_WORDS}, not "${scriptName.value}".` });
     else scriptName.kind = kind;
     if (script?.on !== true) notes.push(`line ${scriptName.line}: "script-name" is used with "script: true" only.`);
+  }
+  if (createMaterials !== undefined) {
+    const on = readSwitch(createMaterials.value);
+    if (on === null) problems.push({ line: createMaterials.line, message: `"create-materials" takes true or false (also yes or no), not "${createMaterials.value}".` });
+    else {
+      createMaterials.value = String(on);
+      createMaterials.on = on;
+    }
   }
   return doing;
 }

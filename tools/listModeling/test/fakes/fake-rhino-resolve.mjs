@@ -49,6 +49,9 @@
 //                                      parts, surround and pairs); without it the reply
 //                                      names no part. A place reply may take "overlaps" from
 //                                      it as well, under "place"
+//   _LIST_MODELING_FAKE_RHINO_MATERIALS  a JSON file with the render materials every part
+//                                      tells in a survey that asks for them (list, layers,
+//                                      objects); without it a part tells that it has none
 //
 // A real Rhino stays open until a person closes it. This one always ends by itself, so a
 // test never leaves a process behind.
@@ -253,6 +256,8 @@ function survey(request, word) {
       solids: 1,
       more: 0,
       list: { source: given ? 'report' : 'embedded', lines: text.split('\n').length, text },
+      // Only a survey that asks for the render materials is told them.
+      ...(request.materials ? { materials: materialsGiven() } : {}),
       ...(request.coverage === false
         ? {}
         : { coverage: coverageOf(name, word) }),
@@ -324,6 +329,12 @@ function compare(pair, word) {
 
 // The time of a request, as the script in Rhino tells it.
 const TIMINGS = { opening: 0.01, meshing: 0.02, crossing: 0.01, sampling: 0.03, inside: 0, pointsAsked: 0, rays: 0, partsOpened: 1, partsKept: 0 };
+
+// What _LIST_MODELING_FAKE_RHINO_MATERIALS holds, or a part with no material.
+function materialsGiven() {
+  const file = process.env._LIST_MODELING_FAKE_RHINO_MATERIALS;
+  return file ? JSON.parse(fs.readFileSync(file, 'utf8')) : { list: [], layers: [], objects: [] };
+}
 
 // What _LIST_MODELING_FAKE_RHINO_ORDER holds, or nothing.
 function given() {

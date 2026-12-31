@@ -28,7 +28,8 @@ Requests, by their "kind":
 
     survey   describes the assembly and the parts named, each with the list it starts
              from (a "list:" line of the report, or the list the model carries) and what
-             that list builds of it, and captures views
+             that list builds of it, and captures views; with "materials", each part
+             also tells its render materials
     build    builds lists into models of their own, written where the request says
     compare  compares built models with the parts they replace, object by object
     place    places the parts as the assembly or an assembly list does, built models in
@@ -299,6 +300,50 @@ def inventory(doc):
         "solids": solids,
         "more": max(len(items) - len(listed), 0),
     }
+
+
+def color_text(color):
+    """A color as a list writes it: #rrggbb."""
+    return "#%02x%02x%02x" % tuple(int(round(max(0.0, min(1.0, float(channel))) * 255)) for channel in (color.R, color.G, color.B))
+
+
+def materials_of(doc):
+    """
+    The render materials of a model: each by its name and type, a Physically Based one also
+    with its values under the keys a list writes them with; the layers that have a material;
+    and the objects that have one of their own.
+    """
+    from Rhino.Render import ContentUuids, ParameterNames
+    names = ParameterNames.PhysicallyBased
+    keys = [("color", names.BaseColor), ("metallic", names.Metallic), ("roughness", names.Roughness), ("opacity", names.Opacity),
+            ("ior", names.OpacityIor), ("clearcoat", names.Clearcoat), ("emission", names.Emission)]
+    listed = []
+    for material in doc.RenderMaterials:
+        described = {"name": str(material.Name or ""), "type": str(material.TypeName or "")}
+        if material.TypeId == ContentUuids.PhysicallyBasedMaterialType:
+            values = {}
+            for key, field in keys:
+                try:
+                    value = material.Fields.GetField(field).ValueAsObject()
+                    values[key] = color_text(value) if hasattr(value, "R") else number(value, 4)
+                except Exception:
+                    # A value that cannot be read is left out: the list then keeps Rhino's default.
+                    pass
+            described["values"] = values
+        listed.append(described)
+    layers = []
+    for layer in doc.Layers:
+        if layer.IsDeleted or layer.RenderMaterial is None:
+            continue
+        layers.append({"path": str(layer.FullPath), "material": str(layer.RenderMaterial.Name or "")})
+    objects = []
+    for item in all_objects(doc):
+        if item.Attributes.MaterialSource != Rhino.DocObjects.ObjectMaterialSource.MaterialFromObject:
+            continue
+        material = item.GetRenderMaterial(True)
+        if material is not None:
+            objects.append({"layer": layer_path(doc, item.Attributes.LayerIndex), "name": str(item.Name or ""), "material": str(material.Name or "")})
+    return {"list": listed, "layers": layers, "objects": objects}
 
 
 def linked_definitions(doc):
@@ -866,7 +911,8 @@ def survey(request, session):
     """
     The assembly, the parts the request names, each with the list it starts from and what
     that list builds of it (its coverage), and the views. A part's list is the one the
-    request gives (a "list:" line of the report) or else the one the model carries.
+    request gives (a "list:" line of the report) or else the one the model carries. With
+    "materials" in the request, each part also tells its render materials.
     """
     reply = {"assembly": None, "parts": {}, "views": [], "viewProblem": ""}
     times = {}
@@ -890,7 +936,7 @@ def survey(request, session):
         out = os.path.join(coverage_folder, os.path.splitext(os.path.basename(path))[0] + ".3dm") if coverage_folder else None
         key = (file_key(path), "report" if listed else "embedded",
                hashlib.sha1((listed["text"] if listed else "").encode("utf-8")).hexdigest(), (listed or {}).get("folder") or "",
-               bool(request.get("coverage", True)), json.dumps(request.get("limits"), sort_keys=True))
+               bool(request.get("coverage", True)), json.dumps(request.get("limits"), sort_keys=True), bool(request.get("materials")))
         kept_survey = KEPT["surveys"].get(key)
         if kept_survey is not None:
             described = copy.deepcopy(kept_survey["described"])
@@ -911,6 +957,8 @@ def survey(request, session):
         try:
             mark = time.time()
             described = inventory(part)
+            if request.get("materials"):
+                described["materials"] = materials_of(part)
             stages["inventory"] = round(time.time() - mark, 1)
             source, text, folder = "none", "", os.path.dirname(path)
             if listed:

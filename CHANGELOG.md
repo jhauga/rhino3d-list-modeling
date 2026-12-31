@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 2 earlier entries in `CHANGELOG-2026.md`, newest first.
 
+## [0.0.0-alpha.3.7.0] - 2026-12-30
+
+### Added
+
+- A list can make render materials: the `# Document` block takes a
+  `materials:` tree, one material per line, described by `color`,
+  `metallic`, `roughness`, `opacity`, `ior`, `clearcoat` and `emission`, or
+  loaded from a `.rmtl` file.
+- `set-material: <name>` sets the material of what a part builds, and in a
+  sequence the material of what is selected (the step `setMaterial`).
+- `LayerMaterial: <name>`, beside `LayerName`, sets the material of a
+  layer.
+- The summary of a run that declares or sets a material says how many
+  materials it made and how many were in the model already.
+- ListCheck reports the materials a list declares and where it sets them,
+  and looks for material files on the disk.
+- `create-materials: true` in a `prompt.md`, or `--create-materials`, has
+  List From Image and Assemble write lists that declare and set materials.
+  The same line in an `assembly-report.md` does it for `--resolve`, which
+  then also tells the AI the materials each part has.
+- A new example, `examples/lamp-base.md`.
+
+### Changed
+
+- Every prompt of a run without `create-materials` ends its description
+  with one line that asks for no materials, because the syntax reference
+  now describes them. A resolve prompt leaves the line out when a list it
+  starts from has materials, so they are kept.
+
 ## [0.0.0-alpha.3.6.0] - 2026-12-20
 
 ### Added

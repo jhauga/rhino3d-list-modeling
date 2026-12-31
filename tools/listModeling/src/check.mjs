@@ -71,7 +71,8 @@ export function locateChecker({ findProgram, fs, toolDir = TOOL_DIR, checkerDll 
  *
  * The checker also looks for the files the list imports. A relative import path starts at
  * `baseFolder`; without one the list has no folder, and its relative paths are not looked
- * for (the report then has an info line that says so).
+ * for (the report then has an info line that says so). A material file a list names is
+ * looked for the same way.
  *
  * @param {string} list
  * @param {{ dotnet: string, dll: string }} checker the result of `locateChecker`
@@ -142,6 +143,20 @@ async function askChecker(args, input, checker, { startProgram, env, platform })
     resolved: typeof entry?.resolved === 'string' ? entry.resolved : null,
     found: typeof entry?.found === 'boolean' ? entry.found : null,
   }));
+  const materials = (Array.isArray(report?.materials) ? report.materials : []).map((entry) => ({
+    line: Number(entry?.line) || 0,
+    name: String(entry?.name ?? ''),
+    file: typeof entry?.file === 'string' ? entry.file : null,
+    resolved: typeof entry?.resolved === 'string' ? entry.resolved : null,
+    found: typeof entry?.found === 'boolean' ? entry.found : null,
+  }));
+  const materialUses = (Array.isArray(report?.materialUses) ? report.materialUses : []).map((entry) => ({
+    line: Number(entry?.line) || 0,
+    header: String(entry?.header ?? ''),
+    name: String(entry?.name ?? ''),
+    on: entry?.on === 'layer' ? 'layer' : 'objects',
+    declared: entry?.declared === true,
+  }));
   return {
     ok: true,
     errors: ofLevel('error'),
@@ -151,6 +166,58 @@ async function askChecker(args, input, checker, { startProgram, env, platform })
     elements: count(report?.elements),
     parts: count(report?.parts),
     imports,
+    materials,
+    materialUses,
+  };
+}
+
+/**
+ * What a list owes when render materials were asked for (`create-materials`), added to
+ * what the checker says, so that a repair round is told. A list that declares no material
+ * and a material that is set and not declared are errors; a material that is declared and
+ * never set is a warning. The checker's own info lines about the last two are taken out,
+ * so nothing is said twice. A list that only places parts with Import owes no material: a
+ * placed part shows the materials of its own file.
+ *
+ * @param {ListCheckResult | { ok: false, note: string }} check the result of `checkList`
+ * @returns {ListCheckResult | { ok: false, note: string }} a check that did not work comes back as it is
+ */
+export function judgeMaterials(check) {
+  if (!check.ok) return check;
+  // Names are compared the way the parser compares them: no case, no spaces around them.
+  const plain = (name) => name.trim().toLowerCase();
+
+  const errors = [];
+  const onlyImports = check.parts !== null && check.parts > 0 && check.parts === check.imports.length;
+  if (check.materials.length === 0 && !onlyImports) {
+    errors.push({
+      line: 0,
+      message: "The list declares no material. Declare each material under 'materials' in the '# Document' block, and set it with LayerMaterial or set-material.",
+    });
+  }
+  // A line on a container is one use for each part it reaches, and one error.
+  const told = new Set();
+  for (const use of check.materialUses) {
+    const key = `${use.line}|${plain(use.name)}`;
+    if (use.declared || told.has(key)) continue;
+    told.add(key);
+    errors.push({ line: use.line, message: `Material '${use.name}' is set and not declared. Declare it under 'materials' in the '# Document' block.` });
+  }
+  const set = new Set(check.materialUses.map((use) => plain(use.name)));
+  const warnings = check.materials
+    .filter((material) => !set.has(plain(material.name)))
+    .map((material) => ({
+      line: material.line,
+      message: `Material '${material.name}' is declared and never set. Set it with LayerMaterial or set-material, or take it out.`,
+    }));
+
+  const byLine = (a, b) => a.line - b.line;
+  const judgedHere = (entry) => / is not declared under 'materials' | is declared and never set\. /.test(entry.message);
+  return {
+    ...check,
+    errors: [...check.errors, ...errors].sort(byLine),
+    warnings: [...check.warnings, ...warnings].sort(byLine),
+    infos: check.infos.filter((entry) => !(entry.message.startsWith("Material '") && judgedHere(entry))),
   };
 }
 
@@ -289,8 +356,19 @@ export async function repairList({ list, check, rounds, ask, checkAgain, say }) 
  *   imported), the full path (null when the path is relative and the list has no folder),
  *   and whether the file is there (null when it was not looked for)
  *
+ * @typedef {{ line: number, name: string, file: string | null, resolved: string | null, found: boolean | null }} MaterialEntry
+ *   one render material a list declares: the line that declares it, its name, the material
+ *   file as written (null for a material described by values), the full path (null when
+ *   there is no file, or the path is relative and the list has no folder), and whether the
+ *   file is there (null when it was not looked for)
+ *
+ * @typedef {{ line: number, header: string, name: string, on: 'objects' | 'layer', declared: boolean }} MaterialUse
+ *   one place a list sets a material: the line that names it, the header of the part, the
+ *   name, whether objects or a layer get it, and whether the list declares it
+ *
  * @typedef {{ ok: true, errors: Diagnostic[], warnings: Diagnostic[], infos: Diagnostic[], fileName: string | null,
- *   elements: number | null, parts: number | null, imports: ImportEntry[] }} ListCheckResult
+ *   elements: number | null, parts: number | null, imports: ImportEntry[], materials: MaterialEntry[],
+ *   materialUses: MaterialUse[] }} ListCheckResult
  *   `fileName` is the model the list names in its document block, ending in ".3dm", or
  *   null. `elements` and `parts` say how many elements the list has and how many parts
  *   they hold, import parts and sequences counted; null from a checker that does not say

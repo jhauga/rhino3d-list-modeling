@@ -2637,3 +2637,681 @@ def assembly_example(context):
     h.equal(len(blocks["bracket.md"].GetObjects()), 2, "the bracket block holds the bracket and its label strip")
     h.equal(len(blocks["plate-with-feet.md"].GetObjects()), 5, "the plate block holds the plate and its four feet")
     h.equal(_layer_path(context, _id_named(context, result["ids"], "Plate")), "Assembly::Plate", "the plate's layer")
+
+
+# ---- Materials ------------------------------------------------------------------
+#
+# A list declares render materials in its document block and sets them with
+# set-material and LayerMaterial. Most cases run on a model of their own that has no
+# window, so the materials of one case are not in the next. A material file a case
+# loads is saved by the case under tests/artifacts/materials, which git ignores.
+
+NOT_IN_MODEL = "Declare it under 'materials' in the '# Document' block."
+
+
+class _On(object):
+    """Stands in for the context where a helper only needs a model."""
+
+    def __init__(self, doc):
+        self.doc = doc
+
+
+def _pbr():
+    from Rhino.Render import ParameterNames
+    return ParameterNames.PhysicallyBased
+
+
+def _pbr_type():
+    return Rhino.Render.ContentUuids.PhysicallyBasedMaterialType
+
+
+def _lines(*lines):
+    return "\n".join(lines) + "\n"
+
+
+def _line_of(text, line, occurrence=1):
+    """The number of a line of a list that reads exactly like this, counting lines and occurrences from 1."""
+    found = [index + 1 for index, written in enumerate(text.split("\n")) if written == line]
+    h.ok(len(found) >= occurrence, "the list has %d lines %r, not %d" % (len(found), line, occurrence))
+    return found[occurrence - 1]
+
+
+def _cube(name, x, *more):
+    """A part that is a cube of 1 at x, with any further lines."""
+    return ("## %s" % name, "", "- width: 1", "- height: 1", "- depth: 1", "- position: %s, 0" % x) + more + ("",)
+
+
+def _run_on(context, doc, text, base=None, name="materials"):
+    """Runs list text on a model through ListRunner.RunText, which gives the whole report."""
+    report = _runner_call(context, "RunText", [doc, text, name, base])
+    return {
+        "errors": [str(line) for line in report.Errors],
+        "warnings": [str(line) for line in report.Warnings],
+        "messages": [str(line) for line in report.Messages],
+        "summary": str(report.Summary()).replace("\r\n", "\n"),
+        "added": int(report.ObjectsAdded),
+        "modified": int(report.ObjectsModified),
+    }
+
+
+def _materials_named(doc, name):
+    return [m for m in doc.RenderMaterials if str(m.Name).strip().lower() == name.lower()]
+
+
+def _material(doc, name):
+    found = _materials_named(doc, name)
+    h.equal(len(found), 1, "materials named %r" % name)
+    return found[0]
+
+
+def _number(material, name):
+    return float(material.Fields.GetField(name).ValueAsObject())
+
+
+def _rgb(material, name):
+    value = material.Fields.GetField(name).ValueAsObject()
+    return (round(float(value.R), 3), round(float(value.G), 3), round(float(value.B), 3))
+
+
+def _make_material(doc, type_id, name, roughness=None):
+    made = Rhino.Render.RenderContent.Create(doc, type_id)
+    made.BeginChange(Rhino.Render.RenderContent.ChangeContexts.Program)
+    made.Name = name
+    if roughness is not None:
+        made.SetParameter(_pbr().Roughness, roughness)
+    made.EndChange()
+    return made
+
+
+def _own_material(obj):
+    """The name of an object's own material, or "(layer)" when it takes the material of its layer."""
+    if obj.Attributes.MaterialSource != Rhino.DocObjects.ObjectMaterialSource.MaterialFromObject:
+        return "(layer)"
+    material = obj.GetRenderMaterial(True)
+    return "(none)" if material is None else str(material.Name)
+
+
+def _own_materials(doc):
+    """The own material of every object of a model, by object name, in a stable order."""
+    return sorted([(str(obj.Attributes.Name), _own_material(obj)) for obj in doc.Objects])
+
+
+def _named_in(doc, name):
+    found = [obj for obj in doc.Objects if str(obj.Attributes.Name) == name]
+    h.equal(len(found), 1, "objects named %r" % name)
+    return found[0]
+
+
+def _layer_material(doc, path):
+    index = doc.Layers.FindByFullPath(path, -1)
+    h.ok(index >= 0, "layer %s exists" % path)
+    material = doc.Layers[index].RenderMaterial
+    return None if material is None else str(material.Name)
+
+
+def _materials_dir(context):
+    import os
+    folder = os.path.join(context.artifacts_dir, "materials")
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    return folder
+
+
+MATERIAL_LIST = _lines(
+    "# Document",
+    "",
+    "- materials:",
+    "  - Brushed Steel",
+    "    - color: #b0b5b9",
+    "    - metallic: 1",
+    "    - roughness: 0.35",
+    "  - Clear Lens",
+    "    - color: white",
+    "    - opacity: 0.15",
+    "    - ior: 1.5",
+    "    - clearcoat: 0.25",
+    "    - emission: 255, 128, 64",
+    "  - Red ABS: #c0392b",
+    "  - Plain",
+    "",
+    "# Element: Boolean",
+    "",
+    "- LayerName: Mat::Foot",
+    "- LayerMaterial: Brushed Steel",
+    "",
+    *(_cube("Foot", 0) + _cube("Lens", 5, "- set-material: Clear Lens")
+      + _cube("Knob", 10, "- set-material: Red ABS") + _cube("Marker", 15, "- set-material: Plain")))
+
+
+def _check_material_list(doc, fresh):
+    """The materials MATERIAL_LIST declares, with every written value, and where it sets them."""
+    pbr = _pbr()
+    steel = _material(doc, "Brushed Steel")
+    h.ok(steel.TypeId == _pbr_type(), "a material made from values is Physically Based")
+    h.equal(_rgb(steel, pbr.BaseColor), (0.69, 0.71, 0.725), "the steel's color")
+    h.close(_number(steel, pbr.Metallic), 1.0, "the steel's metallic")
+    h.close(_number(steel, pbr.Roughness), 0.35, "the steel's roughness")
+    if fresh is not None:
+        for name in (pbr.Opacity, pbr.OpacityIor, pbr.Clearcoat):
+            h.close(_number(steel, name), _number(fresh, name), "a value that is not written keeps Rhino's default (%s)" % name)
+        h.equal(_rgb(steel, pbr.Emission), _rgb(fresh, pbr.Emission), "an emission that is not written keeps Rhino's default")
+
+    lens = _material(doc, "Clear Lens")
+    h.equal(_rgb(lens, pbr.BaseColor), (1.0, 1.0, 1.0), "the lens's color")
+    h.close(_number(lens, pbr.Opacity), 0.15, "the lens's opacity")
+    h.close(_number(lens, pbr.OpacityIor), 1.5, "the lens's ior")
+    h.close(_number(lens, pbr.Clearcoat), 0.25, "the lens's clearcoat")
+    h.equal(_rgb(lens, pbr.Emission), (1.0, 0.502, 0.251), "the lens's emission")
+
+    h.equal(_rgb(_material(doc, "Red ABS"), pbr.BaseColor), (0.753, 0.224, 0.169), "a color on the material's own line")
+    plain = _material(doc, "Plain")
+    h.ok(plain.TypeId == _pbr_type(), "a bare name is a Physically Based material too")
+    if fresh is not None:
+        h.close(_number(plain, pbr.Roughness), _number(fresh, pbr.Roughness), "with Rhino's defaults")
+
+    h.equal(_layer_material(doc, "Mat::Foot"), "Brushed Steel", "the layer's material")
+    feet = [obj for obj in doc.Objects if str(obj.Attributes.Name) == "Foot"]
+    h.ok(len(feet) > 0, "the foot is built")
+    h.equal(sorted(set([str(foot.GetRenderMaterial(True).Name) for foot in feet])), ["Brushed Steel"],
+            "the foot shows the material of its layer")
+
+
+@SUITE.case("a list makes the materials it declares from their values, makes none twice, and a changed value changes the material")
+def materials_from_values(context):
+    pbr = _pbr()
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        fresh = _make_material(doc, _pbr_type(), "Fresh")
+        first = _run_on(context, doc, MATERIAL_LIST)
+        h.equal(first["errors"], [], "the list runs without an error")
+        h.equal(first["warnings"], [], "and without a warning")
+        h.equal(first["summary"], "Source: materials\nObjects added: 4\nMaterials made: 4", "the summary of a list with materials")
+        _check_material_list(doc, fresh)
+        h.equal(_own_materials(doc), [("Foot", "(layer)"), ("Knob", "Red ABS"), ("Lens", "Clear Lens"), ("Marker", "Plain")],
+                "set-material is the object's own material; a part without it takes its layer's")
+        steel_id = _material(doc, "Brushed Steel").Id
+
+        # The same list again: every material is there already, and none is made twice.
+        second = _run_on(context, doc, MATERIAL_LIST)
+        h.equal(second["errors"], [], "the second run has no error")
+        h.equal(second["warnings"], [], "and no warning")
+        h.equal(len([m for m in doc.RenderMaterials]), 5, "the four of the list and the one of this case")
+        h.equal(second["summary"], "Source: materials\nObjects added: 4\nMaterials made: 0\nMaterials already in the model: 4",
+                "the summary of the second run")
+        h.equal([line for line in second["messages"] if "in the model already" in line],
+                ["Material 'Plain' (line 15) is in the model already; it is left as it is."], "only a bare name is left as it is")
+        _check_material_list(doc, None)
+
+        # Changed values are set on the material that is there.
+        changed = MATERIAL_LIST.replace("roughness: 0.35", "roughness: 0.6").replace("color: #b0b5b9", "color: 10, 20, 30")
+        third = _run_on(context, doc, changed)
+        h.equal(third["errors"], [], "the changed list has no error")
+        steel = _material(doc, "Brushed Steel")
+        h.ok(steel.Id == steel_id, "it is the same material")
+        h.close(_number(steel, pbr.Roughness), 0.6, "the changed roughness")
+        h.equal(_rgb(steel, pbr.BaseColor), (0.039, 0.078, 0.118), "the changed color")
+        h.close(_number(steel, pbr.Metallic), 1.0, "a value that did not change")
+
+        # A list may declare materials and nothing else.
+        only = _run_on(context, doc, _lines("# Document", "", "- materials:", "  - Only: red"))
+        h.equal(only["errors"], [], "a list of materials alone has no error")
+        h.equal(_rgb(_material(doc, "Only"), pbr.BaseColor), (1.0, 0.0, 0.0), "and makes its material")
+    finally:
+        doc.Dispose()
+
+
+@SUITE.case("a list without materials has the summary it always had")
+def materials_leave_other_summaries_alone(context):
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        plain = _run_on(context, doc, _lines("# Element: Boolean", "", *_cube("Lone", 0)), None, "plain")
+        h.equal(plain["summary"], "Source: plain\nObjects added: 1", "no word of materials")
+        h.equal(len([m for m in doc.RenderMaterials]), 0, "and no material is made")
+    finally:
+        doc.Dispose()
+
+
+OTHER_LIST = _lines(
+    "# Document",
+    "",
+    "- materials:",
+    "  - Red ABS",
+    "    - color: red",
+    "    - roughness: 0.5",
+    "  - Twin",
+    "    - roughness: 0.4",
+    "",
+    "# Element: Boolean",
+    "",
+    *(_cube("Cap", 0, "- set-material: red abs") + _cube("Pin", 5, "- set-material: Twin")))
+
+
+@SUITE.case("a material of the name that is not Physically Based is left alone, and of two with one name the first is used")
+def materials_already_in_the_model(context):
+    pbr = _pbr()
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        plastic = _make_material(doc, Rhino.Render.ContentUuids.PlasticMaterialType, "Red ABS")
+        _make_material(doc, _pbr_type(), "Twin", 0.1)
+        _make_material(doc, _pbr_type(), "TWIN", 0.9)
+        twins = _materials_named(doc, "twin")
+        h.equal(len(twins), 2, "Rhino allows two materials with one name")
+        first, other = twins[0], twins[1]
+        kept = _number(other, pbr.Roughness)
+
+        result = _run_on(context, doc, OTHER_LIST)
+        h.equal(result["errors"], [], "the list runs without an error")
+        h.equal(result["warnings"],
+                ["Material 'Red ABS' (line 4) is in the model and is not a Physically Based material; "
+                 "it is left as it is, and the values written for it are not set.",
+                 "2 materials in the model are named '%s'; the first is used." % str(first.Name)],
+                "one warning for the other type and one for the two of one name")
+        h.equal(result["summary"].split("\n")[2:4], ["Materials made: 0", "Materials already in the model: 2"], "nothing is made")
+
+        h.equal(len(_materials_named(doc, "red abs")), 1, "no second Red ABS")
+        h.ok(_material(doc, "Red ABS").TypeId == Rhino.Render.ContentUuids.PlasticMaterialType, "and it keeps its type")
+        h.close(_number(first, pbr.Roughness), 0.4, "the first of the two takes the written value")
+        h.close(_number(other, pbr.Roughness), kept, "the other keeps its own")
+        h.ok(_named_in(doc, "Cap").GetRenderMaterial(True).Id == plastic.Id, "a name is matched without regard to case")
+        h.ok(_named_in(doc, "Pin").GetRenderMaterial(True).Id == first.Id, "the part gets the first of the two")
+    finally:
+        doc.Dispose()
+
+
+FILE_LIST = _lines(
+    "# Document",
+    "",
+    "- materials:",
+    "  - Oak: oak-finish.rmtl",
+    "  - Missing: no-such.rmtl",
+    "  - Broken",
+    "    - file: broken.rmtl",
+    "  - Sky: no-material.rmtl",
+    "  - Odd: unknown-type.rmtl",
+    "",
+    "# Element: Boolean",
+    "",
+    "## Shelf",
+    "",
+    "- LayerName: Mat::Shelf",
+    "- LayerMaterial: Oak",
+    "- width: 6",
+    "- height: 2",
+    "- depth: 1",
+    "",
+    *(_cube("Peg", 10, "- set-material: Missing") + _cube("Stub", 20, "- set-material: Broken")))
+
+
+@SUITE.case("a material file is loaded once under the list's name, and a file that is missing or holds no material is an error that stops nothing")
+def materials_from_files(context):
+    import os
+    folder = _materials_dir(context)
+    saved_path = os.path.join(folder, "oak-finish.rmtl")
+    if os.path.exists(saved_path):
+        os.remove(saved_path)
+    scratch = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        saved = _make_material(scratch, _pbr_type(), "Saved Under Another Name", 0.7)
+        saved.SaveToFile(saved_path, Rhino.Render.RenderContent.EmbedFilesChoice.NeverEmbed)
+    finally:
+        scratch.Dispose()
+    h.ok(os.path.isfile(saved_path), "the case saved its material file")
+    # Rhino shows an error box for a file it cannot load, so none of these may reach it.
+    h.write_text(os.path.join(folder, "broken.rmtl"), "this is not a material\n")
+    h.write_text(os.path.join(folder, "no-material.rmtl"), "<xml>\n\t<environment type-id=\"%s\"/>\n</xml>\n" % str(_pbr_type()))
+    h.write_text(os.path.join(folder, "unknown-type.rmtl"),
+                 "<xml>\n\t<material type-id=\"11111111-2222-3333-4444-555555555555\"/>\n</xml>\n")
+
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        # A list that is text, in a model that was never saved: there is no folder to start from.
+        nowhere = _run_on(context, doc, FILE_LIST)
+        h.contains(nowhere["errors"][0], "Material 'Oak' (line 4): \"oak-finish.rmtl\" is a relative path, and this list has no file "
+                                         "to start from. Write the full path, run the list from a file, or save the model first.",
+                   "a relative path with no folder says what an import says")
+        h.equal(len([m for m in doc.RenderMaterials]), 0, "and no material is loaded")
+        h.equal(nowhere["added"], 3, "the parts are still built")
+
+        result = _run_on(context, doc, FILE_LIST, folder)
+        errors = result["errors"]
+        h.equal(len(errors), 6, "four files and the two parts that wanted them: %s" % errors)
+        h.ok(errors[0].startswith("Material 'Missing' (line 5): \"") and errors[0].endswith("no-such.rmtl\" was not found."),
+             "a missing file: %s" % errors[0])
+        h.ok(errors[1].startswith("Material 'Broken' (line 6): \"") and errors[1].endswith("broken.rmtl\" is not a material file."),
+             "a file that is not a material file: %s" % errors[1])
+        h.ok(errors[2].startswith("Material 'Sky' (line 8): \"") and errors[2].endswith("no-material.rmtl\" holds no material."),
+             "a file with something else in it: %s" % errors[2])
+        h.ok(errors[3].startswith("Material 'Odd' (line 9): \"")
+             and errors[3].endswith("unknown-type.rmtl\" holds a material of a type this Rhino does not have."),
+             "a material of a type Rhino does not have: %s" % errors[3])
+        h.equal(errors[4], "Part 'Peg' (line %d): material 'Missing' (set-material, line %d) is not in the model; the part is built without it. %s"
+                % (_line_of(FILE_LIST, "## Peg"), _line_of(FILE_LIST, "- set-material: Missing"), NOT_IN_MODEL),
+                "the part that wanted the missing material")
+        h.contains(errors[5], "Part 'Stub'", "and the part that wanted the broken one")
+        h.equal(result["added"], 3, "the rest of the list still builds")
+        h.contains(result["summary"], "Materials made: 1", "one material is made")
+
+        oak = _material(doc, "Oak")
+        h.close(_number(oak, _pbr().Roughness), 0.7, "the loaded material has the values of its file")
+        h.equal([str(m.Name) for m in doc.RenderMaterials], ["Oak"], "it has the list's name, not the file's and not the saved one")
+        h.equal(_layer_material(doc, "Mat::Shelf"), "Oak", "and is set on the layer")
+
+        again = _run_on(context, doc, FILE_LIST, folder)
+        h.equal([str(m.Name) for m in doc.RenderMaterials], ["Oak"], "a second run loads the file no second time")
+        h.ok("Material 'Oak' (line 4) is in the model already; it is left as it is." in again["messages"], "and says so: %s" % again["messages"])
+    finally:
+        doc.Dispose()
+
+
+PART_LIST = _lines(
+    "# Document",
+    "",
+    "- materials:",
+    "  - Red ABS: red",
+    "  - Blue ABS: blue",
+    "  - Green ABS: green",
+    "",
+    "# Element: BooleanDifference",
+    "",
+    "## Body",
+    "",
+    "- set-material: Red ABS",
+    "",
+    "### Plate",
+    "",
+    "- width: 10",
+    "- height: 10",
+    "- depth: 2",
+    "",
+    "### Pocket",
+    "",
+    "- width: 2",
+    "- height: 2",
+    "- depth: 1",
+    "- z-position: 1.5",
+    "- actions: subtract",
+    "",
+    "### Bare",
+    "",
+    "- width: 1",
+    "- height: 1",
+    "- depth: 1",
+    "- position: 20, 0",
+    "- set-material:",
+    "",
+    "### Row",
+    "",
+    "- width: 1",
+    "- height: 1",
+    "- depth: 1",
+    "- positions: (30, 0), (33, 0), (36, 0)",
+    "- set-material: Blue ABS",
+    "",
+    "# Element: Boolean",
+    "",
+    "## Left",
+    "",
+    "- width: 2",
+    "- height: 2",
+    "- depth: 1",
+    "- position: 50, 0",
+    "- set-material: Green ABS",
+    "",
+    "## Right",
+    "",
+    "- width: 2",
+    "- height: 2",
+    "- depth: 1",
+    "- position: 51, 0",
+    "- set-material: Blue ABS",
+    "- actions: union",
+    "",
+    "# Element: Boolean",
+    "",
+    *_cube("Ghost", 60, "- set-material: No Such"))
+
+RECUT_LIST = _lines(
+    "# Element: BooleanDifference",
+    "",
+    "## Recut",
+    "",
+    "- set-material: Blue ABS",
+    "",
+    "### Old Plate",
+    "",
+    "- select: Plate",
+    "",
+    "### Notch",
+    "",
+    "- width: 2",
+    "- height: 2",
+    "- depth: 1",
+    "- position: 3, 3",
+    "- z-position: 1.5",
+    "- actions: subtract")
+
+
+@SUITE.case("set-material on a part is the material of what it builds: from a container, cleared, on each copy, after a cut and a merge")
+def materials_on_parts(context):
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        result = _run_on(context, doc, PART_LIST)
+        h.equal(result["errors"],
+                ["Part 'Ghost' (line %d): material 'No Such' (set-material, line %d) is not in the model; the part is built without it. %s"
+                 % (_line_of(PART_LIST, "## Ghost"), _line_of(PART_LIST, "- set-material: No Such"), NOT_IN_MODEL)],
+                "one error for the material that is not in the model")
+        h.equal(result["warnings"], [], "no warning")
+        h.equal(_own_materials(doc),
+                [("Bare", "(layer)"), ("Ghost", "(layer)"), ("Left", "Green ABS"), ("Plate", "Red ABS"),
+                 ("Row", "Blue ABS"), ("Row", "Blue ABS"), ("Row", "Blue ABS")],
+                "the container's material, a cleared one, each copy, the merged solid, and the part built without")
+        h.equal(int(_named_in(doc, "Plate").Geometry.Faces.Count), 11, "the plate was cut and kept its material")
+        merged = _named_in(doc, "Left").Geometry.GetBoundingBox(True)
+        h.close(merged.Max.X - merged.Min.X, 3.0, "the two halves were merged and kept the first one's material")
+        h.contains(result["summary"], "Materials made: 3", "three materials")
+
+        # A select part takes the material a header above gives it, and a cut keeps it.
+        recut = _run_on(context, doc, RECUT_LIST)
+        h.equal(recut["errors"], [], "the second list runs without an error")
+        h.equal(_own_material(_named_in(doc, "Plate")), "Blue ABS", "the solid that was read has the container's material")
+        h.equal(int(_named_in(doc, "Plate").Geometry.Faces.Count), 16, "and was cut again")
+        h.equal(recut["modified"], 1, "the plate was in the model before, so it counts as changed")
+        h.equal(recut["summary"].split("\n")[1:4], ["Objects added: 0", "Objects changed: 1", "Materials made: 0"],
+                "a list that only sets a material speaks of materials too")
+    finally:
+        doc.Dispose()
+
+
+@SUITE.case("the block an Import places takes the part's material")
+def materials_on_an_import(context):
+    import os
+    _copy_file(os.path.join(context.tests_dir, "listModeling", "images", "plate.stl"), _import_file(context, "material-plate.stl"))
+    text = _lines("# Document", "", "- materials:", "  - Red ABS: red", "", "# Element: Boolean", "",
+                  "## Placed Plate", "", "- Import: material-plate.stl", "- set-material: Red ABS")
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        result = _run_on(context, doc, text, _imports_dir(context))
+        h.equal(result["errors"], [], "the list runs without an error")
+        h.equal(_own_materials(doc), [("Placed Plate", "Red ABS")], "the instance has the material")
+    finally:
+        doc.Dispose()
+
+
+STEP_LIST = _lines(
+    "# Document",
+    "",
+    "- materials:",
+    "  - Test Mat Rubber",
+    "    - color: #1b1b1b",
+    "    - roughness: 0.9",
+    "  - Test Mat Steel: gray",
+    "",
+    "# Element: Boolean",
+    "",
+    "- LayerName: Test_Mat::New",
+    "",
+    *(_cube("Mat Cube A", 3010) + _cube("Mat Cube B", 3015) + (
+        "## Finish By Header",
+        "",
+        "- select: Mat Cube A",
+        "- set-material: Test Mat Rubber",
+        "",
+        "## Finish By Layer",
+        "",
+        "- LayerName: Test_Mat::Old",
+        "- LayerMaterial: Test Mat Steel",
+        "- select: Test_Mat::Old",
+        "- set-material: Test Mat Rubber",
+        "",
+        "## Nothing Selected",
+        "",
+        "- actions: deselectAll",
+        "- set-material: Test Mat Rubber",
+        "",
+        "## Missing Material",
+        "",
+        "- select: Mat Cube B",
+        "- actions: changeLayer",
+        "- value: Test_Mat::Moved",
+        "- set-material: Test Mat None",
+        "- actions: delete")))
+
+
+@SUITE.case("the setMaterial step sets what is selected, by header and by layer, in the open model, and stops its header when it cannot")
+def materials_step(context):
+    doc = context.doc
+    old_layer = _ensure_layer(context, "Test_Mat::Old")
+    old_box = _add_box(context, old_layer, "Mat Old Box", 3000, 3001, 0, 1, 0, 1)
+    before = context.object_ids()
+
+    report = _runner_call(context, "RunText", [doc, STEP_LIST, "materials", None])
+    errors = [str(line) for line in report.Errors]
+    h.equal(errors,
+            ["Part 'Nothing Selected' (line %d): nothing is selected for 'setMaterial'."
+             % _line_of(STEP_LIST, "- set-material: Test Mat Rubber", 3),
+             "Part 'Missing Material' (line %d): material 'Test Mat None' is not in the model, so 'setMaterial' set nothing; "
+             "declare it under 'materials' in the '# Document' block; the rest of its steps are skipped."
+             % _line_of(STEP_LIST, "- set-material: Test Mat None")],
+            "the two steps that could not run")
+    h.equal([str(line) for line in report.Warnings], [], "no warning")
+
+    ids = context.added_ids_since(before)
+    h.equal(_own_material(_object(context, _id_named(context, ids, "Mat Cube A"))), "Test Mat Rubber", "a selection by header")
+    h.equal(_own_material(_object(context, old_box)), "Test Mat Rubber", "a selection by layer reaches an object from before the run")
+    h.equal(int(report.ObjectsModified), 1, "which counts as changed; the cube the run made does not")
+
+    # The step before the one that failed stays done, and the step after it never ran.
+    cube_b = _id_named(context, ids, "Mat Cube B")
+    h.equal(_own_material(_object(context, cube_b)), "(layer)", "the cube whose material is missing keeps its layer's")
+    h.equal(_layer_path(context, cube_b), "Test_Mat::Moved", "the changeLayer before the failed step stays done")
+
+    h.equal(_layer_material(doc, "Test_Mat::Old"), "Test Mat Steel", "a sequence gives its layer its material, in the open model")
+    h.equal(str(_object(context, old_box).Attributes.MaterialSource), "MaterialFromObject", "the old box has a material of its own now")
+    h.equal(_layer_material(doc, "Test_Mat::New"), None, "a layer nobody gave a material has none")
+    h.contains(str(report.Summary()), "Materials made: 2", "the summary")
+
+
+LAYER_LIST = _lines(
+    "# Document",
+    "",
+    "- materials:",
+    "  - Steel: gray",
+    "  - Oak: brown",
+    "  - Rubber: black",
+    "",
+    "# Element: Boolean",
+    "",
+    "- LayerName: Mat::New",
+    "- LayerMaterial: Steel",
+    "",
+    *(_cube("A", 0) + _cube("B", 5)
+      + _cube("C", 10, "- LayerName: Mat::There", "- LayerMaterial: Oak")
+      + _cube("D", 15, "- LayerName: Mat::Twice", "- LayerMaterial: Steel")
+      + _cube("E", 20, "- LayerName: Mat::Twice", "- LayerMaterial: Oak")
+      + _cube("F", 25, "- LayerName: Mat::Lost", "- LayerMaterial: No Such")
+      + _cube("G", 30, "- LayerName: Mat::Lost", "- LayerMaterial:  No Such") + (
+        "# Element: Boolean",
+        "",
+        "## Finish",
+        "",
+        "- LayerName: Mat::Seq",
+        "- LayerMaterial: Rubber",
+        "- select: A",
+        "- actions: deselectAll")))
+
+
+@SUITE.case("LayerMaterial sets a layer's material: a new layer, one that is there, a sequence's, the later of two, and a missing one told once")
+def materials_on_layers(context):
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        on = _On(doc)
+        there = _ensure_layer(on, "Mat::There")
+        _add_box(on, there, "Old Box", 100, 101, 0, 1, 0, 1)
+
+        result = _run_on(context, doc, LAYER_LIST)
+        h.equal(result["errors"],
+                ["LayerMaterial (line %d): material 'No Such' is not in the model; layer 'Mat::Lost' keeps the material it has. %s"
+                 % (_line_of(LAYER_LIST, "- LayerMaterial: No Such"), NOT_IN_MODEL)],
+                "a material that is not in the model is told once for the layer, not once for each part")
+        h.equal(result["warnings"],
+                ["Layer 'Mat::Twice' is given material 'Steel' on line %d and 'Oak' on line %d; the later one is used."
+                 % (_line_of(LAYER_LIST, "- LayerMaterial: Steel", 2), _line_of(LAYER_LIST, "- LayerMaterial: Oak", 2))],
+                "two materials for one layer")
+        h.equal(result["added"], 7, "every part is built")
+
+        h.equal(_layer_material(doc, "Mat::New"), "Steel", "a new layer, from the element's defaults")
+        h.equal(_layer_material(doc, "Mat::There"), "Oak", "a layer that was there")
+        h.equal(str(_named_in(doc, "Old Box").GetRenderMaterial(True).Name), "Oak", "an object that was on it shows the material")
+        h.equal(_layer_material(doc, "Mat::Twice"), "Oak", "the later of two")
+        h.equal(_layer_material(doc, "Mat::Lost"), None, "the layer of the missing material has none")
+        h.equal(_layer_material(doc, "Mat::Seq"), "Rubber", "the layer of a sequence, made for it")
+        h.equal(sorted(set([own for _, own in _own_materials(doc)])), ["(layer)"], "no object has a material of its own")
+    finally:
+        doc.Dispose()
+
+
+@SUITE.case("a model saved with its materials has them when it is opened again")
+def materials_survive_a_save(context):
+    import os
+    path = os.path.join(_materials_dir(context), "saved-with-materials.3dm")
+    if os.path.exists(path):
+        os.remove(path)
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        h.equal(_run_on(context, doc, MATERIAL_LIST)["errors"], [], "the list runs without an error")
+        h.ok(doc.Write3dmFile(path, Rhino.FileIO.FileWriteOptions()), "the model is saved")
+    finally:
+        doc.Dispose()
+
+    opened = Rhino.RhinoDoc.OpenHeadless(path)
+    h.not_none(opened, "the saved model opens")
+    try:
+        h.equal(sorted([str(m.Name) for m in opened.RenderMaterials]), ["Brushed Steel", "Clear Lens", "Plain", "Red ABS"],
+                "every material is in use, so every one is saved")
+        _check_material_list(opened, None)
+        h.equal(_own_materials(opened), [("Foot", "(layer)"), ("Knob", "Red ABS"), ("Lens", "Clear Lens"), ("Marker", "Plain")],
+                "and the objects have theirs")
+    finally:
+        opened.Dispose()
+
+
+@SUITE.case("the lamp base example makes three materials, gives each layer its own and the cap the steel")
+def lamp_base_example(context):
+    import os
+    path = context.example("lamp-base.md")
+    doc = Rhino.RhinoDoc.CreateHeadless(None)
+    try:
+        result = _run_on(context, doc, h.read_text(path), os.path.dirname(path), "lamp-base.md")
+        h.equal(result["errors"], [], "lamp-base.md reported errors")
+        h.equal(result["warnings"], [], "lamp-base.md warned")
+        h.equal(result["summary"], "Source: lamp-base.md\nObjects added: 4\nMaterials made: 3", "the summary of the example")
+        h.equal(sorted([str(m.Name) for m in doc.RenderMaterials]), ["Brushed Steel", "Clear Lens", "Red ABS"], "the declared materials")
+        for layer, material in (("Foot", "Brushed Steel"), ("Knob", "Red ABS"), ("Lens", "Clear Lens")):
+            h.equal(_layer_material(doc, layer), material, "the material of layer %s" % layer)
+        h.equal(_own_materials(doc),
+                [("Foot", "(layer)"), ("Knob", "(layer)"), ("Knob Cap", "Brushed Steel"), ("Lens", "(layer)")],
+                "only the cap, whose finish is not its layer's, has a material of its own")
+        for name in ("Foot", "Knob", "Knob Cap", "Lens"):
+            h.ok(_named_in(doc, name).Geometry.IsSolid, "%s is a closed solid" % name)
+    finally:
+        doc.Dispose()

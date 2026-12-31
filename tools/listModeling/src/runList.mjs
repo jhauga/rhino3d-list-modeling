@@ -422,6 +422,7 @@ function refuseOtherOptions(flags) {
   if (flags.model !== undefined) others.push('--model');
   if (flags.effort !== undefined) others.push('--effort');
   if (flags.process !== undefined) others.push('--process');
+  if (flags.createMaterials) others.push('--create-materials');
   if (!flags.check) others.push('--no-check');
   if (flags.repairRounds !== undefined) others.push('--repair-rounds');
   if (flags.resolve !== undefined) others.push('--resolve');

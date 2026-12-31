@@ -12,7 +12,9 @@ import path from 'node:path';
 import { plainLines } from './answer.mjs';
 import { runError } from './errors.mjs';
 import { onceEach } from './resolveAnswer.mjs';
-import { ASSEMBLE_TEXTS, EXAMPLE_FILES, FIT_TEXT_FILE, HOW_FILES_ARRIVE, MADE_BY_LINES, TOOL_DIR, quoted, tidy, wrap } from './prompt.mjs';
+import {
+  ASSEMBLE_TEXTS, EXAMPLE_FILES, FIT_TEXT_FILE, HOW_FILES_ARRIVE, MADE_BY_LINES, MATERIALS_EXAMPLE_FILE, MATERIALS_LINES, MATERIALS_TEXT_FILE, TOOL_DIR, quoted, tidy, wrap,
+} from './prompt.mjs';
 
 /** The text that tells the AI how to write the lists of an entry. */
 export const RESOLVE_TEXT_FILE = 'resolve.md';
@@ -81,12 +83,13 @@ const AXES = ['x', 'y', 'z'];
 /**
  * Reads the texts every resolve prompt is built from: how to write the lists, the syntax
  * reference, the example lists, the text on fits and fasteners, and the text on placing
- * parts. Each is sent as it is.
+ * parts. Each is sent as it is. With `materials`, the text on render materials is read too,
+ * and its example list follows the others; without it neither file is opened.
  *
- * @param {{ fs: { readFileSync: Function }, toolDir?: string }} machine
- * @returns {{ resolve: string, syntax: string, examples: Array<{ name: string, text: string }>, fit: string, placing: string }}
+ * @param {{ fs: { readFileSync: Function }, toolDir?: string, materials?: boolean }} machine
+ * @returns {{ resolve: string, syntax: string, examples: Array<{ name: string, text: string }>, fit: string, placing: string, size: string, materials?: string }}
  */
-export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
+export function loadResolveReference({ fs, toolDir = TOOL_DIR, materials = false }) {
   const repository = path.resolve(toolDir, '..', '..');
   const read = (file, what) => {
     try {
@@ -101,10 +104,11 @@ export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
   return {
     resolve: read(path.join(toolDir, 'prompts', RESOLVE_TEXT_FILE), 'The text that tells the AI how to write the lists of an entry'),
     syntax: read(path.join(repository, 'docs', 'syntax.md'), 'The syntax reference'),
-    examples: EXAMPLE_FILES.map((name) => ({ name, text: read(path.join(repository, 'examples', name), `The example list ${name}`) })),
+    examples: [...EXAMPLE_FILES, ...(materials ? [MATERIALS_EXAMPLE_FILE] : [])].map((name) => ({ name, text: read(path.join(repository, 'examples', name), `The example list ${name}`) })),
     fit: read(path.join(toolDir, 'prompts', FIT_TEXT_FILE), 'The text on fits and fasteners'),
     placing: read(path.join(toolDir, 'prompts', PLACING_TEXT_FILE), 'The text on placing parts'),
     size: read(path.join(toolDir, 'prompts', SIZE_TEXT_FILE), 'The text on sizing printed parts'),
+    ...(materials ? { materials: read(path.join(toolDir, 'prompts', MATERIALS_TEXT_FILE), 'The text on render materials') } : {}),
   };
 }
 
@@ -112,12 +116,13 @@ export function loadResolveReference({ fs, toolDir = TOOL_DIR }) {
  * Builds the prompt for one entry.
  *
  * Its parts, in order, each in a tag of its own: how to write the lists; the syntax
- * reference; the example lists; the text on fits; the text on placing parts, when the
+ * reference; the example lists; the text on fits; the text on render materials, when the
+ * run makes them; the text on placing parts, when the
  * assembly may change; the whole report and its goal; the entry; each list the answer may
  * write, from where it starts; the lists of other parts staged for the AI to open; what
  * each starting list builds of its part; the assembly; the parts; the views; what this run
  * has done; for a retry the last try and the person's notes; the line on how the parts are
- * made; and the closing line.
+ * made; the line on render materials; and the closing line.
  *
  * @param {ResolveParts} parts
  * @returns {string}
@@ -201,6 +206,7 @@ function sections(parts) {
     wrap('syntax_reference', reference.syntax),
     ...reference.examples.map((example) => wrap('example_list', example.text, ` file="${example.name}"`)),
     wrap('fit_guide', reference.fit),
+    ...(reference.materials === undefined ? [] : [wrap('materials_guide', reference.materials)]),
     // A size step gets the text on sizing and the files of the 3d-printing skill.
     ...(isStep(parts) ? [wrap('size_guide', reference.size), ...skillSection(parts)] : []),
     ...(assemblyMayChange(parts) ? [wrap('placing_guide', placingForResolve(reference.placing))] : []),
@@ -216,7 +222,20 @@ function sections(parts) {
     ...doneSection(parts),
     ...retrySections(parts),
     ...(madeBy === undefined ? [] : [madeBy]),
+    ...materialsLine(parts),
   ];
+}
+
+// A list that declares or sets a material, by the keys of those lines as the parser compares them.
+const MATERIAL_LINE = /^\s*[-*+]\s*(?:(?:materials?|set[ _-]?material|layer[ _-]?material)\s*:|actions\s*:.*\bset[ _-]?material\b)/im;
+
+// The line on render materials: wanted when the run makes them, none otherwise. A run that
+// makes none says nothing when a list it starts from has materials: asked for none, the AI
+// would take them out of a list a person gave them.
+function materialsLine(parts) {
+  if (parts.reference.materials !== undefined) return [MATERIALS_LINES.wanted];
+  const kept = Object.values(parts.starting ?? {}).some((start) => MATERIAL_LINE.test(start?.text ?? ''));
+  return kept ? [] : [MATERIALS_LINES.none];
 }
 
 /**
@@ -503,11 +522,34 @@ function partsSection(parts) {
     }
     lines.push(`Units: ${part.units}. Absolute tolerance: ${number(part.tolerance)}.`);
     if (part.layers?.length > 0) lines.push(`Layers: ${part.layers.map((layer) => `${quoted(layer.path)} (${layer.objects})`).join(', ')}`);
+    if (part.materials) lines.push(...materialLines(part.materials));
     const solids = part.solids === 1 ? '1 is a closed solid' : `${part.solids} are closed solids`;
     lines.push(`Objects: ${part.count}, of which ${solids}${part.more > 0 ? `; the ${part.objects.length} largest are listed` : ''}`);
     part.objects.forEach((object, position) => lines.push('', ...objectLines(object, position + 1)));
   });
   return wrap('parts', lines.join('\n'));
+}
+
+// The values of a Physically Based material, in the order a list writes them.
+const MATERIAL_VALUES = ['color', 'metallic', 'roughness', 'opacity', 'ior', 'clearcoat', 'emission'];
+
+// The render materials of a part, which the survey tells in a run that makes materials: each
+// with its values when it is Physically Based, the layers that have one, and the objects
+// that have one of their own.
+function materialLines(materials) {
+  const list = materials.list ?? [];
+  if (list.length === 0) return ['Render materials: none.'];
+  const lines = [`Render materials: ${list.length}, as the model has them now.`];
+  for (const material of list) {
+    const values = MATERIAL_VALUES.filter((key) => material.values?.[key] !== undefined).map((key) => {
+      const value = material.values[key];
+      return `${key} ${typeof value === 'number' ? number(value, 4) : value}`;
+    });
+    lines.push(`- ${quoted(material.name)}: ${values.length > 0 ? values.join(', ') : `${material.type || 'a type that is not known'}, with no values to copy`}`);
+  }
+  for (const layer of materials.layers ?? []) lines.push(`- the layer ${quoted(layer.path)} has ${quoted(layer.material)}`);
+  const own = (materials.objects ?? []).map((object) => `- an object on ${quoted(object.layer)}${object.name ? ` named ${quoted(object.name)}` : ''} has ${quoted(object.material)} of its own`);
+  return [...lines, ...onceEach(own)];
 }
 
 function viewsSection(parts) {

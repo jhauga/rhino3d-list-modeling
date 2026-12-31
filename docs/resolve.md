@@ -95,6 +95,9 @@ your computer.
   - six pictures: the assembly from four sides, and the part the entry
     starts in from two. After a try whose lists came out different from the
     parts, pictures of each built part beside its part as well;
+  - when the report asks for materials: a short text on render materials,
+    one more example list, and for each part the render materials it has now
+    (see [Render materials](#render-materials));
   - what the earlier entries of the run did;
   - for an entry you asked to try again: the last try and its lists, your
     notes, the histories and pictures they name, and what changed in the
@@ -110,7 +113,7 @@ your computer.
   nothing, so it costs nothing.
 
 Most of what is sent is the same for every entry: the syntax reference and
-the texts that go with it come to about 90,000 characters. The measurements
+the texts that go with it come to about 100,000 characters. The measurements
 and the starting lists add to that: a few thousand characters for a small
 part, many more for a large one. An entry whose affected parts are `unknown`
 sends every part of the assembly.
@@ -318,10 +321,11 @@ line.
 
 ### Settings in the report
 
-`ai-tool`, `model`, `effort`, `timeout` and `process` at the left edge of
-the report apply to its runs. For each one the first of these wins: the
-option on the command line, the line in the report, your saved settings, the
-default. `timeout` and `process` are never saved. `output`, `goal` and
+`ai-tool`, `model`, `effort`, `timeout`, `process` and `create-materials`
+at the left edge of the report apply to its runs. For each one the first of
+these wins: the option on the command line, the line in the report, your
+saved settings, the default. `timeout`, `process` and `create-materials` are
+never saved. `output`, `goal` and
 `printed parts` are read from the report only. A `prompt.md` in the folder
 is not read by a resolve run.
 
@@ -330,6 +334,9 @@ melted plastic), `resin`, or `none`. It sets the clearances the AI uses and
 the joint that holds a screw (see
 [Printed parts and fits](#printed-parts-and-fits)). A report without the
 line is treated as FDM for threads, and the AI says so.
+
+`create-materials` says whether the lists also say how the parts look:
+`true` or `false`. See [Render materials](#render-materials).
 
 ## Making a report to fill in
 
@@ -347,8 +354,9 @@ Without a folder it uses the folder you are in.
   it to `resin` or `none` when that is how your parts are made.
 - `assembly` is filled in with `assembly.3dm` when the folder holds one, or
   with the only Rhino model in the folder.
-- Notes say how to write `goal`, `printed parts`, `output` and `list` lines.
-  They are notes, so they do nothing until you write the lines yourself.
+- Notes say how to write `goal`, `printed parts`, `output`, `list` and
+  `create-materials` lines. They are notes, so they do nothing until you
+  write the lines yourself.
 - A note lists the parts the assembly links, ready to copy into an entry.
 - An example entry is in the file as a note. It does nothing until you write
   an entry of your own.
@@ -1016,6 +1024,65 @@ AI calls: at most 12 (3 steps, each 1 try and 3 repair rounds).
 A report with entries as well runs the entries first, then the steps, which
 start from the lists the entries wrote.
 
+## Render materials
+
+A list can also say how a part looks in Rhino: its color, and how shiny or
+how clear it is. Such a look is a render material. It is not a print
+material: `printed parts` says what a part is printed from (`pla`, `tpu`),
+and a render material says only how the part looks on the screen.
+
+One line at the left edge of the report asks every list of a run to carry
+its render materials:
+
+```text
+# Assembly Report
+
+- assembly: enclosure.3dm
+- create-materials: true
+- goal: Fit the lid to the base.
+```
+
+- `yes` and `no` mean `true` and `false`. Without the line it is `false`.
+  Any other word is a problem: a run stops on it, and a dry run tells it.
+- `--create-materials` with `--resolve` does the same for one run, and wins
+  over the line. Nothing is saved.
+- `--dry-run` shows
+  `Materials: yes, prompts/materials.md is sent with every entry` and where
+  the setting came from, or `Materials: no`.
+
+With `true`:
+
+- The AI gets a short text on render materials and one more example list,
+  with every entry and with every step of `do: 3d-printing`.
+- For each part, Rhino also tells the AI the render materials the part has
+  now: each material with its values, the layers that have one, and the
+  objects that have one of their own. The AI is told to keep them.
+- A part that has none gets one that suits what the report says about it. A
+  printed part gets one named after its print material, such as PLA.
+- Each list declares its materials in its `# Document` block and sets them
+  on its layers or parts. [Materials](syntax.md#materials) on the Syntax
+  page explains those lines.
+- The check of a list looks at its materials too. A list that builds a part
+  and declares no material, or sets a material it does not declare, goes
+  back to the AI.
+
+With `false`, or without the line:
+
+- The AI is told in one line to write no material.
+- A starting list that has materials keeps them. For such a list that line
+  is left out, so its materials are not taken out when the list is written
+  again.
+
+Good to know:
+
+- The checks that compare a built part with its part measure shapes. They do
+  not compare materials.
+- The values are told for a Physically Based material, the kind a list
+  makes. A material of another kind, such as Rhino's Plastic or Paint, is
+  told to the AI by its name and its kind, without values.
+- This setting has been tried with prepared answers only, not yet with a
+  real AI tool. Read the materials of a first list before you rely on them.
+
 ## Steps left for a person
 
 Some steps only a person can do. The AI lists them in `<hand_steps>`:
@@ -1277,6 +1344,13 @@ should.
   starting lists and six pictures, so a small feature may need to be named
   in the entry.
 
+## What changed from 0.0.0-alpha.3.6.0
+
+- `create-materials: true` in the report, or `--create-materials`, has every
+  list of a run declare and set its render materials. See
+  [Render materials](#render-materials).
+- With it, the AI is told the render materials each part has now.
+
 ## What changed from 0.0.0-alpha.3.5.1
 
 - `do: 3d-printing` sizes the printed parts for printing, one step for each,
@@ -1314,5 +1388,5 @@ should.
 
 Every option of the command is on the
 [Command Line](command-line.md#options) page. These go with `--resolve`:
-`-a`, `-m`, `-e`, `--timeout`, `--process`, `--repair-rounds`, `--close` and
-`--dry-run`.
+`-a`, `-m`, `-e`, `--timeout`, `--process`, `--create-materials`,
+`--repair-rounds`, `--close` and `--dry-run`.

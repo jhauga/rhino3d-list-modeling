@@ -13,7 +13,7 @@ read the [cheatsheet](syntax_cheatsheet.md).
 Headers give the structure and bullets give the values:
 
 ```text
-# Document                 settings for the whole list: units, tolerance, file name, layers
+# Document                 settings for the whole list: units, tolerance, file name, layers, materials
 # Element: <Type>          one operation applied across the parts below it
 - key: value               a default for every part in the element
 ## <Name>                  a header: a part, or a container for deeper headers
@@ -31,7 +31,7 @@ Headers give the structure and bullets give the values:
   element type (see [Element types](#element-types)). `# BooleanDifference`
   without the `Element:` prefix also works.
 - `# Document` is not an element: its lines hold the units, the tolerance, the
-  file name of the model and the layers of the whole list (see
+  file name of the model, the layers and the materials of the whole list (see
   [Document block](#document-block)).
 - Every other header names a **part**, and the name becomes the object name in
   Rhino. A header belongs under the nearest header above it with fewer `#`, at
@@ -52,7 +52,7 @@ Headers give the structure and bullets give the values:
   a shape, it runs its steps in order on what is selected, the way a person
   selects objects in Rhino and runs a command on them (see [Steps](#steps)).
 - Property bullets may use `-`, `*` or `+`; lists written by the plugin use
-  `-`. Keys are case-insensitive and ignore spaces and underscores, so
+  `-`. Keys are case-insensitive and ignore spaces, hyphens and underscores, so
   `LayerName`, `layer name` and `layer_name` are the same key.
 - A property can carry **nested lines**, indented under it. `filletEdge`,
   `chamferEdge`, `points`, `positions`, `radius` and `LayerName` read their
@@ -61,6 +61,7 @@ Headers give the structure and bullets give the values:
   [Several places](#several-places), [Pipes](#pipes) and
   [Nested layers](#nested-layers)). Under any other property, nested lines are
   read as ordinary properties of the part, so uneven indentation does no harm.
+  In the document block, `layers` and `materials` read theirs.
 
 Lines starting with `()->`, `()=>` or `<!--` are comments, and an HTML comment
 may span several lines. Block quotes (`> note`) and thematic breaks (`---`) are
@@ -85,6 +86,10 @@ first:
     - Plate: #0000bf
     - Fixtures
       - Clamp (left): 200, 200, 200
+- materials:
+  - Brushed Steel
+    - color: #b0b5b9
+    - metallic: 1
 ```
 
 | Line | Meaning |
@@ -93,6 +98,7 @@ first:
 | `tolerance` | The absolute tolerance the run works at, for booleans, joins, caps, fillets, pipes and loops, in place of the document's. It is a length: it takes a unit, and a plain number is in the list's units. The document's own setting is not changed; the command line says which tolerance the run used when it differs. |
 | `FileName` | The name of the Rhino model the list builds. `bracket` and `bracket.3dm` both name `bracket.3dm`. The line builds nothing and changes nothing that is built: it says under which name the model is to be saved (see [The model's file name](#the-models-file-name)). |
 | `layers` | A tree of nested bullets, one layer each, made before anything is built, parents first, in the order written. |
+| `materials` | A tree of nested bullets, one render material each, made after the layers and before anything is built (see [Materials](#materials)). |
 
 - A layer line is a name, optionally followed by a colon and a color in any form
   `LayerColor` accepts (see [Colors](#colors)). When the text before the colon
@@ -314,6 +320,8 @@ own would build every one.
 | --- | --- | --- | --- |
 | `LayerName` | text, or a nested layer path | current layer | Optional on every part. Created if missing; a missing or `null` value builds on the layer that is current when the list runs. On a `select` part with no target, the layer to read; a `select` step without a value reads the nearest one above it. See [Nested layers](#nested-layers). |
 | `LayerColor` | color | layer default | Only used when the layer is created. A layer the [Document block](#document-block) declares takes its color from there. See [Colors](#colors). |
+| `LayerMaterial` | the name of a material | | The render material of the layer `LayerName` names, set also on a layer that is there already. See [Materials](#materials). |
+| `set-material` | the name of a material | | On a part, the render material of every object the part adds. In a sequence, a step that sets the material of what is selected. See [Materials](#materials). |
 | `orientation` | `top`, `bottom`, `front`, `back`, `right`, `left` (`side` = left) | `top` | Decides the axis mapping. |
 | `shape` | `rectangle`, `square`, `circle`, `ellipse`, `polygon:N`, `hexagon`, `octagon`, `points`, `helix`, ... | `rectangle` | See [Shapes](#shapes). |
 | `points` | pairs on one line, or one pair, `arc` or `bezier` per nested line | | An outline measured from the part's position. See [Outlines from points](#outlines-from-points). |
@@ -334,7 +342,7 @@ own would build every one.
 | `curve` | a part name or an object name | | The curve a pipe follows. See [Pipes](#pipes). |
 | `Import` | the path of a file | | Places that file as a block, in place of building a shape. With `actions: select`, reads a Rhino model's solids for the element to cut. See [Import](#import). |
 | `rotation` | a number of degrees | `0` | Spins an import about its depth axis. Read on an import only. See [Import](#import). |
-| `actions` | `extrude`, `curve`, `pipe`, `revolve` or `select`, then `subtract`, `union` or `inlay`; or step words | `extrude` | See [Actions](#actions). The step words (`select`, `deselect`, `deselectAll`, `offset`, `extrude`, `booleanDifference`, `copy`, `paste`, `changeLayer`, `delete`) run as steps; see [Steps](#steps). |
+| `actions` | `extrude`, `curve`, `pipe`, `revolve` or `select`, then `subtract`, `union` or `inlay`; or step words | `extrude` | See [Actions](#actions). The step words (`select`, `deselect`, `deselectAll`, `offset`, `extrude`, `booleanDifference`, `copy`, `paste`, `changeLayer`, `setMaterial`, `delete`) run as steps; see [Steps](#steps). |
 | `select` | a target, or nothing | | A step that adds the objects a target names to the selection. Alone under a header, it makes a select part. See [Targets](#targets). |
 | `deselect` | a target | | A step that takes the objects a target names out of the selection. |
 | `value` | a number, a layer or a target | | The input of the step above it, the one Rhino would ask for. See [Steps](#steps). |
@@ -615,8 +623,8 @@ of a screw, or the cutter that leaves a threaded hole:
 
 ### Colors
 
-`LayerColor` and the layer lines of the [Document block](#document-block)
-accept .NET color names with or without spaces (`Dark Blue`, `darkblue`,
+`LayerColor`, the layer lines of the [Document block](#document-block) and the
+colors of a material accept .NET color names with or without spaces (`Dark Blue`, `darkblue`,
 `Brown`), hex triplets (`#1f2a44`, `#fa0`), and channel lists (`31, 42, 68` or
 `rgb(31, 42, 68)`). A value that cannot be read produces a warning and the layer
 keeps its color.
@@ -911,6 +919,7 @@ word.
 | `copy` | | none |
 | `paste` | | none |
 | `changeLayer` | `setLayer` | a layer, written as for `LayerName` |
+| `setMaterial` | | the name of a material (see [Materials](#materials)) |
 | `delete` | | none |
 
 `difference` and `cut` already mean `subtract`, so `booleanDifference` has no
@@ -923,7 +932,9 @@ header, the one Rhino would ask for when the command runs: a number, a layer
 or the objects to use.
 
 - `- select: Plate` is short for `- actions: select` followed by
-  `- value: Plate`, and the same goes for `deselect`.
+  `- value: Plate`, and the same goes for `deselect`. In a sequence,
+  `- set-material: Red ABS` is short for `- actions: setMaterial` followed by
+  `- value: Red ABS`.
 - Numbers take units and arithmetic like every other number.
 - A `value` with no step above it, or under a step that takes none, produces a
   warning and is ignored.
@@ -945,12 +956,15 @@ sequence when they hold any of these:
 Otherwise a lone `select` makes the header a select part (see
 [Editing solids already in the model](#editing-solids-already-in-the-model)),
 and anything else is a part, as always. A single `actions: extrude` line is
-still an extruded part.
+still an extruded part. A `set-material` line is left out of this reading: it
+never makes a header a sequence, and it is a step only when the header's other
+lines make it a sequence or a select part (see [Materials](#materials)).
 
 - Steps run where they are written and are never passed down. A `select`,
   `deselect` or `value` line or a step word on a container, in an element's
   defaults or under a group reference produces one warning and is ignored. A
-  role such as `actions: subtract` on a container still reaches its parts.
+  role such as `actions: subtract` on a container still reaches its parts, and
+  a `set-material` line there is a shared value, not a step.
 - A sequence does not use a shape, dimensions or a position; writing them
   gives an info line. `depth` is read by `extrude`, and `orientation` by
   `extrude` and `offset`.
@@ -992,6 +1006,7 @@ an object that a later element builds.
 | `copy` | the selection | Remembers it. Nothing in the model changes, and the computer's clipboard is not used. | unchanged |
 | `paste` | what `copy` remembered | A copy of each object in the same place, with the same name, layer and attributes. | the copies |
 | `changeLayer` | the selection | Moves it to the layer, creating the layer when needed; the header's `LayerColor` colors a layer created this way. | unchanged |
+| `setMaterial` | the selection | Gives every selected object, of any kind, the render material as its own. An object that has it already is passed over. | unchanged |
 | `delete` | the selection | Removes it from the model. | empty |
 
 - **Offset direction.** A closed curve grows for a positive distance and
@@ -1022,8 +1037,8 @@ an object that a later element builds.
   with and warns once about the others (`offset needs curves; 2 selected
   objects that are not curves are left alone.`). With none it can work with,
   or with nothing selected, it is an error. The same goes for `copy`,
-  `changeLayer` and `delete` with nothing selected, and for `paste` with
-  nothing copied.
+  `changeLayer`, `setMaterial` and `delete` with nothing selected, and for
+  `paste` with nothing copied.
 - **Stopping.** A step that reports an error stops its header. Steps already
   done stay done, and the rest of the list still runs.
 - Steps do not give the thin-part warning: their solids have no dimensions in
@@ -1491,8 +1506,10 @@ of its own, and the type of its element does not matter:
 | `right` | +Y | +Z | +X |
 | `left` / `side` | +Y | -Z | -X |
 
-- **What it reads:** `LayerName` and `LayerColor`, for the layer of the
-  instance, and the lines above. A shape, a size or an edge block is not used.
+- **What it reads:** `LayerName`, `LayerColor` and `LayerMaterial`, for the
+  layer of the instance, `set-material`, for the instance itself (see
+  [Materials](#materials)), and the lines above. A shape, a size or an edge
+  block is not used.
   `subtract`, `union` and `inlay` are ignored with a warning: an import is
   placed as it is and takes no part in the cuts of its element.
 - **Like any part,** it is owned by its header: a step can select it, and
@@ -1548,6 +1565,197 @@ cannot be written as a list:
 
 This line is not the `Import` route of the `ListModeling` command, which picks
 a list file and runs it (see [Usage](usage.md)).
+
+## Materials
+
+A list can make Rhino render materials and set them on layers and on objects,
+so the model looks like the thing it shows. A render material is how an object
+looks: its color and its shine. It says nothing about what a part is made of
+or printed from. Three lines do the work: the `materials` tree of the
+[Document block](#document-block) declares the materials, `LayerMaterial`
+gives one to a layer, and `set-material` gives one to objects.
+
+```markdown
+# Document
+
+- units: mm
+- materials:
+  - Brushed Steel
+    - color: #b0b5b9
+    - metallic: 1
+    - roughness: 0.35
+  - Red ABS: #c0392b
+
+# Element: Boolean
+
+- LayerName: Foot
+- LayerMaterial: Brushed Steel
+
+## Foot
+
+- shape: circle
+- radius: 40
+- depth: 12
+
+## Knob
+
+- shape: circle
+- radius: 8
+- z-position: 12
+- depth: 10
+- set-material: Red ABS
+```
+
+The layer `Foot` gets the steel, so the foot shows it. The knob is on the same
+layer and gets the red plastic as its own.
+
+### Declaring materials
+
+- The `materials` line (also `material`) belongs to the `# Document` block and
+  to no other place. Each line nested under it is one material. The materials
+  are made after the layers and before anything is built, in the order written.
+- A material line is a name, or a name, a colon and one value: a color (see
+  [Colors](#colors)), or the path of a material file that ends in `.rmtl`. The
+  name is read as the name of a layer line is, and one pair of quotes around it
+  is dropped.
+- The lines nested under a material are its values:
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `color` | a color | The base color. |
+| `metallic` | 0 to 1 | 0 for plastic, paint, rubber or wood; 1 for metal. |
+| `roughness` | 0 to 1 | 0 is a mirror, 1 is dull. |
+| `opacity` | 0 to 1 | 1 is solid, 0 is clear. |
+| `ior` | 1 or more | How strongly a clear material bends light. Glass is 1.5. |
+| `clearcoat` | 0 to 1 | A glossy coat on top, as on lacquer. |
+| `emission` | a color | The color of the light the material gives off. |
+| `file` | a path that ends in `.rmtl` | The material is loaded from that file. |
+
+- A value that is not written keeps Rhino's default. A material made from
+  values is always a Physically Based material.
+- A number outside its range warns and is moved to the nearest end of the
+  range. A number or a color that cannot be read warns and is not used. A key
+  the table does not hold warns and is kept.
+- `file` beside other values loads the file and ignores the other values, with
+  a warning. A `file` that does not end in `.rmtl` is an error.
+- A name is compared without regard to case. A material named twice is one
+  material, and the later values win.
+
+A material from a file:
+
+```markdown
+# Document
+
+- materials:
+  - Oak: finishes/oak.rmtl
+```
+
+### When the list runs
+
+Each declared material is looked up in the model by its name before it is made,
+because Rhino itself allows two materials of one name.
+
+- **Not in the model.** It is made from its values, or loaded from its file and
+  given the name the list writes.
+- **In the model, with values written.** The values are set on it again, so
+  running a changed list changes the look. A material of that name that is not
+  Physically Based is left as it is, with a warning.
+- **In the model, with a bare name or a file.** It is left as it is. A file is
+  never loaded twice.
+- **Several of that name.** The first is used, with a warning.
+- **Files.** A relative path starts where an `Import` path starts (see
+  [Import](#import)). The file is read before Rhino gets it. A file that is
+  missing, is not a material file, or holds no material this Rhino can load is
+  an error for that material, and the rest of the list still runs.
+- **Saving.** A saved model keeps only the materials a layer or an object
+  uses. A material that is declared and never set is gone when the model is
+  opened again; an info line names it.
+- The summary of a run says how many materials it made and how many were in
+  the model already.
+
+### LayerMaterial
+
+`LayerMaterial: <name>` is written beside `LayerName` and is a shared value
+like it. It sets the material of the layer that `LayerName` names.
+
+- The layer gets its material when a part is built on it, when a select part
+  reads its objects, and when a sequence runs, before its first step. The layer
+  is made when it is missing.
+- It is set also on a layer that is there already. This is where it differs
+  from `LayerColor`, which only colors a layer it creates.
+- Every object on the layer that takes its material from its layer shows it,
+  as every new object does.
+- Without a `LayerName`, its own or from a header above, it warns and is not
+  used. The layer that happens to be current is never given a material.
+- Two different materials for one layer in one run: the one written later in
+  the list is used, with a warning.
+- A layer of the `layers` tree takes no material there. Give it one where a
+  part names the layer.
+
+### set-material
+
+`set-material: <name>` has two readings, and the header's own lines decide.
+
+**On a part** it is a property: the material of every object the part adds to
+the model.
+
+- That is the solid or curve of the part, each copy of `positions`, an inlay,
+  and the block an `Import` places.
+- It is a shared value. On a container or in an element's defaults it reaches
+  every part below it, the nearest header wins, and an empty value clears it.
+- The solid left after a cut or a merge keeps it, as it keeps its layer and its
+  name. When parts with different materials merge, the solid takes the first
+  part's. A cutter is used up and leaves nothing to set.
+- A select part gives a `set-material` from a header above it to the closed
+  solids it reads.
+
+**In a sequence** it is a step, run in its place among the others: it sets the
+material of every selected object, and the selection stays as it is.
+
+```markdown
+# Document
+
+- materials:
+  - Black Rubber
+    - color: #1b1b1b
+    - roughness: 0.9
+
+# Element: Boolean
+
+## Feet Finish
+
+- select: Shop::Feet
+- set-material: Black Rubber
+```
+
+**Which reading.** Read the header's own lines without the `set-material`
+line. When they make the header a sequence or a select part (see
+[Sequences](#sequences)), the header is a sequence and the line is a step.
+Otherwise the header is a part and the line is its property.
+
+- `select` and `set-material` under one header are two steps, and the header
+  cuts nothing.
+- A `set-material` line never makes a header a sequence by itself.
+- A sequence takes no `set-material` from the headers above it, and the
+  objects its steps make get none.
+- A header that reads a model as solids (`Import` with `actions: select`) and
+  holds a `set-material` line is a sequence with an import, which is an error.
+  Set the material from another header, or from a header above.
+
+### A material that is not there
+
+- A `set-material`, a `setMaterial` step or a `LayerMaterial` may name a
+  material the list does not declare, for a model that has it already. The
+  parser says so with an info line.
+- When the list runs and the material is not in the model, it is an error. A
+  part is still built, without the material. A step stops its header. A layer
+  keeps the material it has, and the error comes once for each layer.
+
+### Materials and imports
+
+A `set-material` that reaches an `Import` is set on the placed block. The
+objects inside a block keep the material settings of their own file, so a part
+gets its materials in the list that builds it, not in the list that places it.
 
 ## Element types
 
@@ -1633,6 +1841,9 @@ as blocks, a plate with feet and two brackets, and builds a spacer between them.
 [examples/fit-coupon.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/fit-coupon.md) is a test print for 3D printed
 fits: a plate with five holes, each a little larger than a 10 mm peg, and the
 peg, in millimeters.
+[examples/lamp-base.md](https://github.com/jhauga/rhino3d-list-modeling/blob/main/examples/lamp-base.md) declares three render
+materials and sets them: a steel foot, a red knob with a steel cap, and a clear
+lens.
 
 A longer walk-through of writing a parts list, with small standalone scripts
 that build one in Rhino and in FreeCAD:
@@ -1662,7 +1873,12 @@ part is built:
   imported, of a file that is missing or cannot be read, of a list that would
   import itself or lies more than eight lists deep, of a list that builds
   nothing, and an `Import` on a header that runs steps. The errors of an
-  imported list are reported with its file name in front.
+  imported list are reported with its file name in front. So are a material
+  file whose name does not end in `.rmtl`, one that is missing, is not a
+  material file or holds no material this Rhino can load, and a `set-material`,
+  a `setMaterial` step or a `LayerMaterial` that names a material that is not
+  in the model when the list runs. The part is still built, without the
+  material, and a layer keeps the one it has.
 - **Warning**: a value could not be read but resolves to a documented default,
   so the part is still built. An unknown color, orientation, shape or action, a
   position with the wrong number of values, extra action words, a square whose
@@ -1681,14 +1897,22 @@ part is built:
   that reaches no selected solid. An unknown action word names the closest
   known word when one is near. So are `subtract`, `union` or `inlay` on an
   import, a unit on `rotation`, and an imported list that changed objects
-  that were in the model before.
+  that were in the model before. So are a value on the `materials` line
+  itself, a material line without a name, a material value that cannot be read
+  or lies outside its range, a material key the table does not hold, values
+  written beside a `file`, a `LayerMaterial` without a `LayerName`, two
+  materials for one layer, several materials of one name in the model, and a
+  material of that name that is not Physically Based.
 - **Info**: ignored lines, assumed defaults, a repeated container whose lines
   only change its values, a part mentioned twice in one element, a shape,
   dimensions or position written on a sequence, which steps do not use, a
   second document block, an unknown document line, and `turns` or `pitch` on a
   shape other than a helix. So are a shape, a size or an edge block on an
   import, `rotation` on a part that imports nothing, and a block that got a
-  number after its name.
+  number after its name. So are a `materials` line with nothing under it, a
+  material declared twice, a material that is set and not declared, a material
+  that is declared and never set, and a declared material that is in the model
+  already and is left as it is.
 
 Booleans with a solid about as thin as the model's absolute tolerance can fail,
 or worse, succeed with the wrong shape. When the run warns about one, a finer

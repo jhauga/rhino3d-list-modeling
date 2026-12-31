@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { takeList } from './answer.mjs';
 import { checkListParts, checkParts, describeAssembly, gatherFiles, importNotes, judgeImports, resolveImports } from './assemble.mjs';
-import { checkList, countText, diagnosticLines, locateChecker, repairList } from './check.mjs';
+import { checkList, countText, diagnosticLines, judgeMaterials, locateChecker, repairList } from './check.mjs';
 import { USAGE, checkValues, helpText, parseCommandLine, toolVersion } from './cli.mjs';
 import { PROMPT_FILE_NAME, readConfigFolder } from './configFolder.mjs';
 import { oldVariableNotes } from './env.mjs';
@@ -211,10 +211,17 @@ Usage: ${USAGE.run.replace(' [--close]', ' --into <model.3dm> [--close]')}`);
     note(assemblyLine);
     await checkListParts(inputs, io);
   }
-  // An assembly run reads the texts of its type after the guide, and a run whose parts must
-  // fit reads the text on fits and fasteners after those.
+  // An assembly run reads the texts of its type after the guide, a run whose parts must fit
+  // reads the text on fits and fasteners after those, and a run that asks for render
+  // materials reads the text on materials after that.
   const fit = sendsFitText({ assemble: request.assemble === true, type: request.type, process: request.process });
-  const reference = loadReference({ fs: io.fs, toolDir: io.toolDir, assemble: request.assemble ? request.type : undefined, fit });
+  const reference = loadReference({
+    fs: io.fs,
+    toolDir: io.toolDir,
+    assemble: request.assemble ? request.type : undefined,
+    fit,
+    materials: request.createMaterials,
+  });
   if (!request.dryRun && request.listFile !== null) prepareListFile(request.listFile, io.fs);
 
   // Reading a Rhino model needs a package that is loaded only when one is given.
@@ -349,6 +356,10 @@ function sameConfigFolder(first, second, io) {
 // no paths yet. The checker is then given no folder, each import line is judged against
 // the parts, and a name that is no part is an error a repair round is told. A repair round
 // gets the list as the AI wrote it, with names. The list that is returned has paths.
+//
+// A run that asks for render materials also judges what the list declares and sets: a list
+// without a material, and a material that is set and not declared, are errors a repair
+// round is told.
 async function checkAndRepair(list, { request, parts, ask, say, note, io, assembly }) {
   const checker = locateChecker({ findProgram: io.findProgram, fs: io.fs, toolDir: io.toolDir, checkerDll: io.checkerDll });
   if (!checker.ok) {
@@ -360,9 +371,10 @@ async function checkAndRepair(list, { request, parts, ask, say, note, io, assemb
   const listFolder = request.listFile === null ? null : path.dirname(request.listFile);
   // A list that goes to a file has a folder, which is where its relative import paths
   // start: a file it imports and that is not there is an error the repair round sees.
+  const judge = request.createMaterials ? judgeMaterials : (checked) => checked;
   const check = assembly
-    ? async (text) => judgeImports(await checkList(text, checker, machine), text, assembly.parts, listFolder, io.platform)
-    : (text) => checkList(text, checker, machine, { baseFolder: listFolder });
+    ? async (text) => judge(judgeImports(await checkList(text, checker, machine), text, assembly.parts, listFolder, io.platform))
+    : async (text) => judge(await checkList(text, checker, machine, { baseFolder: listFolder }));
   const first = await check(list);
   if (!first.ok) {
     note(first.note);
@@ -434,6 +446,7 @@ function withoutAnImage(flags, where, io, note) {
   if (flags.prompt !== undefined) runOnly.push('--prompt');
   if (flags.timeoutSeconds !== undefined) runOnly.push('--timeout');
   if (flags.process !== undefined) runOnly.push('--process');
+  if (flags.createMaterials) runOnly.push('--create-materials');
   if (flags.repairRounds !== undefined) runOnly.push('--repair-rounds');
   if (!flags.check) runOnly.push('--no-check');
   if (flags.dryRun) runOnly.push('--dry-run');
@@ -570,6 +583,7 @@ function dryRunText({ request, configFile, staging, prompt, adapter, program, co
     `Check:    ${request.check ? `on, ${request.repairRounds} repair ${request.repairRounds === 1 ? 'round' : 'rounds'}` : 'off'}`,
     `Process:  ${request.process ?? 'none'} (${sourceText(request.processSource)})`,
     `Fit text: ${fit ? 'yes, prompts/fit.md is sent' : 'no'}`,
+    `Materials: ${request.createMaterials ? `yes, prompts/materials.md is sent (${sourceText(request.createMaterialsSource)})` : 'no'}`,
     'Description from the person:',
     ...(request.prompt === '' ? ['  (none)'] : request.prompt.split(/\r?\n/).map((line) => `  ${line}`)),
   ];

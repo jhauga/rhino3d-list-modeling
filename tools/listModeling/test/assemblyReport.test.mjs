@@ -1545,6 +1545,9 @@ const HINTS = [
   '()-> script: true writes a script at path that rebuilds each part from its list, after a copy of each part is kept. ' +
     'script-name names it; without it, it is assemblyReport.bat on Windows and assemblyReport.sh elsewhere.',
   '',
+  '()-> create-materials: true has the AI declare render materials in each list it writes and set them on its layers and parts. ' +
+    'A render material is how a part looks in Rhino, not what it is printed from.',
+  '',
 ];
 
 test('a new report: the settings, the parts of the assembly as a note, and an example inside a comment', () => {
@@ -1690,4 +1693,30 @@ test('the links of an assembly: each linked block with its file and the places i
 
 test('a file that is no Rhino model cannot be read for links', withRhino, () => {
   assert.throws(() => readAssemblyLinks(Buffer.from('not a model'), rhino));
+});
+
+// ---- create-materials ------------------------------------------------------------------------------
+
+test('create-materials: the line reads true, yes, false and no, however its key is spelled, and any other word is a problem', () => {
+  for (const key of ['create-materials', 'createMaterials', 'Create Materials', 'create_materials']) {
+    const read = parseReport(`- assembly: a.3dm\n- ${key}: true\n`);
+    assert.deepEqual(read.settings.createMaterials, { value: 'true', line: 2, on: true }, key);
+    assert.deepEqual(read.problems, [], key);
+  }
+  for (const [word, on] of [['true', true], ['Yes', true], ['false', false], ['NO', false]]) {
+    assert.equal(parseReport(`- assembly: a.3dm\n- create-materials: ${word}\n`).settings.createMaterials.on, on, word);
+  }
+  // Without the line nothing is set: a run then makes no material.
+  assert.equal(parseReport('- assembly: a.3dm\n').settings.createMaterials, undefined);
+
+  const wrong = parseReport('- assembly: a.3dm\n- create-materials: maybe\n');
+  assert.deepEqual(wrong.problems, [{ line: 2, message: '"create-materials" takes true or false (also yes or no), not "maybe".' }]);
+  assert.equal(wrong.settings.createMaterials.on, undefined);
+});
+
+test('a new report has a note on create-materials and no line that sets it', () => {
+  const text = reportFileText({ aiTool: 'claude', assembly: 'assembly.3dm', parts: [] });
+  assert.match(text, /\n\(\)-> create-materials: true has the AI declare render materials in each list it writes and set them on its layers and parts\. A render material is how a part looks in Rhino, not what it is printed from\.\n/);
+  assert.doesNotMatch(text, /^- create-materials:/m);
+  assert.equal(parseReport(text).settings.createMaterials, undefined);
 });

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { checkFileName, checkList, checkListFile, checkerPath, countText, diagnosticLines, locateChecker, repairList } from '../src/check.mjs';
+import { checkFileName, checkList, checkListFile, checkerPath, countText, diagnosticLines, judgeMaterials, locateChecker, repairList } from '../src/check.mjs';
 import { ToolError, runError } from '../src/errors.mjs';
 import { classifyInputs, stageInputs } from '../src/inputs.mjs';
 import { CLOSING_LINE, REPAIR_CLOSING_LINE, TOOL_DIR, buildRepairPrompt, loadReference, referenceSections } from '../src/prompt.mjs';
@@ -115,6 +115,8 @@ test('ListCheck reads the list from standard input when the file is a dash', wit
     elements: 1,
     parts: 2,
     imports: [],
+    materials: [],
+    materialUses: [],
   });
 });
 
@@ -314,6 +316,207 @@ test('the command gives the checker the folder of a list, and gets its imports b
   assert.equal(notes.ok, true);
   assert.equal(notes.parts, 0);
   assert.deepEqual(notes.errors, []);
+});
+
+// ---- the materials of a list ----------------------------------------------------------
+
+// A list that declares three materials, one of them from a file, and sets materials on a
+// layer, on a part and in a sequence. Chrome is set and not declared; Oak is never set.
+const MATERIAL_LIST = [
+  '# Document',
+  '',
+  '- units: mm',
+  '- materials:',
+  '  - Brushed Steel', // line 5
+  '    - color: #b0b5b9',
+  '    - metallic: 1',
+  '  - Red ABS: #c0392b', // line 8
+  '  - Oak: finishes/oak.rmtl', // line 9
+  '',
+  '# Element: Boolean',
+  '',
+  '- LayerName: Foot',
+  '- LayerMaterial: Brushed Steel', // line 14
+  '',
+  '## Foot',
+  '',
+  '- shape: circle',
+  '- radius: 40',
+  '- depth: 12',
+  '',
+  '## Knob',
+  '',
+  '- shape: circle',
+  '- radius: 8',
+  '- depth: 10',
+  '- set-material: Red ABS', // line 27
+  '',
+  '## Finish',
+  '',
+  '- select: Foot',
+  '- set-material: Chrome', // line 32
+  '',
+].join('\n');
+
+const MATERIAL_USES = [
+  { line: 14, header: 'Foot', name: 'Brushed Steel', on: 'layer', declared: true },
+  { line: 14, header: 'Knob', name: 'Brushed Steel', on: 'layer', declared: true },
+  { line: 27, header: 'Knob', name: 'Red ABS', on: 'objects', declared: true },
+  { line: 14, header: 'Finish', name: 'Brushed Steel', on: 'layer', declared: true },
+  { line: 32, header: 'Finish', name: 'Chrome', on: 'objects', declared: false },
+];
+const NEVER_SET = "Material 'Oak' is declared and never set. The run makes it, and a saved model does not keep a material that nothing uses.";
+const NOT_DECLARED = "Material 'Chrome' is not declared under 'materials' in the '# Document' block; it must be in the model when the list runs.";
+const NOT_LOOKED_FOR = 'Relative material file paths were not checked: this list has no folder to start from.';
+
+// The materials of MATERIAL_LIST as the checker reports them, with what it found for the file.
+const materialEntries = (resolved, found) => [
+  { line: 5, name: 'Brushed Steel', file: null, resolved: null, found: null },
+  { line: 8, name: 'Red ABS', file: null, resolved: null, found: null },
+  { line: 9, name: 'Oak', file: 'finishes/oak.rmtl', resolved, found },
+];
+
+test('ListCheck --json lists the materials a list declares and where it sets them', withChecker, (t) => {
+  const folder = tempDir(t);
+  // The checker looks for a material file and never opens it.
+  const oak = writeSample(folder, 'finishes/oak.rmtl', '<xml></xml>');
+  const list = writeSample(folder, 'lamp-base.md', MATERIAL_LIST);
+
+  const result = listCheck(['--json', list]);
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.materials, materialEntries(oak, true));
+  assert.deepEqual(report.materialUses, MATERIAL_USES);
+  assert.deepEqual(report.diagnostics, [
+    { level: 'info', line: 9, message: NEVER_SET },
+    { level: 'info', line: 32, message: NOT_DECLARED },
+  ]);
+
+  // Without --json: the diagnostics as lines, and no word of the two fields.
+  const text = listCheck([list]);
+  assert.equal(text.status, 0);
+  assert.deepEqual(text.stdout.trim().split(/\r?\n/), [`info 9: ${NEVER_SET}`, `info 32: ${NOT_DECLARED}`, 'ListCheck: 0 errors, 0 warnings, 2 info lines.']);
+});
+
+test('ListCheck: a material file that is missing is an error, with and without --base', withChecker, (t) => {
+  const folder = tempDir(t);
+  const list = writeSample(folder, 'lamp-base.md', MATERIAL_LIST);
+  const missing = path.join(folder, 'finishes', 'oak.rmtl');
+  const notFound = { level: 'error', line: 9, message: `Material 'Oak': "${missing}" was not found.` };
+
+  // From the folder of the list file.
+  const fromFile = listCheck(['--json', list]);
+  assert.equal(fromFile.status, 1, fromFile.stderr);
+  assert.deepEqual(JSON.parse(fromFile.stdout).materials, materialEntries(missing, false));
+  assert.ok(JSON.parse(fromFile.stdout).diagnostics.some((entry) => entry.level === 'error' && entry.line === 9 && entry.message === notFound.message));
+  assert.ok(listCheck([list]).stdout.includes(`error 9: Material 'Oak': "${missing}" was not found.`));
+
+  // From the folder --base names, for a list on standard input.
+  const fromBase = listCheck(['--json', '--base', folder, '-'], MATERIAL_LIST);
+  assert.equal(fromBase.status, 1, fromBase.stderr);
+  assert.deepEqual(JSON.parse(fromBase.stdout).materials, materialEntries(missing, false));
+
+  // --base wins over the folder of the list file, and a file that is there is no error.
+  const shop = tempDir(t);
+  const oak = writeSample(shop, 'finishes/oak.rmtl', '<xml></xml>');
+  const found = listCheck(['--json', '--base', shop, list]);
+  assert.equal(found.status, 0, found.stderr);
+  assert.deepEqual(JSON.parse(found.stdout).materials, materialEntries(oak, true));
+
+  // A list on standard input with no folder: the file is not looked for, and one info line says so.
+  const noFolder = listCheck(['--json', '-'], MATERIAL_LIST);
+  assert.equal(noFolder.status, 0, noFolder.stderr);
+  const report = JSON.parse(noFolder.stdout);
+  assert.deepEqual(report.materials, materialEntries(null, null));
+  assert.equal(report.errors, 0);
+  assert.deepEqual(report.diagnostics[0], { level: 'info', line: 0, message: NOT_LOOKED_FOR });
+});
+
+test('the command gets the materials of a list back from the checker', withChecker, async (t) => {
+  const machine = { startProgram: (await import('../src/spawn.mjs')).startProgram, env: process.env, platform: process.platform };
+  const checker = { dotnet: DOTNET, dll: DLL };
+  const folder = tempDir(t);
+  const oak = writeSample(folder, 'finishes/oak.rmtl', '<xml></xml>');
+
+  const check = await checkList(MATERIAL_LIST, checker, machine, { baseFolder: folder });
+  assert.equal(check.ok, true);
+  assert.deepEqual(check.materials, materialEntries(oak, true));
+  assert.deepEqual(check.materialUses, MATERIAL_USES);
+  assert.deepEqual(check.errors, []);
+
+  // A list file is read the same way, from its own folder.
+  const fromFile = await checkListFile(writeSample(folder, 'lamp-base.md', MATERIAL_LIST), checker, machine);
+  assert.deepEqual(fromFile.materials, check.materials);
+  assert.deepEqual(fromFile.materialUses, check.materialUses);
+});
+
+test('a report with half an entry for a material is read with plain values in the gaps', async () => {
+  const report = {
+    diagnostics: [],
+    materials: [{ line: 5, name: 'Brushed Steel' }, { line: 9, name: 'Oak', file: 'oak.rmtl', resolved: '/work/oak.rmtl', found: true }],
+    materialUses: [{ line: 14, header: 'Foot', name: 'Brushed Steel', on: 'layer', declared: true }, { line: 27 }],
+  };
+  const check = await checkList('# A list\n', CHECKER, fakeChecker({ stdout: JSON.stringify(report) }).machine);
+  assert.deepEqual(check.materials, [
+    { line: 5, name: 'Brushed Steel', file: null, resolved: null, found: null },
+    { line: 9, name: 'Oak', file: 'oak.rmtl', resolved: '/work/oak.rmtl', found: true },
+  ]);
+  assert.deepEqual(check.materialUses, [
+    { line: 14, header: 'Foot', name: 'Brushed Steel', on: 'layer', declared: true },
+    { line: 27, header: '', name: '', on: 'objects', declared: false },
+  ]);
+});
+
+test('a list that was asked for materials is judged: none declared, set and not declared, declared and never set', withChecker, async () => {
+  const machine = { startProgram: (await import('../src/spawn.mjs')).startProgram, env: process.env, platform: process.platform };
+  const checker = { dotnet: DOTNET, dll: DLL };
+  const noMaterial = "The list declares no material. Declare each material under 'materials' in the '# Document' block, and set it with LayerMaterial or set-material.";
+
+  // No material at all: one error that belongs to no line.
+  const bare = judgeMaterials(await checkList(GOOD_LIST, checker, machine));
+  assert.deepEqual(bare.errors, [{ line: 0, message: noMaterial }]);
+  assert.deepEqual(bare.warnings, []);
+
+  // Chrome is set and not declared: an error on its line. Oak is declared and never set:
+  // a warning on its line. The checker's own info lines about the two are gone, and the
+  // one about the file that was not looked for stays.
+  const check = await checkList(MATERIAL_LIST, checker, machine);
+  assert.deepEqual(check.infos.map((entry) => entry.message), [NOT_LOOKED_FOR, NEVER_SET, NOT_DECLARED]);
+  const judged = judgeMaterials(check);
+  assert.deepEqual(judged.errors, [{ line: 32, message: "Material 'Chrome' is set and not declared. Declare it under 'materials' in the '# Document' block." }]);
+  assert.deepEqual(judged.warnings, [{ line: 9, message: "Material 'Oak' is declared and never set. Set it with LayerMaterial or set-material, or take it out." }]);
+  assert.deepEqual(judged.infos, [{ line: 0, message: NOT_LOOKED_FOR }]);
+  assert.deepEqual(judged.materials, check.materials);
+  assert.deepEqual(judged.materialUses, check.materialUses);
+
+  // A line on a container reaches two parts and is one error. Nothing is declared, so
+  // the error of line 0 comes first.
+  const shared = '# Element: Boolean\n\n- set-material: Chrome\n\n## Foot\n\n- height: 1\n- width: 2\n- depth: 3\n\n## Knob\n\n- height: 1\n- width: 2\n- depth: 3\n- x-position: 5\n';
+  const both = judgeMaterials(await checkList(shared, checker, machine));
+  assert.equal(both.materialUses.length, 2);
+  assert.deepEqual(both.errors.map((entry) => entry.line), [0, 3]);
+
+  // A list that is right comes back as the checker left it, whatever the case of a name.
+  const right = MATERIAL_LIST.replace('  - Oak: finishes/oak.rmtl\n', '').replace('set-material: Chrome', 'set-material: red abs');
+  const clean = await checkList(right, checker, machine);
+  assert.deepEqual(judgeMaterials(clean), clean);
+  assert.deepEqual(clean.errors, []);
+  assert.deepEqual(clean.warnings, []);
+
+  // The errors of the checker stay, in the order of their lines.
+  const withError = judgeMaterials(await checkList(LIST_WITH_ERROR, checker, machine));
+  assert.deepEqual(diagnosticLines(withError), [`error: ${noMaterial}`, ...ERROR_LINES]);
+
+  // A list that only places parts owes no material: a placed part shows its own file's.
+  // One part of its own beside them, and it does.
+  const placed = await checkList(importing('parts/shelf.3dm', 'parts/bracket.3dm'), checker, machine);
+  assert.deepEqual(judgeMaterials(placed), placed);
+  const withOwnPart = judgeMaterials(await checkList(`${importing('parts/shelf.3dm')}\n## Spacer\n\n- height: 1\n- width: 2\n- depth: 3\n`, checker, machine));
+  assert.deepEqual(withOwnPart.errors, [{ line: 0, message: noMaterial }]);
+
+  // A check that did not work is not judged.
+  const broken = { ok: false, note: 'The list is not checked: the checker did not work (exit code 134).' };
+  assert.equal(judgeMaterials(broken), broken);
 });
 
 // ---- the name of the model ------------------------------------------------------------
@@ -548,10 +751,13 @@ test('a list is given to the checker on standard input, and its report is sorted
     ],
     infos: [{ line: 0, message: 'A property was kept but not used.' }],
     fileName: null,
-    // A report that does not say how many elements and parts it read, and names no import.
+    // A report that does not say how many elements and parts it read, and names no import
+    // and no material.
     elements: null,
     parts: null,
     imports: [],
+    materials: [],
+    materialUses: [],
   });
   assert.equal(fake.calls.length, 1);
   assert.equal(fake.calls[0].program, CHECKER.dotnet);
@@ -580,7 +786,7 @@ test('the real checker reads the lists of the fake as the tests expect', withChe
   const checker = { dotnet: DOTNET, dll: DLL };
 
   const good = await checkList(GOOD_LIST, checker, machine);
-  assert.deepEqual(good, { ok: true, errors: [], warnings: [], infos: [], fileName: null, elements: 1, parts: 2, imports: [] });
+  assert.deepEqual(good, { ok: true, errors: [], warnings: [], infos: [], fileName: null, elements: 1, parts: 2, imports: [], materials: [], materialUses: [] });
 
   const bad = await checkList(LIST_WITH_ERROR, checker, machine);
   assert.deepEqual(diagnosticLines(bad), ERROR_LINES);

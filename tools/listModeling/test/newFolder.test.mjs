@@ -39,7 +39,7 @@ test('--new makes the folder, an empty img folder in it, and a prompt.md with ev
   assert.equal(result.out, made(folder, 'bracket'));
   assert.deepEqual(fs.readdirSync(folder).sort(), ['img', 'prompt.md']);
   assert.deepEqual(fs.readdirSync(path.join(folder, 'img')), []);
-  assert.equal(promptFile(folder), '# Bracket\n\n- ai-tool:\n- model:\n- effort:\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(folder), '# Bracket\n\n- ai-tool:\n- model:\n- effort:\n- timeout:\n- assemble: false\n- create-materials: false\n- image:\n- output:\n- prompt:\n');
   assert.equal(IMAGE_FOLDER_NAME, 'img');
 });
 
@@ -49,7 +49,7 @@ test('with settings saved, a new prompt.md starts with the AI tool, the model an
   const result = await runTool(t, ['--new', 'bracket'], { cwd: work, home });
 
   assert.equal(result.code, 0, result.err);
-  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool: claude\n- model: opus5.5\n- effort: extra\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool: claude\n- model: opus5.5\n- effort: extra\n- timeout:\n- assemble: false\n- create-materials: false\n- image:\n- output:\n- prompt:\n');
 });
 
 test('the options given with --new fill the prompt.md, in whatever order they come', async (t) => {
@@ -62,6 +62,7 @@ test('the options given with --new fill the prompt.md, in whatever order they co
     '- effort: extra\n' +
     '- timeout:\n' +
     '- assemble: false\n' +
+    '- create-materials: false\n' +
     '- image:\n' +
     '  - "drawings/bracket-top.png"\n' +
     '  - "drawings/bracket-side.png"\n' +
@@ -95,7 +96,7 @@ test('--new saves nothing, calls nothing and looks up no file', async (t) => {
   assert.deepEqual(fs.readdirSync(result.tmpdir), [], 'nothing is staged');
   assert.equal(
     promptFile(path.join(work, 'plate')),
-    '# Plate\n\n- ai-tool: codex\n- model: gpt5\n- effort: low\n- timeout:\n- assemble: false\n- image:\n  - "top.png"\n  - "side.png"\n- output:\n- prompt:\n',
+    '# Plate\n\n- ai-tool: codex\n- model: gpt5\n- effort: low\n- timeout:\n- assemble: false\n- create-materials: false\n- image:\n  - "top.png"\n  - "side.png"\n- output:\n- prompt:\n',
   );
 });
 
@@ -218,6 +219,7 @@ test('what --new writes reads back as it was given', async (t) => {
     effort: 'medium',
     timeout: '1800',
     assemble: 'false',
+    createMaterials: 'false',
     images: ['views/top view.png', 'img/*.png'],
     output: 'lists/plate list.md',
     prompt: 'An "L-shaped" plate, 5 thick.',
@@ -364,7 +366,7 @@ test('an AI tool or an effort that is not known leaves its line empty, and a sav
       'Warning: "heroic" is not an effort the command knows, so the effort line is left empty.\n',
   );
   assert.equal(result.out, made(path.join(work, 'bracket'), 'bracket'));
-  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool:\n- model: opus5.5\n- effort:\n- timeout:\n- assemble: false\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(path.join(work, 'bracket')), '# Bracket\n\n- ai-tool:\n- model: opus5.5\n- effort:\n- timeout:\n- assemble: false\n- create-materials: false\n- image:\n- output:\n- prompt:\n');
 });
 
 test('an image that is not of a supported kind, or is empty, is left out with a warning', async (t) => {
@@ -419,7 +421,7 @@ test('an option a prompt.md cannot hold is left out, one warning each', async (t
   );
   assert.equal(result.out, made(path.join(work, 'plate'), 'plate'));
   // --timeout has a line of its own.
-  assert.equal(promptFile(path.join(work, 'plate')), '# Plate\n\n- ai-tool:\n- model:\n- effort:\n- timeout: 60\n- assemble: false\n- image:\n- output:\n- prompt:\n');
+  assert.equal(promptFile(path.join(work, 'plate')), '# Plate\n\n- ai-tool:\n- model:\n- effort:\n- timeout: 60\n- assemble: false\n- create-materials: false\n- image:\n- output:\n- prompt:\n');
   assert.deepEqual(fs.readdirSync(work).sort(), ['bracket.md', 'plate'], 'no model is built and nothing else is made');
 });
 
